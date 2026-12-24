@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../external/CUE4Parse/CUE4Parse/CUE4Parse.csproj" />
+  </ItemGroup>
+</Project>

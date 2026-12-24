@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/external/" />
+  <Folder Name="/external/CUE4Parse/">
+    <Project Path="external/CUE4Parse/CUE4Parse/CUE4Parse.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Cue4X.Cli/Cue4X.Cli.csproj" />
+    <Project Path="src/Cue4X.Core/Cue4X.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Cue4X.Tests/Cue4X.Tests.csproj" />
+  </Folder>
+</Solution>
