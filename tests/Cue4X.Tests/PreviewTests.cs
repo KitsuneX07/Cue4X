@@ -194,6 +194,10 @@ public partial class CliTests
         }
         try
         {
+            File.WriteAllText(Path.Combine(root.FullName, "Mark.svg"),
+                """<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><path fill="#ff0000" d="M0 0H20V20H0Z"/></svg>""");
+            File.WriteAllText(Path.Combine(root.FullName, "Link.svg"), """<svg><image href="file:///missing"/></svg>""");
+            File.WriteAllText(Path.Combine(root.FullName, "Bad.svg"), "<svg>");
             File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
             foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures"), "*.pak"))
                 File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
@@ -215,6 +219,22 @@ public partial class CliTests
                 (await Check(0, null, "search", name, "--kind", "file"))[0].GetProperty("id").GetString()!;
             var alpha = await Find("Alpha.png");
             var broken = await Find("Broken.png");
+            var mark = await Find("Mark.svg");
+            var vector = await Check(0, null, "preview", mark);
+            using (var raster = Image.Load<Rgba32>(vector.GetProperty("path").GetString()!))
+            {
+                Assert.Equal(new Size(512, 512), raster.Size);
+                Assert.Equal(new Rgba32(255, 0, 0), raster[30, 200]);
+                Assert.Equal((byte)0, raster[300, 30].A);
+                Assert.Equal((byte)0, raster[30, 300].A);
+            }
+            var source = (await Check(0, null, "export", mark, "--format", "raw", "--output", "source"))[0];
+            Assert.Equal(File.ReadAllBytes(Path.Combine(root.FullName, "Mark.svg")), File.ReadAllBytes(source.GetProperty("path").GetString()!));
+            await Check(5, "unsupported", "preview", await Find("Link.svg"));
+            await Check(5, "decode_failed", "preview", await Find("Bad.svg"));
+            var grid = await Check(0, null, "preview", alpha, mark, "--size", "64");
+            Assert.Equal(mark, grid.GetProperty("items")[1].GetProperty("id").GetString());
+            Assert.Equal(2, grid.GetProperty("items")[1].GetProperty("number").GetInt32());
             foreach (var id in new[] { alpha, await Find("Bottom.bmp"), await Find("Photo.JPG"), await Find("Long.jpeg") })
             {
                 var page = await Check(0, null, "preview", id);

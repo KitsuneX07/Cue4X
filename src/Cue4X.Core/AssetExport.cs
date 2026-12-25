@@ -86,7 +86,7 @@ public static class AssetExport
             else
             {
                 if (mesh || format is "abc" or "psa" or "ueanim" || selection.File.IsUePackage ||
-                    textureFormat.HasValue && (mip != null || format == "gif" || !ResourceId.Parse(id).IsBitmap)) throw new SelectionError("invalid_argument");
+                    textureFormat.HasValue && (mip != null || format == "gif" || !ResourceId.Parse(id).IsImageFile)) throw new SelectionError("invalid_argument");
                 name = selection.File.NameWithoutExtension;
             }
             if (string.IsNullOrWhiteSpace(name) || Unsafe(name)) throw new SelectionError("invalid_argument");
