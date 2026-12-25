@@ -123,9 +123,9 @@ public static class AssetExport
                 }
                 else if (plan.Package == null)
                 {
-                    if (plan.File.Extension.ToLowerInvariant() is not ("wav" or "ogg"))
+                    if (!AudioExport.Supports(plan.File.Extension.ToLowerInvariant()))
                         return new Artifact(plan.Id, false, Code: "unsupported");
-                    bytes = AudioExport.Convert(plan.File.Read(), format);
+                    bytes = AudioExport.Convert(plan.File.Read(), format, codec: plan.File.Extension.ToLowerInvariant());
                 }
                 else
                 {

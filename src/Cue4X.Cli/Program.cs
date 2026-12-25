@@ -31,6 +31,7 @@ static int Run(string[] args)
         new { contractMajor = "integer", commands = "string[] (index)", command = "string (detail)" }) { target };
     root.Add(helpCommand);
     root.Add(schema);
+    root.Add(Cue4X.Cli.Decoder.Create());
     root.Add(Games.Create());
     root.Add(Profiles.Create());
     root.Add(Info.Create());
