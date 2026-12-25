@@ -12,12 +12,12 @@ public sealed record ProfileCheck(string Game, bool Root, bool? Mappings, bool? 
             entries.MoveNext();
             return true;
         }),
-        profile.Mappings is null ? null : Available(() =>
+        profile.Mappings is null && (profile.KeyCache is null || profile.MappingsEndpoint is null) ? null : Available(() =>
         {
-            using var input = File.OpenRead(profile.Mappings);
+            using var input = new MemoryStream(profile.MappingBytes()!);
             return new UsmapParser(input).Mappings != null;
         }),
-        profile.KeysFile is null ? null : Available(() => ReadKeys(profile.KeysFile).Count > 0));
+        profile.KeysFile is null && profile.KeysEndpoint is null ? null : Available(() => profile.Keys().Count > 0));
 
     private static bool Available(Func<bool> read)
     {
@@ -36,7 +36,11 @@ public sealed record ProfileCheck(string Game, bool Root, bool? Mappings, bool? 
     {
         using var document = JsonDocument.Parse(File.ReadAllText(file),
             new JsonDocumentOptions { AllowDuplicateProperties = false });
-        var keys = document.RootElement;
+        return ParseKeys(document.RootElement);
+    }
+
+    internal static Dictionary<Guid, string> ParseKeys(JsonElement keys)
+    {
         var ids = new Dictionary<Guid, string>();
         bool Add(string id, JsonElement value)
         {

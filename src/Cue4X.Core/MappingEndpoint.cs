@@ -39,7 +39,7 @@ public sealed record MappingEndpoint(Uri Url, string Path)
         return cache;
     }
 
-    public bool Refresh(LocalProfile profile)
+    public static string[] RefreshInputs(LocalProfile profile)
     {
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         {
@@ -51,10 +51,20 @@ public sealed record MappingEndpoint(Uri Url, string Path)
             Timeout = TimeSpan.FromSeconds(60),
             MaxResponseContentBufferSize = 128 * 1024 * 1024
         };
-        return Refresh(profile, client, download);
+        if (profile.KeysEndpoint != null)
+            return AuthorizedCache.Refresh(profile, client, download);
+        return profile.MappingsEndpoint!.Refresh(profile, client, download) ? ["mappings"] : [];
     }
 
     internal bool Refresh(LocalProfile profile, HttpClient client, HttpClient download)
+    {
+        var bytes = Download(client, download);
+        var target = profile.Mappings!;
+        var temp = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(target)!, System.IO.Path.GetRandomFileName());
+        return Install(profile, bytes, target, temp);
+    }
+
+    internal byte[] Download(HttpClient client, HttpClient download)
     {
         var json = client.GetStringAsync(Url).GetAwaiter().GetResult();
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
@@ -63,9 +73,11 @@ public sealed record MappingEndpoint(Uri Url, string Path)
         if (selected?.Type != JTokenType.String)
             throw new InvalidDataException();
 
-        var bytes = download.GetByteArrayAsync(Https((string?)selected)).GetAwaiter().GetResult();
-        var target = profile.Mappings!;
-        var temp = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(target)!, System.IO.Path.GetRandomFileName());
+        return download.GetByteArrayAsync(Https((string?)selected)).GetAwaiter().GetResult();
+    }
+
+    private static bool Install(LocalProfile profile, byte[] bytes, string target, string temp)
+    {
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows())
             options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;

@@ -62,6 +62,8 @@ cue4x search T_Shield --profile demo
 
 Local files and endpoints are alternatives for each input. Reject a profile that supplies both for the same input. Use a named profile for remote sources so the cache has an explicit owner.
 
+On Windows, configure a team-controlled authorized service with `"keysEndpoint":{"url":"https://localhost/authorized","path":"$.inputs"}`. Use a public configuration URL without credentials, query or fragment. The service must authorize access independently. Select exactly one keysFile object using `$`, member names or array indices. Cue4X refuses redirects and uses normal system certificate validation. A single current-user DPAPI file holds the parsed keys and any remote mapping, replaced together. Offline checks use `keysFile` for availability and refresh lists `keysFile` when keys change.
+
 Only `profile update <name>` without `--from` contacts configured endpoints. Follow the [FModel endpoint conventions](https://github.com/4sval/FModel/blob/0c760dfd06083879bda7cc4b657ea9d6cff4c76c/FModel/Api/DynamicApiEndpoint.cs) for selecting mapping metadata or authorized main and dynamic keys. Validate the new inputs before replacing the previous cache. If refresh fails, preserve the last usable set and report the failure. Invalidate cached inputs when their source, game root or preset changes.
 
 Report which inputs changed and which are unavailable. Keep key material in private user storage. Exclude values, raw endpoint responses and authentication details from profiles, logs, receipts and mount tokens. Use local or cached inputs during ordinary queries. A missing required input produces a diagnostic with the next action, never a background download.
