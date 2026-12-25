@@ -37,6 +37,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None, scene
         names.extend(['Level', 'StaticMeshActor', 'StaticMeshComponent', 'PersistentLevel',
                       'Default__Block_C', 'Left', 'Right', 'Part', 'RootComponent', 'StaticMesh', 'ObjectProperty',
                       'RelativeLocation', 'StructProperty', 'Vector', f'/Game/{scene_mesh}', scene_mesh])
+        if asset in ('Painted', 'Painted_C'):
+            names.extend(['OverrideMaterials', 'ArrayProperty', 'MaterialInstanceConstant', '/Game/Instances', 'Base'])
         if asset == 'Overridden':
             names.extend(['OverrideMaterials', 'ArrayProperty'])
     if kind == 'WwiseAssetLibrary':
@@ -105,6 +107,9 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None, scene
             imports += name(names[1]) + name('Class') + ints(-1) + name(cls)
         imports += name(names[1]) + name('Package') + ints(0) + name(f'/Game/{scene_mesh}')
         imports += name(names[3]) + name('StaticMesh') + ints(-6) + name(scene_mesh)
+        if asset in ('Painted', 'Painted_C'):
+            imports += name(names[1]) + name('Package') + ints(0) + name('/Game/Instances')
+            imports += name(names[3]) + name('MaterialInstanceConstant') + ints(-8) + name('Base')
     if asset == 'Tiles':
         for cls in ['PaperSprite', 'PaperFlipbook']:
             imports += name(names[1]) + name('Class') + ints(-1) + name(cls)
@@ -154,6 +159,10 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None, scene
                 obj = name('RootComponent') + name('ObjectProperty') + ints(4, 0) + bytes(1) + ints(red + 2) + end
             else:
                 obj = name('StaticMesh') + name('ObjectProperty') + ints(4, 0) + bytes(1) + ints(-7)
+                if asset in ('Painted', 'Painted_C'):
+                    slots = [0, -9] if red == 3 else [-9]
+                    obj += name('OverrideMaterials') + name('ArrayProperty') + ints(4 + 4 * len(slots), 0)
+                    obj += name('ObjectProperty') + bytes(1) + ints(len(slots), *slots)
                 if asset == 'Overridden' and red == 5:
                     obj += name('OverrideMaterials') + name('ArrayProperty') + ints(8, 0) + name('ObjectProperty') + bytes(1) + ints(1, -7)
                 obj += name('RelativeLocation') + name('StructProperty') + ints(12, 0) + name('Vector')
@@ -488,6 +497,8 @@ pak('meshes/Tile.pak', package('Tile', [100], kind='StaticMesh'))
 pak('meshes/Preview.pak', package('Gallery', range(6), kind='World', scene_mesh='Bound') |
     package('Preview_C', range(3), kind='BlueprintGeneratedClass', scene_mesh='Bound') |
     package('Overridden', range(6), kind='World', scene_mesh='Bound'))
+pak('meshes/Painted.pak', package('Painted', range(6), kind='World', scene_mesh='Bound') |
+    package('Painted_C', range(3), kind='BlueprintGeneratedClass', scene_mesh='Bound'))
 pak('meshes/Scene.pak', package('Stage', range(6), kind='World'))
 pak('meshes/Packed.pak', package('Packed', [0, 4, 5], kind='Skeleton'))
 pak('meshes/Segments.pak', package('Rigs', [0, 1, 6, 7, 8, 9, 10, 11], kind='Skeleton'))

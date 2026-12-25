@@ -133,16 +133,18 @@ internal static class SceneExport
 
         string MeshFile(UStaticMeshComponent component)
         {
-            if (materials != null && component.OverrideMaterials.Any(value => value is { IsNull: false }))
-                throw new SelectionError("unsupported");
             var source = component.GetOrDefault<FPackageIndex>("StaticMesh");
             if (source == null || source.IsNull) throw new SelectionError("not_found");
             var (target, package, slot) = dependencies.ResolveAsset(source, sourceId);
-            if (!meshes.TryGetValue(target, out var file))
+            var overrides = materials == null ? [] : component.OverrideMaterials;
+            var variant = target;
+            if (overrides.Any(value => value is { IsNull: false }))
+                variant += ":" + string.Join(",", overrides.Select(value => value?.Index ?? 0));
+            if (!meshes.TryGetValue(variant, out var file))
             {
                 if (Inspection.Decode(package, slot) is not UStaticMesh { ExportType: "StaticMesh" } mesh)
                     throw new SelectionError("unsupported");
-                file = AddMesh(target, mesh);
+                file = AddMesh(variant, mesh, target, overrides);
             }
             return file;
         }
@@ -168,7 +170,7 @@ internal static class SceneExport
             AddInstance(pointer, component, AddMesh($"landscape:{sourceId}:{pointer.Index}", terrain));
         }
 
-        string AddMesh(string target, UObject mesh)
+        string AddMesh(string target, UObject mesh, string? meshId = null, FPackageIndex?[]? overrides = null)
         {
             var file = Path.GetFileNameWithoutExtension(path) + ".mesh" + meshes.Count + ".usda";
             var destination = Path.Combine(directory, file);
@@ -184,7 +186,7 @@ internal static class SceneExport
                 var data = Encode();
                 outputs.Add(new(destination, () => data, "mesh"));
             }
-            byte[] Encode() => MeshExport.SceneMesh(mesh, profile.Versions.Platform, target, materials, outputs, shared);
+            byte[] Encode() => MeshExport.SceneMesh(mesh, profile.Versions.Platform, meshId ?? target, materials, outputs, shared, sourceId, overrides);
             return file;
         }
 
