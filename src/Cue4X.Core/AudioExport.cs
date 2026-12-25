@@ -7,16 +7,33 @@ namespace Cue4X.Core;
 
 internal static class AudioExport
 {
+    private static bool Compressed(string codec) =>
+        codec is "wem" or "binka" or "rada" or "flac" or "at9" or "xvag" or "hca" or "adx" or "opus";
+
+    internal static bool Supports(string codec) => codec is "wav" or "ogg" || Compressed(codec);
+
     internal static byte[] Extract(USoundWave wave, string format, int? durationMs = null)
     {
         if (wave.bStreaming || wave.CompressedFormatData?.Formats.Count > 1)
             throw new NotSupportedException();
-        wave.Decode(false, out _, out var data);
-        return Convert(data ?? throw new InvalidDataException(), format, durationMs);
+        wave.Decode(false, out var codec, out var data);
+        return Convert(data ?? throw new InvalidDataException(), format, durationMs, codec.Split('_')[0].ToLowerInvariant());
     }
 
-    internal static byte[] Convert(byte[] data, string format, int? durationMs = null)
+    internal static byte[] Convert(byte[] data, string format, int? durationMs = null, string codec = "")
     {
+        if (Compressed(codec))
+        {
+            if (data.Length == 0) throw new InvalidDataException();
+            if (format == "audio") return data;
+            data = codec switch
+            {
+                "hca" => CUE4Parse.UE4.Criware.Decoders.HCA.HcaWaveStream.ConvertHcaToWav([.. data, 0, 0], 0),
+                "adx" => new VGAudio.Containers.Wave.WaveWriter().GetFile(new VGAudio.Containers.Adx.AdxReader().Read(data)),
+                _ => AudioTools.Decode(data, codec)
+            };
+            if (!data.AsSpan().StartsWith("RIFF"u8)) throw new InvalidDataException();
+        }
         if (data.AsSpan().StartsWith("RIFF"u8))
         {
             var wave = CheckWave(data);

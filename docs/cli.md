@@ -202,7 +202,7 @@ $sound = (cue4x inspect $package | ConvertFrom-Json).items[0].id
 cue4x preview $sound
 ```
 
-The Audio.pak fixture yields 200 and 800 frames respectively. Preview accepts one non-streaming single-format SoundWave or standalone WAV/Ogg file with PCM16 WAV or Ogg Vorbis payload, up to 64 MiB. Omit `--size`. The default is 5000 milliseconds, maximum 30000. Round down to complete frames at the source rate, rejecting a limit below one frame. Short tracks end without padding. Read the top-level `id`, `sampleRateHz`, `channels`, clip `frames`, actual `durationMs`, `bytes` and absolute `path`. Each request writes a fresh PCM16 WAV under the shared PNG preview quota and expiry policy. The CLI never starts playback. Use export for a durable copy.
+The Audio.pak fixture yields 200 and 800 frames respectively. Preview accepts one non-streaming single-format SoundWave or standalone track (see Optional single-track decoding below), up to 64 MiB. Omit `--size`. The default is 5000 milliseconds, maximum 30000. Round down to complete frames at the source rate, rejecting a limit below one frame. Short tracks end without padding. Read the top-level `id`, `sampleRateHz`, `channels`, clip `frames`, actual `durationMs`, `bytes` and absolute `path`. Each request writes a fresh PCM16 WAV under the shared PNG preview quota and expiry policy. The CLI never starts playback. Use export for a durable copy.
 
 ### Standalone documents
 
@@ -251,7 +251,7 @@ cue4x export "$track" --format audio --output ./out
 cue4x export "$track" --format wav --output ./out
 ```
 
-`audio` writes the original track bytes to `.audio` using the object name or file stem. Identify the payload by its header. A SoundWave contributes only its audio payload. `wav` validates PCM16 RIFF/WAVE or decodes Ogg Vorbis into a PCM16 WAV. Both formats accept mono or stereo, 1–384000 Hz, from non-streaming single-format SoundWave objects or standalone .wav and .ogg files. Verified fixtures use 8 kHz mono PCM16 in UE4.27 SoundWave and standalone WAV, plus standalone Ogg Vorbis. Unsupported codecs and streaming waves return `unsupported`. Damaged input can return `decode_failed`. Receipts contain paths and sizes. Keep binaries on disk.
+`audio` writes the original track bytes to `.audio` using the object name or file stem. Identify the payload by its header. A SoundWave contributes only its audio payload. `wav` validates PCM16 RIFF/WAVE or decodes Ogg Vorbis into a PCM16 WAV. Both formats accept mono or stereo, 1–384000 Hz, from non-streaming single-format SoundWave objects or standalone .wav, .ogg and the additional tracks below. Verified fixtures use 8 kHz mono PCM16 in UE4.27 SoundWave and standalone WAV, plus standalone Ogg Vorbis. Unsupported codecs and streaming waves return `unsupported`. Damaged input can return `decode_failed`. Receipts contain paths and sizes. Keep binaries on disk.
 
 Use an exact MaterialInstanceConstant object ID for `material` (parameter JSON) or `material-png` (also first available mip PNGs). The primary records the selected ID, child-first chain and effective global parameters. Each entry gives kind, name, source object ID and value (scalar, linear RGBA or Texture2D object ID). Texture file is a sibling filename or null. Match it to the texture receipt by basename. The primary comes first in artifacts. Shared texture IDs share a PNG within a flat request. Batch directories are self-contained.
 
@@ -361,3 +361,9 @@ cue4x jobs result "$job" --limit 20
 Batch directories mirror each resource's mounted path including extension, then object slot when present. Repeated destinations fail even with overwrite. Review member receipts on incomplete raw groups. Retry failed IDs alone in a new list with a fresh output directory. A group publishes companions before its primary, each by atomic rename.
 
 Async export requires the daemon. Check packagesRead for attempts and succeeded/failed for terminal item counts. Use resultNext as --cursor on jobs result. Each page reports overall partial status. Cancellation stops at publication boundaries and retains receipts for attempted items, including published members. Queued cancellations have no receipts. Recheck job state before retrying after a lost reply. Results expire with the normal jobs history.
+
+### Optional single-track decoding
+
+Both preview and WAV export also accept WEM, BINKA, OPUS, FLAC, AT9 and XVAG via vgmstream and RADA via radadec. HCA and ADX use built-in readers for compatible unencrypted tracks. Payload export preserves these bytes without decoding. Preview limits apply after conversion, which can decode the entire file. External processes have 30 seconds and a 512 MiB WAV output limit. Check per-item codes including `vgmstream_missing`, `radadec_missing`, `decoder_timeout` and `decode_failed`.
+
+Configure trusted absolute paths in CUE4X_VGMSTREAM (vgmstream-cli.exe with adjacent DLLs) or CUE4X_RADADEC (radadec.exe) before starting the daemon or standalone CLI. For offline deployment extract the official archive into a trusted directory and configure its executable. Only after explicit user permission run `cue4x install-vgmstream --consent` for Windows x64. This verifies the official r2168 vgmstream-win64.zip against SHA-256 692d45070852a35c1fa42726aa3c9de528e44eec925d37d99b1074256b99a229 before publishing under %LOCALAPPDATA%/Cue4X/tools/vgmstream/r2168. Existing installs take precedence over downloading again.

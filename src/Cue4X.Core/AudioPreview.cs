@@ -38,9 +38,9 @@ public static class AudioPreview
                 return AudioExport.Extract(wave, "wav", durationMs);
             }
             if (file.IsUePackage) throw new SelectionError("invalid_argument");
-            if (file.Extension.ToLowerInvariant() is not ("wav" or "ogg") || file.Size > maxBytes)
+            if (!AudioExport.Supports(file.Extension.ToLowerInvariant()) || file.Size > maxBytes)
                 throw new NotSupportedException();
-            return AudioExport.Convert(file.Read(), "wav", durationMs);
+            return AudioExport.Convert(file.Read(), "wav", durationMs, file.Extension.ToLowerInvariant());
         }
         catch (SelectionError) { throw; }
         catch (NotSupportedException) { throw new SelectionError("unsupported"); }
