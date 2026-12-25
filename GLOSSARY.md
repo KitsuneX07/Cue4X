@@ -21,6 +21,9 @@ Information that identifies property names and types when a **Package** omits th
 **Mount**:
 The set of resources made available from a **Game profile**. Some archives may be unavailable even when others open successfully.
 
+**Standalone file**:
+A visible mounted file that the provider classifies as neither a **Package** nor a package payload. It has a path identity and no export slots.
+
 **Package**:
 A unit of Unreal Engine content, such as a map, that can contain multiple **Objects**. A package and its associated bulk data form one unit for discovery.
 _Avoid_: Asset when the distinction between a package and an object matters

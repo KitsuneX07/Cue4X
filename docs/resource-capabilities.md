@@ -6,6 +6,8 @@ The matrix records reachable source paths. **Reuse** identifies primitives avail
 
 ## Discovery and inspection
 
+The [resource identity contract](cli.md#resource-identity) defines the visible package and standalone file sets. Discovery uses the mounted directory metadata. Object inspection supplies the export count after identity resolution.
+
 | Resource and input | FModel operation and result | Cue4X disposition and verification sample |
 | --- | --- | --- |
 | Mounted file or folder | Browses mounted archive entries and loose files, with optional archive filtering. Searches visible paths by text or regex. Package payload entries stay out of the tree. Loose-file admission also depends on the provider's extension filter. [Browse][browse] · [Search][search] · [Loose-file provider][files] | **Reuse** provider entries. **Adapt** effective-source selection, paging and standalone-file discovery. Verify a loose root and Pak/IoStore containing same-stem map/asset, shadowed paths, a sidecar, known loose types and an unknown extension. |
