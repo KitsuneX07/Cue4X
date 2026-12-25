@@ -80,7 +80,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `profile check <name-or-file>` | Validate settings and report local input availability offline. |
 | `profile update <name> [--from FILE]` | Replace settings from a file or, when omitted, refresh configured remote inputs. |
 | `info` | Mount and report version, mounted and unavailable archive counts, mapping availability and bounded diagnostics. Successful mounting alone says nothing about property decoding. |
-| `search [text] [--under prefix]` | Filter visible package paths by literal substring and optional directory prefix at a segment boundary, both ordinal case-insensitive. Omit text to browse. Read only the index. |
+| `search [text] [--under prefix]` | Filter visible package paths by literal substring and optional directory prefix at a segment boundary, both ordinal case-insensitive. Omit text to browse. Read only the index unless --scan is explicit. |
 | `inspect <package-id>` | List export slots in ascending order with name and type when known. Prefer export metadata. Keep unknown types explicit as `null`. |
 | `inspect <object-id> [--at selector]` | Decode the selected object as needed. List one level of properties or elements, or return a selected scalar. Do not follow references automatically. |
 | `refs <package-id>` | Find incoming package imports recorded in mounted IoStore headers. Always return `scope:"iostore-imports"` and coverage counts. |
@@ -253,6 +253,14 @@ Test through the executable with independent stdout, stderr and exit assertions.
 5. Export two textures in one mount with one occupied destination. Check unchanged existing bytes, decode the new PNG independently, and retry just the failed item.
 
 ### Search filters
+
+### Search distributions and object scans
+
+Use `--group directory` (immediate containing path, empty for root) or `--group size` (keys `<1KiB`, `1KiB..<1MiB`, `>=1MiB`) with package or file paths. Both read the index. Count each effective entry once and sum its indexed logical file size in bytes, excluding separate payloads, archive compression and decoded memory. Groups have fixed fields `group,count,bytes` and reject --fields. Stop at the first new key beyond 10,000 groups and report partial coverage.
+
+Object scans require a path expression or --under and package kind. Narrow first. Every page reopens at most the first 100 matching packages in ordinal path order and reads up to 10,000 export slots in slot order. Use `--scan exports` for metadata, optionally with `--group type` to count export slots per class (group,count). Use `--scan properties --property Score` to decode direct tags on each candidate object, up to 4096 tags per object. Neither traverses nested properties or follows references. Both accept --type for exact class equality. Class and tag names are case sensitive. --value accepts one JSON scalar compared to the inspect value, including explicit null. Omit it for presence. Missing tags never match. Unsupported comparisons and decode failures count as incomplete. Repeated names retain separate ordinal selectors. Pass id and optional at to inspect. Object rows retain id,type and applicable at alongside projected path and kind.
+
+Groups sort by ordinal key. Use next with identical filters, scope, grouping and fields. Each page repeats the scan. A limit bounds emitted rows only. The scan object counts packages attempted, exports visited and failed operations, with incomplete for failures or truncation and truncated for a reached bound that excluded candidates. Incomplete scans return partial, exit 6 and a diagnostic even with no hits. Narrow the scope to recover omitted candidates. Index mount coverage remains separate. Async status packagesRead advances after each attempted package. Cancellation is cooperative between packages, slots and tags.
 
 Run `cue4x search --kind all --children` at the root, then pass a returned directory path to `--under` without a trailing slash. Directories retain path and kind and have no ID. Resource rows retain id with any comma-separated projection of id, path and kind. Choose package (default), directory, file or all with `--kind`. Combine filters by intersection. `--ext` accepts a final extension with optional dot and excludes directories. Literal matching treats punctuation literally. `--match glob` matches the entire path with * and ? spanning separators. `--match regex` uses non-backtracking expressions with a 100 ms per-path timeout. Matching ignores case.
 
