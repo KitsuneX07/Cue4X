@@ -195,7 +195,7 @@ public partial class CliTests
             var other = await ObjectId("Other", 0);
             await Check(2, "invalid_argument", "preview", shield, "--size", "513");
             await Check(2, "invalid_argument", "preview", "bad");
-            await Check(2, "invalid_argument", ["preview", ..Enumerable.Repeat(badge, 17)]);
+            await Check(2, "invalid_argument", ["preview", .. Enumerable.Repeat(badge, 17)]);
             await Check(3, "not_found", "preview", badge, shield[..^1] + "2");
             await Check(4, "stale_id", "preview", shield, shield[..4] + new string('0', 64) + shield[68..]);
             await Check(5, "unsupported", "preview", other);
@@ -239,5 +239,75 @@ public partial class CliTests
             if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
             directory.Delete(true);
         }
+    }
+    [Theory]
+    [InlineData("UE5_8", true)]
+    [InlineData("UE6_0", false)]
+    public async Task CompressedWaves(string version, bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            var config = directory.CreateSubdirectory("config").FullName;
+            var root = directory.CreateSubdirectory("data");
+            File.WriteAllText(profile, $$"""{"game":"GAME_{{version}}","root":"data"}""");
+            var tagged = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+                "../../../../../external/CUE4Parse/CUE4Parse.Tests/Fixtures", version, "IoStore", "Tagged"));
+            foreach (var file in Directory.GetFiles(tagged, "global.u*").Concat(
+                Directory.GetFiles(Path.Combine(tagged, "Uncompressed"), "*.u*")))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+
+            using var provider = new DefaultFileProvider(root, SearchOption.TopDirectoryOnly,
+                new VersionContainer(Enum.Parse<EGame>("GAME_" + version)));
+            provider.Initialize();
+            provider.Mount();
+            async Task<JsonElement> Check(params string[] args)
+            {
+                var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+                Assert.True(result.Exit == 0, result.Stderr);
+                Assert.Empty(result.Stderr);
+                return JsonLine(result.Stdout).GetProperty("items")[0];
+            }
+            foreach (var name in new[] { "ADPCM", "BinkAudio", "Opus", "PlatformSpecific", "ProjectDefined", "RADAudio" })
+            {
+                var asset = "SW_Format_" + name;
+                var package = (await Check("search", asset)).GetProperty("id").GetString()!;
+                var id = (await Check("inspect", package)).GetProperty("id").GetString()!;
+                var wave = Assert.IsType<USoundWave>(provider.LoadPackage(provider.Files.Keys.Single(
+                    path => path.EndsWith("/" + asset + ".uasset"))).GetExport(0));
+                var codec = name switch
+                {
+                    "ADPCM" => "ADPCM",
+                    "BinkAudio" => "BINKA",
+                    "Opus" => "OPUS",
+                    "RADAudio" => "RADA",
+                    _ => "OGG"
+                };
+                Assert.Equal(codec, wave.RunningPlatformData!.AudioFormat.Text.Split('_')[0]);
+                var expected = wave.RunningPlatformData.Chunks.SelectMany(chunk =>
+                    chunk.BulkData.Data!.Take(chunk.AudioDataSize)).ToArray();
+                var item = await Check("export", id, "--format", "audio", "--output", name);
+                Assert.Equal(expected, File.ReadAllBytes(item.GetProperty("path").GetString()!));
+                if (codec == "OGG")
+                {
+                    Assert.True(expected.AsSpan().StartsWith("OggS"u8));
+                    var converted = await Check("export", id, "--format", "wav", "--output", name + "Wave");
+                    var full = File.ReadAllBytes(converted.GetProperty("path").GetString()!);
+                    var preview = await Run(independent ? ["preview", id, "--duration-ms", "25", "--no-daemon"]
+                        : ["preview", id, "--duration-ms", "25"], directory.FullName, config, profile);
+                    Assert.True(preview.Exit == 0, preview.Stderr);
+                    Assert.Empty(preview.Stderr);
+                    var clip = JsonLine(preview.Stdout);
+                    var frames = BitConverter.ToInt32(full, 24) / 40;
+                    Assert.Equal(frames, clip.GetProperty("frames").GetInt32());
+                    var pcm = File.ReadAllBytes(clip.GetProperty("path").GetString()!)[44..];
+                    Assert.Equal(frames * BitConverter.ToInt16(full, 32), pcm.Length);
+                    Assert.Equal(full[44..(44 + pcm.Length)], pcm);
+                    Assert.Contains(pcm, sample => sample != 0);
+                }
+            }
+        }
+        finally { directory.Delete(true); }
     }
 }
