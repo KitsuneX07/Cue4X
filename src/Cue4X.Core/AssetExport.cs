@@ -90,7 +90,8 @@ public static class AssetExport
             if (format == "metadata" && slot >= 0) throw new SelectionError("invalid_argument");
             if (slot >= 0)
             {
-                package = mount.Provider.LoadPackage(selection.File);
+                try { package = mount.Provider.LoadPackage(selection.File); }
+                catch (CUE4Parse.UE4.Exceptions.MappingException) { throw new SelectionError("mapping_required"); }
                 if (slot >= package.ExportMapLength) throw new SelectionError("not_found");
             }
             if (format is "json" or "metadata")
