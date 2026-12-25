@@ -7,6 +7,13 @@ namespace Cue4X.Cli;
 
 internal static class Export
 {
+    internal static T[] Bounded<T>(IEnumerable<T> selection)
+    {
+        var items = selection.Take(101).ToArray();
+        if (items.Length > 100) throw new SelectionError("invalid_argument");
+        return items;
+    }
+
     internal sealed record Result(Artifact[]? Items = null, string? Error = null);
 
     internal sealed record Query(string[] Ids, string Directory, bool Overwrite, string Format, int? Quality,
@@ -28,12 +35,15 @@ internal static class Export
                         return new(Error: "invalid_argument");
                     if (Folder[..64] != resources.Version) return new(Error: "stale_id");
                     var prefix = Folder[65..] + "/";
-                    if (!ResourceId.ValidPath(Folder[65..]) || Format is not ("embedded" or "raw" or "json" or "metadata"))
+                    if (!ResourceId.ValidPath(Folder[65..]) || Format == "media")
                         return new(Error: "invalid_argument");
                     if (resources.Conflicts.Any(c => c.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
                         return new(Error: "ambiguous_source");
-                    values = resources.Entries.Where(e => e.Id.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                        && (Format == "raw" || e.Id.IsPackage)).Take(101).Select(e => e.Id.ToString()).ToArray();
+                    var inputs = Bounded(resources.Entries.Where(e => e.Id.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                        && (Format == "raw" || e.Id.IsPackage)).Select(e => e.Id));
+                    values = Format is "embedded" or "raw" or "json" or "metadata"
+                        ? inputs.Select(id => id.ToString()).ToArray()
+                        : Bounded(AssetExport.MatchingObjects(mount, resources, inputs, Format, Mip, Lod, Nanite, Morphs, Materials, token));
                 }
                 if (values.Length == 0) return new(Error: "not_found");
                 if (values.Length > 100) return new(Error: "invalid_argument");
@@ -60,6 +70,7 @@ internal static class Export
                     return new(Error: "canceled");
                 return new(receipts.ToArray());
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return new(Error: "canceled"); }
             catch (SelectionError error) { return new(Error: error.Code); }
             catch (InvalidSetting) { return new(Error: "invalid_argument"); }
             catch (Exception) { return new(Error: "io_error"); }
@@ -90,10 +101,10 @@ internal static class Export
             Conversions = ["heightmap", "weightmap", "media", "embedded", "raw", "gif", "png", "jpeg", "webp", "tga", "hdr", "audio", "wav", "glb", "psk", "pskx", "uemodel", "usda", "abc", "psa", "ueanim", "uepose", "material", "material-png", "cpp", "json", "metadata"],
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
                 "mapping_required", "missing_skeleton", "codec_unavailable", "vgmstream_missing", "radadec_missing", "decoder_timeout", "unsupported", "decode_failed", "io_error", "output_exists", "daemon_unavailable", "partial"],
-            Cost = "1–20 positional IDs or up to 100 batch items. Default synchronous.",
+            Cost = "1–20 positional IDs or up to 100 batch items. Folder conversions scan up to 100 packages in mounted order and select matching object IDs in slot order. Default synchronous.",
             Recovery = "For vgmstream_missing configure CUE4X_VGMSTREAM or request explicit approval before install-vgmstream. For radadec_missing set CUE4X_RADADEC to a trusted absolute radadec.exe path. Retry only failed IDs after fixing the destination or data."
         };
-        var folder = new Option<string>("--folder") { Description = "VERSION:mounted/path, recursive, embedded, raw, json or metadata packages (1–100). Use a fresh output directory." };
+        var folder = new Option<string>("--folder") { Description = "VERSION:mounted/path, recursive raw, embedded, json, metadata or matching package objects except media. Narrow to 100 packages and 100 results. Use a fresh output directory." };
         var manifest = new Option<string>("--ids-file") { Description = "UTF-8 file with 1–100 exact IDs, one per line. Batch output uses one directory per mounted path." };
         var background = new Option<bool>("--async") { Arity = ArgumentArity.Zero, Description = "Queue export and page receipts with jobs result." };
         command.Add(folder);
@@ -187,8 +198,8 @@ internal static class Export
             try { directory = LocalProfile.Resolve(p.GetValue(output)!, Environment.CurrentDirectory, "output"); }
             catch (InvalidSetting) { return Output.Invalid("Invalid output path."); }
             if (scope != null && (scope.Length < 66 || scope[64] != ':' || !ResourceId.ValidVersion(scope[..64]) ||
-                !ResourceId.ValidPath(scope[65..]) || target is not ("embedded" or "raw" or "json" or "metadata")))
-                return Output.Invalid("Use VERSION:mounted/path with embedded, raw, json or metadata.");
+                !ResourceId.ValidPath(scope[65..]) || target == "media"))
+                return Output.Invalid("Use VERSION:mounted/path. Select media banks by file ID.");
             var settings = Profiles.Read(selection);
             try
             {
@@ -213,7 +224,8 @@ internal static class Export
             catch (Exception) { return Failure("mount_failed"); }
 
             int Failure(string code) => Output.Error(Class(code), code, "Could not export every resource.",
-                target == "media" && code is ("unsupported" or "decode_failed")
+                scope != null && code == "invalid_argument" ? "Narrow the folder to 100 inputs and 100 matching objects or use --ids-file."
+                : target == "media" && code is ("unsupported" or "decode_failed")
                     ? "Inspect the bank and check its ranges. AWB/ACB requires plain ADX v3/v4. FMOD requires plain FSB5 v1 PCM16. Use raw for the complete file."
                     : command.Recovery!);
         })));
