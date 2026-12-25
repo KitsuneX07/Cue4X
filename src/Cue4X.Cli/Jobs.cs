@@ -7,7 +7,7 @@ internal static class Jobs
     internal static readonly object Shape = new
     {
         id = "string", state = "queued|running|completed|failed|canceled",
-        succeeded = "integer (pages)", failed = "integer (attempts)", error = "string|null"
+        packagesRead = "integer (object scans)", succeeded = "integer (pages)", failed = "integer (attempts)", error = "string|null"
     };
 
     public static Command Create()
@@ -28,9 +28,9 @@ internal static class Jobs
                 "list" => new { items = new[] { Shape } },
                 "result" => new
                 {
-                    items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory" } },
+                    items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
                     next = "string|null", resultNext = "string|null",
-                    partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", conflicts = "integer" }
+                    scan = ScanCoverage.Shape, partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", conflicts = "integer" }
                 },
                 _ => Shape
             })

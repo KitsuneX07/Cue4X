@@ -88,7 +88,7 @@ internal static class Daemon
         if (independent || !Supported)
         {
             using var session = new MountSession();
-            return session.Use(settings, (mount, index) => (mount.Info, filter?.Find(mount.Info, index), inspection?.Read(mount, index), export?.Run(settings, mount, index), preview?.Run(settings, mount, index)), cancellation);
+            return session.Use(settings, (mount, index) => (mount.Info, filter?.Find(mount, index, cancellation), inspection?.Read(mount, index), export?.Run(settings, mount, index), preview?.Run(settings, mount, index)), cancellation);
         }
 
         var file = Profiles.Location(selection);
@@ -310,10 +310,10 @@ internal static class Daemon
         if (request.Action == "submit" && request.Filter is { Offset: >= 0, Size: >= 1 and <= 100 } filter &&
             request.Fields is { Length: >= 1 } fields && fields.All(f => f is "id" or "path" or "kind"))
         {
-            return new Reply(true, Jobs: jobs.Submit(token =>
+            return new Reply(true, Jobs: jobs.Submit((token, progress) =>
                 background.Use(ReadProfile(request), (mount, index) =>
                 {
-                    var page = filter.Find(mount.Info, index, token);
+                    var page = filter.Find(mount, index, token, progress);
                     if (page == null) throw new JobQueue.SearchFailure("stale_cursor");
                     if (filter.Offset > 0 && page.Rows.Length == 0) throw new JobQueue.SearchFailure("invalid_cursor");
                     return new JobQueue.Result(mount.Info, page, fields, filter.Key(fields), filter.Offset, filter.Size);
@@ -336,7 +336,7 @@ internal static class Daemon
                     (request.Action == "inspect") != (request.Inspection != null))
                     throw new InvalidDataException();
                 (info, page, inspection, export, preview) = mounts.Use(profile, (mount, index) =>
-                    (mount.Info, request.Filter?.Find(mount.Info, index), request.Inspection?.Read(mount, index), request.Export?.Run(profile, mount, index), request.Preview?.Run(profile, mount, index)));
+                    (mount.Info, request.Filter?.Find(mount, index), request.Inspection?.Read(mount, index), request.Export?.Run(profile, mount, index), request.Preview?.Run(profile, mount, index)));
             }
             catch (RegexMatchTimeoutException)
             {

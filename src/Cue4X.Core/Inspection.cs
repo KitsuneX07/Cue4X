@@ -20,7 +20,12 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
             ? index.ResolveObject(id.ToString(), file => (loaded = mount.Provider.LoadPackage(file)).ExportMapLength)
             : index.Resolve(id.ToString());
         var package = loaded ?? mount.Provider.LoadPackage(target.File);
-        if (target.Slot is not int slot)
+        return Describe(package, id, target.Slot);
+    }
+
+    public static Inspection Describe(IPackage package, ResourceId id, int? selected)
+    {
+        if (selected is not int slot)
             return new("", null, "package", null, new ChildrenList(package.ExportMapLength, i =>
             {
                 var identity = new ExportSlot(id.Object(i));
@@ -39,10 +44,19 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
                 var export = package.ResolvePackageIndex(new FPackageIndex(package, i + 1));
                 return new("", export?.Name.Text, export?.Class?.Name.Text, identity);
             }));
+        var obj = Decode(package, slot);
+        return Properties("", obj.Name, obj.ExportType, obj.Properties, id);
+    }
+
+    public static IPackage Load(GameMount mount, Selection target) => mount.Provider.LoadPackage(target.File);
+
+    public static List<FPropertyTag> Tags(IPackage package, int slot) => Decode(package, slot).Properties;
+
+    private static CUE4Parse.UE4.Assets.Exports.UObject Decode(IPackage package, int slot)
+    {
         if (package.HasFlags(EPackageFlags.PKG_UnversionedProperties) && package.Mappings == null)
             throw new SelectionError("mapping_required");
-        var obj = package.GetExport(slot) ?? throw new SelectionError("decode_failed");
-        return Properties("", obj.Name, obj.ExportType, obj.Properties, id);
+        return package.GetExport(slot) ?? throw new SelectionError("decode_failed");
     }
 
     private sealed class ChildrenList(int count, Func<int, Inspection> read) : IReadOnlyList<Inspection>
@@ -61,7 +75,7 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
             return Read($"{at}/{i}", tag.Name.Text, tag.PropertyType.Text, tag.Tag, id);
         }));
 
-    internal static Inspection Read(string at, string? name, string type, FPropertyTagType? tag,
+    public static Inspection Read(string at, string? name, string type, FPropertyTagType? tag,
         ResourceId id)
     {
         Inspection Element(int i, FPropertyTagType? element, string? label = null) =>

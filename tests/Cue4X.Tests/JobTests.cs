@@ -11,8 +11,9 @@ public partial class CliTests
         using var queue = new JobQueue();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
-        var active = queue.Submit(token =>
+        var active = queue.Submit((token, report) =>
         {
+            report(7);
             entered.SetResult();
             release.Wait(TimeSpan.FromSeconds(10));
             token.ThrowIfCancellationRequested();
@@ -21,6 +22,7 @@ public partial class CliTests
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(7, queue.Read("status", active.Id).Job!.PackagesRead);
             Assert.Equal(TimeSpan.Zero, queue.Idle(TimeSpan.FromMinutes(1)));
             var waiting = Enumerable.Range(0, 8).Select(_ => queue.Submit(_ => throw new IOException()).Job!).ToArray();
             Assert.All(waiting, job => Assert.Equal("queued", job.State));

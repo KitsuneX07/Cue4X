@@ -17,6 +17,8 @@ Use the user's CLI executable. In a source checkout follow the README build step
 
 ## Narrow the selection
 
+For counts and indexed bytes use `cue4x search Shield --group directory`. Narrow by path before reading export metadata with `cue4x search Shield --scan exports --group type`. Decode only when needed, for example `cue4x search Shield --scan properties --property Score --value 41`. Recheck the returned object ID and at with inspect. Check partial and scan coverage before inferring absence. Narrow incomplete scans and use --async for slow pages.
+
 Translate the user's concept into likely path fragments and synonyms yourself. Start with a small package page such as `cue4x search Shield --limit 5`. Browse immediate children or narrow by directory before widening the query. Follow `next` with the same options and cursor until enough evidence is available. Pass each returned ID unchanged as one quoted argument. On stale IDs or cursors, recheck the mount, restart discovery and confirm the selection again.
 
 Inspect a matching package ID to distinguish exports by type, name and slot, including duplicate names. Inspect an object ID for specific properties, paging or drilling into a value as needed. Follow outgoing links there. For incoming dependencies use `refs` on the package ID. Report scanned and skipped counts with the results. Only indexed IoStore package imports count here. Soft references and property-level usage require separate evidence. An unsupported index leaves incoming usage unknown.

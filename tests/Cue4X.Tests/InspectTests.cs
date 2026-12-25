@@ -37,6 +37,32 @@ public partial class CliTests
                 return default;
             }
 
+            var grouped = await Check(0, null, "search", "--under", "Fixture/Content", "--scan", "exports", "--group", "type");
+            var texture = grouped.GetProperty("items").EnumerateArray().Single(row => row.GetProperty("group").GetString() == "Texture2D");
+            Assert.Equal(3, texture.GetProperty("count").GetInt32());
+            var directoryStats = await Check(0, null, "search", "Shield", "--group", "directory");
+            var folder = directoryStats.GetProperty("items")[0];
+            Assert.Equal("Fixture/Content", folder.GetProperty("group").GetString());
+            Assert.Equal(1, folder.GetProperty("count").GetInt32());
+            Assert.Equal(740, folder.GetProperty("bytes").GetInt64());
+            var sizes = await Check(0, null, "search", "Shield", "--group", "size");
+            Assert.Equal(folder.GetProperty("bytes").GetInt64(), sizes.GetProperty("items")[0].GetProperty("bytes").GetInt64());
+            string[] scan = ["search", "Shield", "--scan", "properties", "--type", "Texture2D", "--property", "Score"];
+            var matches = await Check(0, null, [..scan, "--limit", "1"]);
+            var continuation = matches.GetProperty("next").GetString()!;
+            await Check(2, "invalid_cursor", [..scan, "--cursor", continuation, "--value", "41"]);
+            var selected = await Check(0, null, [..scan, "--value", "41"]);
+            var hit = Assert.Single(selected.GetProperty("items").EnumerateArray());
+            Assert.Equal("/1", hit.GetProperty("at").GetString());
+            Assert.EndsWith("#0", hit.GetProperty("id").GetString());
+            Assert.Empty((await Check(0, null, [..scan, "--value", "null"])).GetProperty("items").EnumerateArray());
+            await Check(2, "invalid_argument", "search", "--scan", "exports");
+            File.WriteAllBytes(Path.Combine(root.FullName, "Broken.uasset"), [0]);
+            var broken = await Run(["search", "Broken", "--scan", "exports", "--no-daemon"], profile: profile);
+            Assert.Equal(6, broken.Exit);
+            Assert.Equal("partial", JsonLine(broken.Stderr).GetProperty("code").GetString());
+            Assert.Equal(1, JsonLine(broken.Stdout).GetProperty("scan").GetProperty("failed").GetInt32());
+            File.Delete(Path.Combine(root.FullName, "Broken.uasset"));
             var search = await Check(0, null, "search", "Shield");
             var package = search.GetProperty("items")[0].GetProperty("id").GetString()!;
             await Check(5, "unsupported", "refs", package);

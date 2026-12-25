@@ -7,26 +7,28 @@ namespace Cue4X.Cli;
 
 internal static class Search
 {
-    internal sealed record Row(string? Id, string Path, string Kind);
-    internal sealed record Page(Row[] Rows, int Conflicts, string? FirstConflict);
+    internal sealed record Row(string? Id, string Path, string Kind, string? Type = null, string? At = null, long? Count = null, long? Bytes = null);
+    internal sealed record Page(Row[] Rows, int Conflicts, string? FirstConflict, ScanCoverage? Scan = null);
 
     internal sealed record Filter(string Query, string Directory, string Kind, bool Direct, string? Extension,
-        string Match, int Offset, int Size, string Version)
+        string Match, int Offset, int Size, string Version, ScanOptions? Scan = null)
     {
         public ResourceSearch Compile() => new(Query, Directory, Kind, Direct, Extension, Match);
 
         public string Key(string[] projection) => JsonSerializer.Serialize(new
         {
-            query = Query, directory = Directory, type = Kind, direct = Direct, extension = Extension, match = Match, projection
+            query = Query, directory = Directory, type = Kind, direct = Direct, extension = Extension, match = Match, projection, Scan
         });
 
-        public Page? Find(MountInfo info, Func<ResourceIndex> getIndex, CancellationToken cancellation = default)
+        public Page? Find(GameMount mount, Func<ResourceIndex> getIndex, CancellationToken cancellation = default, Action<int>? progress = null)
         {
             if (Offset < 0 || Size is < 1 or > 100)
                 throw new InvalidDataException();
-            if (Version.Length > 0 && Version != info.Version)
+            if (Version.Length > 0 && Version != mount.Info.Version)
                 return null;
             var index = getIndex();
+            if (Scan != null)
+                return Scan.Run(this, mount, index, cancellation, progress);
             var rows = Compile().Find(index, cancellation).Skip(Offset).Take(Size + 1)
                 .Select(row => new Row(row.Id?.ToString(), row.Path, row.Kind)).ToArray();
             return new Page(rows, index.Conflicts.Count, index.Conflicts.FirstOrDefault()?.Path);
@@ -43,22 +45,32 @@ internal static class Search
         var ext = new Option<string>("--ext") { Description = "Final file extension, e.g. uasset." };
         var mode = new Option<string>("--match") { Description = "literal (default), glob (* and ? on full path) or regex (non-backtracking)." };
         var fields = new Option<string>("--fields") { Description = "Comma-separated id,path,kind. Retains resource IDs and directory paths." };
+        var scan = new Option<string>("--scan") { Description = "exports reads class metadata, properties decodes top-level tags. Requires text or --under. Up to 100 packages." };
+        var objectType = new Option<string>("--type") { Description = "Exact export class with --scan." };
+        var property = new Option<string>("--property") { Description = "Exact top-level name with --scan properties. Each occurrence retains at." };
+        var value = new Option<string>("--value") { Description = "JSON scalar equality with --property, e.g. 40 or null." };
+        var group = new Option<string>("--group") { Description = "directory or size from index, type with --scan exports. Fixed group fields." };
         var background = new Option<bool>("--async") { Arity = ArgumentArity.Zero, Description = "Queue this page on Windows x64. Use jobs status and jobs result. Excludes --no-daemon." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
-        var command = new CliCommand("search", "Browse effective paths without decoding packages.",
+        var command = new CliCommand("search", "Browse effective paths, group indexed sizes or explicitly scan package objects.",
             "cue4x search Shield --limit 5", new
             {
-                submission = Jobs.Shape,
-                items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory" } },
+                submission = Jobs.Shape, scan = ScanCoverage.Shape,
+                items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
                 next = "string|null", partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", conflicts = "integer" }
             })
         {
-            Cost = "Mount local indexes and scan effective paths.",
+            Cost = "Index only by default. --scan reads up to 100 packages and 10000 exports per page. Properties decodes objects.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "profile_required",
                 "io_error", "mount_failed", "daemon_unavailable", "ambiguous_source", "partial", "queue_full", "internal"],
             Recovery = "Retry queue_full later. Check filters and profile, restart paging after inventory changes."
         };
+        command.Add(scan);
+        command.Add(objectType);
+        command.Add(property);
+        command.Add(value);
+        command.Add(group);
         command.Add(background);
         command.Add(text);
         command.Add(profile);
@@ -87,7 +99,12 @@ internal static class Search
             var direct = p.GetValue(children);
             var extension = p.GetValue(ext);
             var match = p.GetValue(mode) ?? "literal";
-            var filter = new Filter(query, directory, type, direct, extension, match, 0, p.GetValue(limit), "");
+            var options = new ScanOptions(p.GetValue(scan), p.GetValue(objectType), p.GetValue(property), p.GetValue(value), p.GetValue(group));
+            var requested = options.Mode != null || options.Type != null || options.Property != null || options.Value != null || options.Group != null;
+            if (requested &&
+                (!options.Valid(type, directory, query) || options.Group != null && p.GetValue(fields) != null))
+                return Output.Invalid("Check scan scope, filters and grouping in search help. Groups have fixed fields.");
+            var filter = new Filter(query, directory, type, direct, extension, match, 0, p.GetValue(limit), "", requested ? options : null);
             try
             {
                 filter.Compile();
@@ -144,7 +161,16 @@ internal static class Search
         if (offset > 0 && page.Length == 0) return Paging.InvalidCursor();
         var items = page.Take(size).Skip(start).Take(count).Select(row =>
         {
-            var item = new Dictionary<string, string>();
+            var item = new Dictionary<string, object>();
+            if (row.Count != null)
+            {
+                item["group"] = row.Path;
+                item["count"] = row.Count;
+                if (row.Bytes != null) item["bytes"] = row.Bytes;
+                return item;
+            }
+            if (row.Type != null) item["type"] = row.Type;
+            if (row.At != null) item["at"] = row.At;
             if (row.Id != null) item["id"] = row.Id;
             if (row.Id == null || projection.Contains("path")) item["path"] = row.Path;
             if (row.Id == null || projection.Contains("kind")) item["kind"] = row.Kind;
@@ -154,11 +180,16 @@ internal static class Search
         var output = new
         {
             items, next = paging.Next(page.Length > size, offset + size),
-            partial = info.Partial || conflicts > 0,
+            partial = info.Partial || conflicts > 0 || result.Scan?.Incomplete == true,
             coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable, conflicts }
         };
-        if (snapshot == null) Output.Json(output);
+        if (result.Scan != null)
+            Output.Json(new { items, output.next, output.partial, output.coverage, scan = result.Scan,
+                resultNext = snapshot?.Next(Math.Min(page.Length, size) > start + count, start + count) });
+        else if (snapshot == null) Output.Json(output);
         else Output.Json(new { items, output.next, output.partial, output.coverage, resultNext = snapshot.Next(Math.Min(page.Length, size) > start + count, start + count) });
+        if (result.Scan?.Incomplete == true)
+            return Output.Error(Exit.Partial, "partial", "Scan coverage is incomplete.", "Narrow the scope and check mappings.");
         if (info.Partial)
             return Output.Error(Exit.Partial, "partial", "Some archives are unavailable.", "Verify archive access and keys.");
         if (conflicts > 0)

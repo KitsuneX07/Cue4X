@@ -1,0 +1,145 @@
+using System.Text.Json;
+using Cue4X.Core;
+
+namespace Cue4X.Cli;
+
+internal sealed record ScanCoverage(int Packages, int Exports, int Failed, bool Truncated)
+{
+    public bool Incomplete => Failed > 0 || Truncated;
+    public static readonly object Shape = new { packages = "integer", exports = "integer", failed = "integer", truncated = "boolean", incomplete = "boolean" };
+}
+
+internal sealed record ScanOptions(string? Mode, string? Type, string? Property, string? Value, string? Group)
+{
+    public bool Valid(string kind, string directory, string query)
+    {
+        if (Group is "directory" or "size")
+            return kind is "package" or "file" && Mode == null && Type == null && Property == null && Value == null;
+        if (kind != "package" || directory.Length + query.Length == 0 || Type == "" ||
+            Group is not (null or "type")) return false;
+        if (Mode == "exports") return Property == null && Value == null;
+        if (Mode != "properties" || string.IsNullOrEmpty(Property) || Group != null) return false;
+        if (Value == null) return true;
+        try
+        {
+            return JsonSerializer.Deserialize<JsonElement>(Value).ValueKind is not (JsonValueKind.Array or JsonValueKind.Object);
+        }
+        catch (JsonException) { return false; }
+    }
+
+    public Search.Page Run(Search.Filter filter, GameMount mount, ResourceIndex index,
+        CancellationToken token, Action<int>? progress)
+    {
+        var groups = new SortedDictionary<string, (long Count, long Bytes)>(StringComparer.Ordinal);
+        var rows = new List<Search.Row>();
+        var remaining = filter.Offset;
+        var packages = 0;
+        var exports = 0;
+        var failed = 0;
+        var truncated = false;
+        var expected = Value == null ? default : JsonSerializer.Deserialize<JsonElement>(Value);
+
+        void Add(string key, long bytes)
+        {
+            if (!groups.TryGetValue(key, out var total) && groups.Count >= 10000)
+            {
+                truncated = true;
+                return;
+            }
+            groups[key] = (total.Count + 1, total.Bytes + bytes);
+        }
+
+        void Hit(ResourceId id, string type, string? at)
+        {
+            if (remaining > 0) remaining--;
+            else if (rows.Count <= filter.Size)
+                rows.Add(new(id.ToString(), id.Path, "object", type, at));
+        }
+
+        void MatchTags(CUE4Parse.UE4.Assets.IPackage package, int i, ResourceId objectId, string type)
+        {
+            var tags = Inspection.Tags(package, i);
+            if (tags.Count > 4096)
+            {
+                failed++;
+                return;
+            }
+            for (var j = 0; j < tags.Count; j++)
+            {
+                token.ThrowIfCancellationRequested();
+                var property = tags[j];
+                if (property.Name.Text != Property) continue;
+                var at = $"/{j}";
+                if (Value != null)
+                {
+                    var tag = Inspection.Read(at, Property, property.PropertyType.Text, property.Tag, objectId);
+                    if (tag.Children != null || tag.Value != null && !tag.Value.GetType().IsPrimitive && tag.Value is not string)
+                    {
+                        failed++;
+                        continue;
+                    }
+                    if (!JsonElement.DeepEquals(expected, JsonSerializer.SerializeToElement(tag.Value))) continue;
+                }
+                Hit(objectId, type, at);
+            }
+        }
+
+        foreach (var row in filter.Compile().Find(index, token))
+        {
+            var id = row.Id!;
+            var target = index.Resolve(id.ToString());
+            if (Mode == null)
+            {
+                var bytes = target.File.Size;
+                var key = Group == "directory" ? row.Path[..Math.Max(0, row.Path.LastIndexOf('/'))] :
+                    bytes < 1024 ? "<1KiB" : bytes < 1048576 ? "1KiB..<1MiB" : ">=1MiB";
+                Add(key, bytes);
+                if (truncated) break;
+                continue;
+            }
+            if (packages == 100)
+            {
+                truncated = true;
+                break;
+            }
+            packages++;
+            try
+            {
+                var package = Inspection.Load(mount, target);
+                var slots = Inspection.Describe(package, id, null).Children!;
+                for (var i = 0; i < slots.Count; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (exports == 10000)
+                    {
+                        truncated = true;
+                        break;
+                    }
+                    exports++;
+                    try
+                    {
+                        var type = slots[i].Type;
+                        if (string.IsNullOrEmpty(type))
+                        {
+                            failed++;
+                            continue;
+                        }
+                        if (Type != null && type != Type) continue;
+                        if (Group == "type") Add(type, 0);
+                        else if (Property == null) Hit(id.Object(i), type, null);
+                        else MatchTags(package, i, id.Object(i), type);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { failed++; }
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { failed++; }
+            progress?.Invoke(packages);
+            if (truncated) break;
+        }
+        if (Group != null)
+            rows.AddRange(groups.Skip(filter.Offset).Take(filter.Size + 1).Select(pair =>
+                new Search.Row(null, pair.Key, "group", Count: pair.Value.Count, Bytes: Mode == null ? pair.Value.Bytes : null)));
+        return new(rows.ToArray(), index.Conflicts.Count, index.Conflicts.FirstOrDefault()?.Path,
+            new(packages, exports, failed, truncated));
+    }
+}

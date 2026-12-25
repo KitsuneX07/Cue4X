@@ -6,7 +6,7 @@ namespace Cue4X.Cli;
 internal sealed class JobQueue : IDisposable
 {
     internal sealed class SearchFailure(string code) : Exception { public string Code => code; }
-    internal sealed record Status(string Id, string State, int Succeeded, int Failed, string? Error);
+    internal sealed record Status(string Id, string State, int Succeeded, int Failed, string? Error, int PackagesRead = 0);
     internal sealed record Result(MountInfo Info, Search.Page Page, string[] Fields, string Key, int Offset, int Size);
     internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null);
 
@@ -18,7 +18,7 @@ internal sealed class JobQueue : IDisposable
         public long Finished;
     }
 
-    private readonly Queue<(Job Job, Func<CancellationToken, Result> Run)> pending = new();
+    private readonly Queue<(Job Job, Func<CancellationToken, Action<int>, Result> Run)> pending = new();
     private readonly List<Job> history = [];
     private Job? running;
     private Task worker = Task.CompletedTask;
@@ -38,7 +38,9 @@ internal sealed class JobQueue : IDisposable
                 TimeSpan.FromMilliseconds(Math.Min(elapsed.TotalMilliseconds, milliseconds() - lastFinish));
     }
 
-    public Response Submit(Func<CancellationToken, Result> run)
+    public Response Submit(Func<CancellationToken, Result> run) => Submit((token, _) => run(token));
+
+    public Response Submit(Func<CancellationToken, Action<int>, Result> run)
     {
         lock (pending)
         {
@@ -64,7 +66,11 @@ internal sealed class JobQueue : IDisposable
             string? error = null;
             try
             {
-                data = work.Run(work.Job.Stop.Token);
+                data = work.Run(work.Job.Stop.Token, count =>
+                {
+                    lock (pending)
+                        work.Job.Status = work.Job.Status with { PackagesRead = count };
+                });
                 if (JsonSerializer.SerializeToUtf8Bytes(data).Length > 8 * 1024 * 1024)
                     error = "result_too_large";
             }
@@ -92,7 +98,7 @@ internal sealed class JobQueue : IDisposable
 
     private void Finish(Job job, string state, string? error = null)
     {
-        job.Status = new(job.Status.Id, state, state == "completed" ? 1 : 0, error == null ? 0 : 1, error);
+        job.Status = new(job.Status.Id, state, state == "completed" ? 1 : 0, error == null ? 0 : 1, error, job.Status.PackagesRead);
         job.Stop.Dispose();
         job.Finished = lastFinish = milliseconds();
         Trim();
