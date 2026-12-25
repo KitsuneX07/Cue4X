@@ -9,8 +9,13 @@ public partial class CliTests
     public async Task MeshExportDiscovery()
     {
         var schema = JsonLine(await Success("schema", "export"));
-        Assert.Contains("glb", schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
-        Assert.Contains("glb", await Success("help", "export"));
+        var help = await Success("help", "export");
+        Assert.Contains("--lod", help);
+        foreach (var format in new[] { "glb", "psk", "pskx", "uemodel", "usda" })
+        {
+            Assert.Contains(format, schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
+            Assert.Contains(format, help);
+        }
     }
 
     [Theory]
@@ -68,6 +73,48 @@ public partial class CliTests
             var batch = await Check(0, null, "export", "--ids-file", "meshes.txt", "--format", "glb", "--output", "batch");
             VerifyTriangle(batch[0], skinned: true);
             VerifyTriangle(batch[1], skinned: false);
+
+            await Check(2, "invalid_argument", ["export", mesh, ..options, "--lod", "-1"]);
+            await Check(2, "invalid_argument", "export", mesh, "--format", "json", "--output", "out", "--lod", "all");
+            await Check(3, "not_found", ["export", rig, ..options, "--lod", "2"]);
+            await Check(5, "unsupported", "export", mesh, "--format", "psk", "--output", "out");
+            await Check(5, "unsupported", "export", rig, "--format", "pskx", "--output", "out");
+            var lower = await Check(0, null, ["export", mesh, ..options, "--lod", "1"]);
+            VerifyTriangle(lower[0], false, 1);
+            await Check(4, "output_exists", ["export", mesh, ..options, "--lod", "all"]);
+            Assert.False(File.Exists(Path.Combine(directory.FullName, "out", "Triangle.LOD0.glb")));
+            var levels = await Check(6, "partial", ["export", other, mesh, ..options, "--lod", "all", "--overwrite"]);
+            Assert.Equal("unsupported", levels[0].GetProperty("code").GetString());
+            Assert.Equal(2, levels[1].GetProperty("artifacts").GetArrayLength());
+
+            foreach (var format in new[] { "glb", "pskx", "psk", "uemodel", "usda" })
+            {
+                var inputs = format switch
+                {
+                    "pskx" => new[] { mesh },
+                    "psk" => new[] { rig },
+                    _ => new[] { mesh, rig }
+                };
+                File.WriteAllLines(Path.Combine(directory.FullName, "levels.txt"), inputs);
+                var items = await Check(0, null, "export", "--ids-file", "levels.txt", "--format", format,
+                    "--lod", "all", "--output", "levels");
+                Assert.Equal(inputs, items.EnumerateArray().Select(item => item.GetProperty("id").GetString()));
+                foreach (var item in items.EnumerateArray())
+                {
+                    var files = item.GetProperty("artifacts");
+                    Assert.Equal(2, files.GetArrayLength());
+                    Assert.Equal(item.GetProperty("path").GetString(), files[0].GetProperty("path").GetString());
+                    Assert.Equal(item.GetProperty("bytes").GetInt64(), files[0].GetProperty("bytes").GetInt64());
+                    for (var i = 0; i < 2; i++)
+                    {
+                        var path = files[i].GetProperty("path").GetString()!;
+                        Assert.EndsWith($".LOD{i}.{format}", path);
+                        Assert.Equal(i == 0 ? "primary" : "lod", files[i].GetProperty("role").GetString());
+                        Assert.Equal(files[i].GetProperty("bytes").GetInt64(), new FileInfo(path).Length);
+                        VerifyLevel(files[i], format, item.GetProperty("id").GetString() == rig, i);
+                    }
+                }
+            }
         }
         finally
         {
@@ -76,12 +123,128 @@ public partial class CliTests
         }
     }
 
-    // Read the GLB chunks and interleaved accessors independently of the conversion library.
-    private static void VerifyTriangle(JsonElement row, bool skinned)
+    private static void VerifyLevel(JsonElement file, string format, bool skinned, int lod)
     {
-        Assert.True(row.GetProperty("written").GetBoolean());
+        if (format == "glb")
+        {
+            VerifyTriangle(file, skinned, lod);
+            return;
+        }
+        var path = file.GetProperty("path").GetString()!;
+        var edge = (skinned ? 100 : 200) >> lod;
+        if (format == "usda")
+        {
+            var text = File.ReadAllText(path);
+            Assert.StartsWith("#usda 1.0", text);
+            Assert.Contains($"points = [(0, -0, 0), ({edge}, -0, 0), (0, -100, 0)]", text);
+            Assert.Contains("faceVertexIndices = [0, 1, 2]", text);
+            Assert.DoesNotContain("@", text);
+            if (skinned)
+            {
+                Assert.Contains("joints = [\"root\", \"root/tip\"]", text);
+                Assert.Contains("jointIndices = [0, 1, 0]", text);
+                Assert.Contains("jointWeights = [1, 1, 1]", text);
+                Assert.Contains("rel skel:skeleton = </Rig/Rig>", text);
+            }
+            return;
+        }
+        using var reader = new BinaryReader(File.OpenRead(path));
+        if (format == "uemodel") ReadModel(reader, skinned, edge, lod);
+        else ReadActorX(reader, skinned, edge);
+    }
+
+    private static void ReadActorX(BinaryReader reader, bool skinned, int edge)
+    {
+        var chunks = new Dictionary<string, long>();
+        while (reader.BaseStream.Position < reader.BaseStream.Length)
+        {
+            var name = System.Text.Encoding.ASCII.GetString(reader.ReadBytes(20)).TrimEnd('\0');
+            reader.ReadInt32();
+            var size = reader.ReadInt32();
+            var count = reader.ReadInt32();
+            chunks.Add(name, reader.BaseStream.Position);
+            reader.BaseStream.Position += size * count;
+        }
+        Assert.Equal(reader.BaseStream.Length, reader.BaseStream.Position);
+        Assert.Contains("ACTRHEAD", chunks.Keys);
+        reader.BaseStream.Position = chunks["PNTS0000"] + 12;
+        Assert.Equal(edge, reader.ReadSingle());
+        for (var i = 0; i < 3; i++)
+        {
+            reader.BaseStream.Position = chunks["VTXW0000"] + i * 16;
+            Assert.Equal(i, reader.ReadInt32());
+        }
+        reader.BaseStream.Position = chunks["FACE0000"];
+        Assert.Equal(new ushort[] { 1, 0, 2 }, new[] { reader.ReadUInt16(), reader.ReadUInt16(), reader.ReadUInt16() });
+        if (!skinned) return;
+        reader.BaseStream.Position = chunks["REFSKELT"];
+        Assert.Equal("root", System.Text.Encoding.ASCII.GetString(reader.ReadBytes(4)));
+        reader.BaseStream.Position = chunks["REFSKELT"] + 120;
+        Assert.Equal("tip", System.Text.Encoding.ASCII.GetString(reader.ReadBytes(3)));
+        reader.BaseStream.Position = chunks["RAWWEIGHTS"];
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(1f, reader.ReadSingle());
+            Assert.Equal(i, reader.ReadInt32());
+            Assert.Equal(i == 1 ? 1 : 0, reader.ReadInt32());
+        }
+    }
+
+    private static void ReadModel(BinaryReader reader, bool skinned, int edge, int lod)
+    {
+        string Text() => System.Text.Encoding.UTF8.GetString(reader.ReadBytes(reader.ReadInt32()));
+        Dictionary<string, long> Attributes()
+        {
+            var count = reader.ReadInt32();
+            var offsets = new Dictionary<string, long>();
+            for (var i = 0; i < count; i++)
+            {
+                var name = Text();
+                var length = reader.ReadInt32();
+                offsets.Add(name, reader.BaseStream.Position);
+                reader.BaseStream.Position += length;
+            }
+            return offsets;
+        }
+        Assert.Equal("UEFORMAT", System.Text.Encoding.ASCII.GetString(reader.ReadBytes(8)));
+        Assert.Equal("UEMODEL", Text());
+        reader.ReadByte();
+        Assert.Equal(skinned ? "Rig" : "Triangle", Text());
+        Assert.StartsWith("Fixture/", Text());
+        Assert.False(reader.ReadBoolean());
+        var root = Attributes();
+        reader.BaseStream.Position = root["LODS"];
+        Assert.Equal(1, reader.ReadInt32());
+        Assert.Equal($"LOD{lod}", Text());
+        var fields = Attributes();
+        reader.BaseStream.Position = fields["VERTICES"];
+        Assert.Equal(3, reader.ReadInt32());
+        reader.BaseStream.Position += 12;
+        Assert.Equal(edge, reader.ReadSingle());
+        reader.BaseStream.Position = fields["INDICES"];
+        Assert.Equal(new[] { 3, 0, 1, 2 }, Enumerable.Range(0, 4).Select(_ => reader.ReadInt32()));
+        if (!skinned) return;
+        reader.BaseStream.Position = root["SKELETON"];
+        reader.BaseStream.Position = Attributes()["BONES"];
+        Assert.Equal(2, reader.ReadInt32());
+        Assert.Equal("root", Text());
+        reader.BaseStream.Position = fields["WEIGHTS"];
+        Assert.Equal(3, reader.ReadInt32());
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(i == 1 ? 1 : 0, reader.ReadInt16());
+            Assert.Equal(i, reader.ReadInt32());
+            Assert.Equal(1f, reader.ReadSingle());
+        }
+    }
+
+    // Read the GLB chunks and interleaved accessors independently of the conversion library.
+    private static void VerifyTriangle(JsonElement row, bool skinned, int? lod = null)
+    {
+        if (lod == null) Assert.True(row.GetProperty("written").GetBoolean());
         var path = row.GetProperty("path").GetString()!;
-        Assert.EndsWith(skinned ? "Rig.glb" : "Triangle.glb", path);
+        var suffix = lod == null ? "" : $".LOD{lod}";
+        Assert.EndsWith((skinned ? "Rig" : "Triangle") + suffix + ".glb", path);
         using var reader = new BinaryReader(File.OpenRead(path));
         var stream = reader.BaseStream;
         Assert.Equal(row.GetProperty("bytes").GetInt64(), stream.Length);
@@ -129,7 +292,7 @@ public partial class CliTests
         for (var i = 0; i < 3; i++)
         {
             Seek(attributes.GetProperty("POSITION"), 5126, i);
-            Assert.Equal(i == 1 ? (skinned ? 1f : 2f) : 0f, reader.ReadSingle());
+            Assert.Equal(i == 1 ? (skinned ? 1f : 2f) / (lod == 1 ? 2 : 1) : 0f, reader.ReadSingle());
             Assert.Equal(0f, reader.ReadSingle());
             Assert.Equal(i == 2 ? 1f : 0f, reader.ReadSingle());
             if (!skinned) continue;

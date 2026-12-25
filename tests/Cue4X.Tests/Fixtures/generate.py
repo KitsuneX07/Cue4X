@@ -116,24 +116,26 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
                 obj += ints(0)
             obj += ints(1, 0, 2, 0, 1) + bytes(32)
         elif kind == 'SkeletalMesh':
-            # Two bones with identity bind rotations, one section and one inline LOD.
+            # Two bones with identity bind rotations, one section and two inline LODs.
             obj = name('None') + ints(0) + bytes([1, 0]) + pack('<7f', 50, 50, 0, 50, 50, 0, 71)
             obj += ints(1, 0) + name('None') + bytes(28)
             obj += ints(2) + name('root') + ints(-1) + name('tip') + ints(0, 2)
             for x in (0, 100):
                 obj += pack('<10f', 0, 0, 0, 1, x, 0, 0, 1, 1, 1)
-            obj += ints(2) + name('root') + ints(0) + name('tip') + ints(1, 1, 1)
+            obj += ints(2) + name('root') + ints(0) + name('tip') + ints(1, 1, 2)
             bones = pack('<iHH', 2, 0, 1)
-            obj += bytes([1, 1]) + ints(0, 1) + bones + ints(1)
-            obj += bytes([1, 1]) + pack('<hiiiB', 0, 0, 1, 0, 0) + ints(1, 0, 0)
-            obj += bones + ints(3, 1) + pack('<h', -1) + bytes(24) + bones
-            buffers = bytes([1, 1, 2]) + ints(2, 3) + pack('<3H', 0, 1, 2) + vertices(red)
-            buffers += bytes([1, 0]) + ints(0, 4, 12, 3, 0, 1, 24)
-            for joint in (0, 1, 0):
-                buffers += bytes([joint, 0, 0, 0, 255, 0, 0, 0])
-            # Empty lookup, weight profiles, ray tracing and object references.
-            buffers += bytes([1, 0]) + ints(0, 4, 0, 0, 0)
-            obj += ints(len(buffers)) + buffers + bytes([1, 1]) + ints(0)
+            for size in (red, red // 2):
+                obj += bytes([1, 1]) + ints(0, 1) + bones + ints(1)
+                obj += bytes([1, 1]) + pack('<hiiiB', 0, 0, 1, 0, 0) + ints(1, 0, 0)
+                obj += bones + ints(3, 1) + pack('<h', -1) + bytes(24) + bones
+                buffers = bytes([1, 1, 2]) + ints(2, 3) + pack('<3H', 0, 1, 2) + vertices(size)
+                buffers += bytes([1, 0]) + ints(0, 4, 12, 3, 0, 1, 24)
+                for joint in (0, 1, 0):
+                    buffers += bytes([joint, 0, 0, 0, 255, 0, 0, 0])
+                # Empty lookup, weight profiles, ray tracing and object references.
+                buffers += bytes([1, 0]) + ints(0, 4, 0, 0, 0)
+                obj += ints(len(buffers)) + buffers
+            obj += bytes([1, 1]) + ints(0)
         elif kind == 'StaticMesh':
             # Cooked UE4.27 triangle, no body, navigation, sockets or material dependencies.
             obj = name('None') + ints(0) + bytes([1, 0]) + ints(1, 0, 0) + bytes(16) + ints(0)

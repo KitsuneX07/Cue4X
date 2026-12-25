@@ -44,6 +44,8 @@ public partial class CliTests
                 var slot = format is "psa" or "ueanim" ? 1 : 0;
                 var id = objects[slot].GetProperty("id").GetString()!;
                 string[] options = ["--format", format, "--output", "out"];
+                if (slot == 0)
+                    await Check(2, "invalid_argument", ["export", id, .. options, "--lod", "all"]);
                 var rows = await Check(0, null, ["export", id, .. options]);
                 var path = rows[0].GetProperty("path").GetString()!;
                 Assert.Equal("." + format, Path.GetExtension(path));
