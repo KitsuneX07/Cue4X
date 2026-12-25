@@ -35,6 +35,8 @@ internal static class SceneExport
                 if (actor.ExportType is "WorldSettings" or "LevelScriptActor") continue;
                 if (actor is ALandscapeProxy terrain) AddLandscape(terrain, pointer);
                 else if (actor is AStaticMeshActor) AddActor(actor, pointer);
+                else if (actor.GetType() == typeof(AActor) || actor is AInstancedFoliageActor)
+                    AddComponents(actor, pointer);
                 else throw new SelectionError("unsupported");
             }
         }
@@ -61,16 +63,55 @@ internal static class SceneExport
             if (component.ExportType != "StaticMeshComponent" ||
                 component.GetOrDefault<FPackageIndex>("AttachParent") is { IsNull: false })
                 throw new SelectionError("unsupported");
+            AddInstance(pointer, component, MeshFile(component));
+        }
+
+        void AddComponents(AActor actor, FPackageIndex pointer)
+        {
+            var source = actor.GetOrDefault<FPackageIndex>("RootComponent");
+            var parent = Local<USceneComponent>(source);
+            if (parent.GetType() != typeof(USceneComponent) || parent.Outer?.ExportIndex != pointer.Index - 1 ||
+                parent.AttachParent is { IsNull: false }) throw new SelectionError("unsupported");
+            var components = new Dictionary<int, FPackageIndex>();
+            foreach (var child in actor.GetOrDefault<FPackageIndex[]>("InstanceComponents", []))
+                if (child.Index != source.Index && !components.TryAdd(child.Index, child))
+                    throw new SelectionError("decode_failed");
+            if (actor is AInstancedFoliageActor foliage)
+            {
+                if (foliage.FoliageInfos is not { Count: > 0 }) throw new SelectionError("not_found");
+                foreach (var info in foliage.FoliageInfos.Values)
+                {
+                    if (info.Implementation is not FFoliageStaticMesh mesh) throw new SelectionError("unsupported");
+                    components.TryAdd(mesh.Component.Index, mesh.Component);
+                }
+            }
+            if (components.Count == 0) throw new SelectionError("unsupported");
+            var scope = UsdPrim.Def("Xform", $"Actor_{pointer.Index - 1}");
+            scope.Add(Attributes(Transform(parent)));
+            root.Add(scope);
+            foreach (var reference in components.Values)
+            {
+                var component = Local<UInstancedStaticMeshComponent>(reference);
+                if (component.Outer?.ExportIndex != pointer.Index - 1 || component.AttachParent?.Index != source.Index)
+                    throw new SelectionError("unsupported");
+
+                var data = component.PerInstanceSMData ?? [];
+                scope.Add(InstanceGroup(reference.Index - 1, Transform(component), data, MeshFile(component), token));
+            }
+        }
+
+        string MeshFile(UStaticMeshComponent component)
+        {
             var source = component.GetOrDefault<FPackageIndex>("StaticMesh");
             if (source == null || source.IsNull) throw new SelectionError("not_found");
-            var (target, package, slot) = dependencies.Resolve(source, id);
+            var (target, package, slot) = dependencies.ResolveAsset(source, id);
             if (!meshes.TryGetValue(target, out var file))
             {
                 if (Inspection.Decode(package, slot) is not UStaticMesh { ExportType: "StaticMesh" } mesh)
                     throw new SelectionError("unsupported");
                 file = AddMesh(target, mesh);
             }
-            AddInstance(pointer, component, file);
+            return file;
         }
 
         void AddLandscape(ALandscapeProxy terrain, FPackageIndex pointer)
@@ -108,16 +149,13 @@ internal static class SceneExport
 
         void AddInstance(FPackageIndex pointer, USceneComponent component, string file)
         {
-            var instance = UsdPrim.Def("Mesh", "Root");
-            instance.SetReference(new UsdReferenceList([new UsdReference("./" + file)]));
-            var transform = new FTransform(component.RelativeRotation, component.RelativeLocation, component.RelativeScale3D);
-            if (transform.Translation.ContainsNaN() || transform.Rotation.ContainsNaN() || transform.Scale3D.ContainsNaN())
-                throw new SelectionError("decode_failed");
-            instance.Add(transform.ToTransformAttributes());
             var scope = UsdPrim.Def("Scope", $"Actor_{pointer.Index - 1}");
-            scope.Add(instance);
+            scope.Add(Instance("Root", Transform(component), file));
             root.Add(scope);
         }
+
+        static FTransform Transform(USceneComponent component) =>
+            new(component.RelativeRotation, component.RelativeLocation, component.RelativeScale3D);
 
         T Local<T>(FPackageIndex? reference) where T : UObject
         {
@@ -125,5 +163,34 @@ internal static class SceneExport
                 throw new SelectionError("not_found");
             return Inspection.Decode(owner, reference.Index - 1) as T ?? throw new SelectionError("unsupported");
         }
+    }
+
+    internal static UsdPrim InstanceGroup(int slot, FTransform transform, FInstancedStaticMeshInstanceData[] data,
+        string file, CancellationToken token)
+    {
+        if (data.Length == 0) throw new SelectionError("not_found");
+        var group = UsdPrim.Def("Xform", $"Component_{slot}");
+        group.Add(Attributes(transform));
+        for (var i = 0; i < data.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            group.Add(Instance($"Instance_{i}", data[i].TransformData, file));
+        }
+        return group;
+    }
+
+    static UsdPrim Instance(string name, FTransform transform, string file)
+    {
+        var instance = UsdPrim.Def("Mesh", name);
+        instance.SetReference(new UsdReferenceList([new UsdReference("./" + file)]));
+        instance.Add(Attributes(transform));
+        return instance;
+    }
+
+    static UsdAttribute[] Attributes(FTransform transform)
+    {
+        if (transform.Translation.ContainsNaN() || transform.Rotation.ContainsNaN() || transform.Scale3D.ContainsNaN())
+            throw new SelectionError("decode_failed");
+        return transform.ToTransformAttributes();
     }
 }
