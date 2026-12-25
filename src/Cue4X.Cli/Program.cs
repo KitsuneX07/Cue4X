@@ -35,6 +35,8 @@ static int Run(string[] args)
     root.Add(Profiles.Create());
     root.Add(Info.Create());
     root.Add(Search.Create());
+    root.Add(Versions.Create(true));
+    root.Add(Versions.Create(false));
     root.Add(Inspect.Create());
     root.Add(Refs.Create());
     root.Add(Jobs.Create());

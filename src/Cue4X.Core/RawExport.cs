@@ -9,7 +9,7 @@ internal static class RawExport
 {
     private sealed record Member(GameFile File, string Path);
 
-    private static IEnumerable<GameFile> Members(IFileProvider provider, GameFile file)
+    private static IEnumerable<GameFile> Part(IFileProvider provider, GameFile file)
     {
         yield return file;
         if (!file.IsUePackage) yield break;
@@ -17,6 +17,16 @@ internal static class RawExport
         if (exports != null) yield return exports;
         foreach (var payload in bulk.Concat(optional).OrderBy(item => item.Path, StringComparer.Ordinal))
             yield return payload;
+    }
+
+    internal static IEnumerable<GameFile> Members(IFileProvider provider, GameFile file)
+    {
+        var files = Part(provider, file);
+        if (file is FIoStoreEntry entry && entry.IsUePackage &&
+            provider.Files.TryGetOptionalSegmentPackage(entry.ChunkId.AsPackageId(), out var segment) &&
+            segment is FIoStoreEntry)
+            files = files.Concat(Part(provider, segment));
+        return files;
     }
 
     internal static Artifact[] Write(IFileProvider provider, ResourceIndex index, string[] ids,
@@ -30,12 +40,7 @@ internal static class RawExport
                 selection.File is FIoStoreEntry { IsOptionalSegmentPackage: true } or FIoStoreEntry { IsOptionalPackage: true })
                 throw new SelectionError("invalid_argument");
             var members = new List<Member>();
-            var files = Members(provider, selection.File);
-            if (selection.File is FIoStoreEntry entry && entry.IsUePackage &&
-                provider.Files.TryGetOptionalSegmentPackage(entry.ChunkId.AsPackageId(), out var segment) &&
-                segment is FIoStoreEntry)
-                files = files.Concat(Members(provider, segment));
-            foreach (var file in files)
+            foreach (var file in Members(provider, selection.File))
             {
                 var name = file.Name;
                 if (string.IsNullOrWhiteSpace(name) || AssetExport.Unsafe(name, 255) || name.Contains('~') ||

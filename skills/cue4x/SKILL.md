@@ -36,3 +36,7 @@ Inspect a matching package ID to distinguish exports by type, name and slot, inc
 ## Background search
 
 For a slow search, submit one page with `cue4x search --async` and keep its job ID. The local daemon must be available. Poll `jobs status` with that ID at intervals, cancel unwanted work with `jobs cancel`, and read completed pages with `jobs result`. Follow `resultNext` within that snapshot. Use `next` on a new search with the original filters to advance through the mount. Wait on pending jobs. If the daemon loses the job or it expires, verify the profile and resubmit only if still needed.
+
+## Compare installations
+
+With CUE4X_PROFILE set, run `cue4x snapshot before.json` outside the game directory before an update. Keep that private file. When the update finishes, run `cue4x diff before.json --limit 1`. Read totals once and follow next with --cursor. Each live page hashes all effective files and package companions. For many pages run `cue4x snapshot after.json` and use `cue4x diff before.json --to after.json` offline. Use jobs status and jobs result for live --async scans. Use only currentId from live rows for follow-up. Check installation completeness and recover missing archives before reporting removals.

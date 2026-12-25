@@ -7,28 +7,29 @@ internal static class Jobs
     internal static readonly object Shape = new
     {
         id = "string", state = "queued|running|completed|failed|canceled",
-        packagesRead = "integer (object scans)", succeeded = "integer (pages)", failed = "integer (attempts)", error = "string|null"
+        packagesRead = "integer (packages or inventory resources)", succeeded = "integer (pages)", failed = "integer (attempts)", error = "string|null"
     };
 
     public static Command Create()
     {
-        var group = new Command("jobs", "Manage daemon search pages.");
+        var group = new Command("jobs", "Manage daemon jobs.");
         foreach (var action in new[] { "list", "status", "cancel", "result" })
         {
-            var id = new Argument<string>("id") { Description = "Job ID from search --async." };
+            var id = new Argument<string>("id") { Description = "Job ID from --async." };
             var (limit, cursor) = Paging.Options();
             var command = new CliCommand(action, action switch
             {
-                "list" => "List retained searches newest first.",
+                "list" => "List retained jobs newest first.",
                 "status" => "Read state and page counts.",
                 "cancel" => "Request cancellation and check status until terminal.",
-                _ => "Read a snapshot. Use resultNext here and next with search."
+                _ => "Read the submitted result. Use next on the original command."
             }, $"cue4x jobs {action}" + (action == "list" ? "" : " <id>"), action switch
             {
                 "list" => new { items = new[] { Shape } },
                 "result" => new
                 {
                     items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
+                    snapshotFields = Versions.SnapshotShape, diffFields = Versions.DiffShape,
                     next = "string|null", resultNext = "string|null",
                     scan = ScanCoverage.Shape, partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", conflicts = "integer" }
                 },
@@ -38,7 +39,7 @@ internal static class Jobs
                 Cost = "Reads daemon memory. Jobs expire after five minutes or daemon exit.",
                 Recovery = "Poll pending work. Resubmit missing jobs. Check profile settings for mount failures.",
                 Errors = ["invalid_argument", "daemon_unavailable", "not_found", "job_pending", "job_canceled",
-                    "invalid_cursor", "stale_cursor", "mount_failed", "result_too_large", "partial", "ambiguous_source", "internal"]
+                    "invalid_cursor", "stale_cursor", "mount_failed", "result_too_large", "partial", "ambiguous_source", "invalid_snapshot", "incompatible_snapshot", "missing_source", "output_exists", "io_error", "internal"]
             };
             if (action != "list") command.Add(id);
             if (action == "result")
@@ -70,13 +71,20 @@ internal static class Jobs
         catch (Daemon.Unavailable) { return Daemon.Error(); }
         if (response.Items != null) return Output.Json(new { response.Items });
         if (response.Job != null) return Output.Json(response.Job);
-        if (response.Data is { } data)
+        if (response.Data is { Snapshot: not null } or { Diff: not null })
+        {
+            if (start != 0) return Paging.InvalidCursor();
+            return Output.Json((object?)response.Data.Snapshot ?? response.Data.Diff!);
+        }
+        if (response.Data is { Page: not null, Info: not null, Fields: not null, Key: not null } data)
         {
             if (start > 0 && start >= Math.Min(data.Size, data.Page.Rows.Length)) return Paging.InvalidCursor();
             return Search.Write(data.Info, data.Page, data.Fields, new Paging("search", data.Info.Version, data.Key),
                 data.Offset, data.Size, snapshot, start, count);
         }
         var code = response.Error!;
+        if (code is "invalid_snapshot" or "incompatible_snapshot" or "partial" or "ambiguous_source" or "output_exists" or "io_error" or "missing_source")
+            return Versions.Error(code);
         var exit = code switch
         {
             "not_found" => Exit.NotFound,
@@ -84,15 +92,15 @@ internal static class Jobs
             "invalid_cursor" or "invalid_argument" => Exit.InvalidRequest,
             _ => Exit.Unavailable
         };
-        return Output.Error(exit, code, "Search job unavailable.", code switch
+        return Output.Error(exit, code, "Job unavailable.", code switch
         {
             "job_pending" => "Poll jobs status and retry after completion.",
             "queue_full" => "Wait for a free slot and retry.",
             "result_too_large" => "Reduce --limit and resubmit.",
             "mount_failed" => "Run profile check and resubmit.",
-            "invalid_cursor" or "stale_cursor" => "Restart search without --cursor.",
+            "invalid_cursor" or "stale_cursor" => "Restart the query without --cursor.",
             "invalid_argument" => "Simplify the expression and resubmit.",
-            _ => "Submit a new search with --async."
+            _ => "Resubmit the original command with --async."
         });
     }
 }
