@@ -18,7 +18,7 @@ public static class TexturePreview
         if (ids.Length is < 1 or > 16 || size is < 64 or > 512)
             throw new SelectionError("invalid_argument");
 
-        var slots = ids.Select(id => ResourceId.Parse(id).IsBitmap ? index.Resolve(id) :
+        var slots = ids.Select(id => ResourceId.Parse(id).IsImageFile ? index.Resolve(id) :
             index.ResolveObject(id, file => mount.Provider.LoadPackage(file).ExportMapLength)).ToArray();
         var options = new ExportOptions(texturePlatform: profile.Versions.Platform, exportHdrTexturesAsHdr: false);
         var items = new List<PreviewItem>();

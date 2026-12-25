@@ -29,6 +29,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
                       'RelativeLocation', 'StructProperty', 'Vector', '/Game/Tile', 'Tile'])
     if kind == 'WwiseAssetLibrary':
         names.extend(['PackagingStrategy', 'ByteProperty', 'EWwisePackagingStrategy', 'EWwisePackagingStrategy::BulkData', 'PathName', 'NameProperty', 'Tone.wem', '../Escape.wem'])
+    if kind == 'SvgAsset':
+        names.extend(['SvgData', 'ArrayProperty', 'ByteProperty', 'SourceFile', 'StrProperty'])
     if kind == 'SwfMovie':
         names.extend(['RawData', 'ArrayProperty', 'ByteProperty'])
     if asset == 'Packed':
@@ -169,6 +171,14 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             obj = name('None') + ints(0, 3)
             for prefetch, data in [(1, b'skip'), (0, b'abc'), (0, b'\0xyz')]:
                 obj += ints(prefetch, 64, len(data), len(data)) + bytes(8) + data
+        elif kind == 'SvgAsset':
+            data = b'<svg xmlns="http://www.w3.org/2000/svg"/>'
+            obj = name('SvgData') + name('ArrayProperty') + ints(4 + len(data), 0) + name('ByteProperty')
+            obj += bytes(1) + ints(len(data)) + data
+            if red:
+                source = string('art/Icon.svg')
+                obj += name('SourceFile') + name('StrProperty') + ints(len(source), 0) + bytes(1) + source
+            obj += name('None') + ints(0)
         elif kind == 'SwfMovie':
             obj = name('RawData') + name('ArrayProperty') + ints(4 + red, 0) + name('ByteProperty')
             obj += bytes(1) + ints(red) + bytes([red]) * red + name('None') + ints(0)
@@ -392,6 +402,8 @@ pak('textures/Levels.pak', package('Steps', [10], 16, 16) |
     package('Sky', [30], 16, 16, 'TextureCube') | package('Gap', [40], 16, 16))
 
 Path(__file__).with_name('embedded').mkdir(exist_ok=True)
+pak('embedded/Vector.pak', package('Vector', [1, 1], kind='SvgAsset') |
+    package('MissingSource', [0], kind='SvgAsset'))
 pak('embedded/Inside.pak', package('Toolbox', [3, 5, 0], kind='HoudiniAsset') |
     package('Movie', [7], kind='SwfMovie') | package('Chunks', [1], kind='AkMediaAssetData') |
     package('Library', [0], kind='WwiseAssetLibrary') | package('Unsafe', [1], kind='WwiseAssetLibrary') |

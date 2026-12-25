@@ -31,12 +31,20 @@ public partial class CliTests
         {
             File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "embedded", "Inside.pak"), Path.Combine(root.FullName, "Inside.pak"));
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "embedded", "Vector.pak"), Path.Combine(root.FullName, "Vector.pak"));
             Assert.Contains("embedded", await Success("help", "export"));
             Assert.Contains("embedded", await Success("schema", "export"));
             var package = await Find("Toolbox");
             var slots = await Check(0, null, "inspect", package);
             var second = slots[1].GetProperty("id").GetString()!;
             string[] options = ["--format", "embedded", "--output", "out"];
+            var vector = await Find("Vector");
+            var icons = (await Check(0, null, ["export", vector, .. options]))[0].GetProperty("artifacts");
+            Assert.Equal(2, icons.GetArrayLength());
+            Assert.Equal("Icon_2.svg", Path.GetFileName(icons[1].GetProperty("path").GetString()));
+            Assert.Equal("""<svg xmlns="http://www.w3.org/2000/svg"/>"""u8.ToArray(),
+                File.ReadAllBytes(icons[0].GetProperty("path").GetString()!));
+            await Check(5, "decode_failed", ["export", await Find("MissingSource"), .. options]);
             var files = (await Check(0, null, ["export", package, .. options]))[0].GetProperty("artifacts");
             Assert.Equal(2, files.GetArrayLength());
             for (var i = 0; i < 2; i++)

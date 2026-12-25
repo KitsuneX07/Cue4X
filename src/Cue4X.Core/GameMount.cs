@@ -109,7 +109,7 @@ public sealed class GameMount : IDisposable
             var ext = file.Extension.TrimStart('.').ToUpperInvariant();
             var archive = ext is "PAK" or "UTOC" ||
                 (ext == "UPAK" && versions.Game == CUE4Parse.UE4.Versions.EGame.GAME_LordOfMysteries);
-            if (!archive && ext is not ("FSB" or "PNG" or "JPG" or "JPEG" or "BMP" or "UCAS" or "TFC" or "UPROJECT") && !GameFile.UeKnownExtensionsSet.Contains(ext))
+            if (!archive && ext is not ("FSB" or "PNG" or "JPG" or "JPEG" or "BMP" or "SVG" or "UCAS" or "TFC" or "UPROJECT") && !GameFile.UeKnownExtensionsSet.Contains(ext))
                 continue;
 
             Include(new { path = Path.GetRelativePath(root.FullName, file.FullName), file.Length, file.LastWriteTimeUtc });
@@ -153,7 +153,7 @@ public sealed class GameMount : IDisposable
             }
             else if (ext == "TFC")
                 Provider.RegisterTextureCache(file);
-            else if (ext is "FSB" or "PNG" or "JPG" or "JPEG" or "BMP" || GameFile.UeKnownExtensionsSet.Contains(ext))
+            else if (ext is "FSB" or "PNG" or "JPG" or "JPEG" or "BMP" or "SVG" || GameFile.UeKnownExtensionsSet.Contains(ext))
             {
                 var entry = new OsGameFile(root, file, snapshot.Prefix, profile.Versions);
                 loose[entry.Path] = entry;

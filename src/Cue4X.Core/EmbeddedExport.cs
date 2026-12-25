@@ -1,5 +1,6 @@
 using CUE4Parse.UE4.Assets.Exports.Wwise;
 using CUE4Parse_Conversion.Dto;
+using CUE4Parse.GameTypes.KRD.Assets.Exports;
 
 namespace Cue4X.Core;
 
@@ -54,6 +55,26 @@ internal static class EmbeddedExport
                 {
                     token.ThrowIfCancellationRequested();
                     var obj = Inspection.Decode(package, slot);
+                    if (obj is USvgAsset svg)
+                    {
+                        var source = svg.GetOrDefault<string>("SourceFile");
+                        var bytes = svg.GetOrDefault<byte[]>("SvgData");
+                        if (string.IsNullOrWhiteSpace(source) || bytes is not { Length: > 0 })
+                            throw new SelectionError("decode_failed");
+                        var leaf = source.Replace('\\', '/').Split('/')[^1];
+                        Validate(leaf);
+                        if (!leaf.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) || bytes.Length > 64 * 1024 * 1024)
+                            throw new SelectionError("unsupported");
+                        var stem = Path.GetFileNameWithoutExtension(leaf);
+                        Validate(stem);
+                        var name = leaf;
+                        for (var suffix = 2; !names.Add(name); suffix++)
+                            name = $"{stem}_{suffix}.svg";
+                        var path = Path.Combine(directory, name);
+                        if (!paths.Add(path) || AssetExport.Linked(path)) throw new SelectionError("invalid_argument");
+                        files.Add(new(resource.Object(slot).ToString(), 0, path, () => bytes));
+                        continue;
+                    }
                     if (!EmbeddedFilesDto.Supports(obj)) continue;
                     var owner = resource.Object(slot).ToString();
                     var child = 0;
