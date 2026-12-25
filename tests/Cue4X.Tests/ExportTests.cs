@@ -182,4 +182,103 @@ public partial class CliTests
             directory.Delete(true);
         }
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RawPreservesMountedMembers(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        var output = Path.Combine(directory.FullName, "out");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", "raw"), "Raw*.pak"))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+            var package = (await Check(0, null, "search", "Set"))[0].GetProperty("id").GetString()!;
+            var text = (await Check(0, null, "search", "Read.me", "--kind", "file"))[0].GetProperty("id").GetString()!;
+            var solo = (await Check(0, null, "search", "Solo"))[0].GetProperty("id").GetString()!;
+            var opaque = (await Check(0, null, "search", "LICENSE", "--kind", "file"))[0].GetProperty("id").GetString()!;
+            string[] options = ["--format", "raw", "--output", "out"];
+            await Check(2, "invalid_argument", ["export", text, package, package, .. options]);
+            await Check(2, "invalid_argument", "export", package, "--format", "raw", "--output", "data");
+            await Check(2, "invalid_argument", ["export", "obj" + package[3..] + "#0", .. options]);
+            await Check(2, "invalid_argument", ["export", @"C:\data\Set.uasset", .. options]);
+            await Check(3, "not_found", ["export", "file" + package[3..^6] + "uexp", .. options]);
+            await Check(4, "stale_id", ["export", text, package[..4] + new string('0', 64) + package[68..], .. options]);
+            Assert.False(Directory.Exists(output));
+            var bulk = Path.Combine(output, "Set.ubulk");
+            Directory.CreateDirectory(output);
+            File.WriteAllText(bulk, "occupied");
+            var mixed = await Check(6, "partial", ["export", package, text, .. options]);
+            Assert.Equal("output_exists", mixed[0].GetProperty("code").GetString());
+            Assert.Equal("occupied", File.ReadAllText(bulk));
+            Assert.False(File.Exists(Path.Combine(output, "Set.uexp")));
+            File.Delete(bulk);
+            var rows = await Check(0, null, ["export", package, opaque, solo, .. options]);
+            var group = rows[0].GetProperty("artifacts");
+            Assert.Equal(4, group.GetArrayLength());
+            void Verify(JsonElement row, string name, string content)
+            {
+                var path = Path.Combine(output, name);
+                Assert.Equal(path, row.GetProperty("path").GetString());
+                Assert.Equal(new FileInfo(path).Length, row.GetProperty("bytes").GetInt64());
+                Assert.Equal(System.Text.Encoding.ASCII.GetBytes(content), File.ReadAllBytes(path));
+            }
+            Verify(group[0], "Set.uasset", "patch");
+            Verify(group[1], "Set.uexp", "exports");
+            Verify(group[2], "Set.ubulk", "bulk");
+            Verify(group[3], "Set.uptnl", "optional");
+            Verify(rows[0], "Set.uasset", "patch");
+            Verify(rows[1], "LICENSE", "opaque");
+            Verify(rows[2], "Solo.uasset", "only");
+            Assert.False(rows[2].TryGetProperty("artifacts", out _));
+            Assert.Equal("primary", group[0].GetProperty("role").GetString());
+            Assert.All(group.EnumerateArray().Skip(1), member => Assert.Equal("companion", member.GetProperty("role").GetString()));
+            Verify(mixed[1], "Read.me.txt", "text");
+            await Check(0, null, ["export", package, .. options, "--overwrite"]);
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task RawIncludesIoStoreOptionalSegment()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE5_0","root":"data"}""");
+            WriteStore(directory.CreateSubdirectory("data"), "Base", 100, ["Target"], optionalSegment: true);
+            var search = await Run(["search", "Target", "--no-daemon"], directory.FullName, profile: profile);
+            Assert.True(search.Exit == 0, search.Stderr);
+            var id = Assert.Single(JsonLine(search.Stdout).GetProperty("items").EnumerateArray()).GetProperty("id").GetString()!;
+            var export = await Run(["export", id, "--format", "raw", "--output", "out", "--no-daemon"], directory.FullName, profile: profile);
+            Assert.True(export.Exit == 0, export.Stderr);
+            Assert.Empty(export.Stderr);
+            var artifacts = JsonLine(export.Stdout).GetProperty("items")[0].GetProperty("artifacts");
+            Assert.Equal(2, artifacts.GetArrayLength());
+            Assert.Equal(new byte[] { (byte)'P' }, File.ReadAllBytes(artifacts[0].GetProperty("path").GetString()!));
+            Assert.Equal(new byte[] { (byte)'O' }, File.ReadAllBytes(artifacts[1].GetProperty("path").GetString()!));
+        }
+        finally { directory.Delete(true); }
+    }
 }

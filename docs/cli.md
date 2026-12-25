@@ -205,6 +205,10 @@ The Audio.pak fixture yields 200 and 800 frames respectively. Preview accepts on
 2. Handle decoding, existing files and I/O per item. Stage each file locally and publish it atomically. Existing files require `--overwrite`. Report paths and byte counts only after publication. A successful write confirms bytes on disk, not visual correctness.
 3. For a mixed batch, exit 6 and return one row per input. Retry only failed rows after addressing their errors. If every item fails, return the first failure's exit class with per-item diagnostics on stderr. A lost receipt requires checking destinations before retrying.
 
+Use package or standalone file IDs from search for `raw`. For example, run `cue4x search Set` and `cue4x search LICENSE --kind file`, then pass the returned IDs to `cue4x export "$package" "$file" --format raw --output ./out`. Raw copies mounted bytes, keeping full basenames. The provider resolves available exports, bulk and optional data and IoStore optional segments. An absent companion is omitted. A read failure fails the item.
+
+All destinations share one case-insensitive namespace. Check every member for conflicts before staging a group. Publish companions before the primary, atomically per file. A successful multi-file receipt lists the primary first, then exports and path-sorted bulk/optional data, then the optional segment in the same order. Item path and bytes match the primary. On failure, `artifacts` lists any files already published in publication order. Earlier replacements persist. After interruption or partial publication, inspect the directory and retry the entire failed ID in a fresh directory or explicitly overwrite the group.
+
 For a standalone track, run `cue4x search Impulse --kind file` and copy the file ID into `track`. For a SoundWave, search for its package and use the exact object ID from `inspect`.
 
 ```sh
@@ -216,7 +220,7 @@ cue4x export "$track" --format wav --output ./out
 
 For PNG, use the first available mip of a Texture2D. The caller resolves the directory before contacting the daemon. Keep it outside the game root and use ordinary directories without links or Windows short names. The object name becomes the filename stem. Unsafe names and case-insensitive collisions invalidate the request. Export same-named slots in separate directories.
 
-The single-file receipt uses an absolute path and a byte count. Future multi-file formats must add an ordered `artifacts` array of `{role,path,bytes}` entries per successful item, with the primary file first. Keep item-level `path` and `bytes` equal to the primary entry. Check the command schema before requesting a format.
+The single-file receipt uses an absolute path and a byte count. Multi-file results include an ordered `artifacts` array of `{role,path,bytes}` entries per successful item, with the primary file first. Keep item-level `path` and `bytes` equal to the primary entry. Check the command schema before requesting a format.
 
 In this mixed batch the first line goes to stdout and the second to stderr.
 
