@@ -30,3 +30,7 @@ Run generate.py with FFmpeg including libvorbis on PATH to rebuild it.
 Pulse contains the same inline PCM16 WAV as Click.wav. Impulse.ogg encodes
 that signal. Broken.wav lacks four bytes.
 Unsupported.wav carries a synthetic WMA format tag for the missing codec case.
+
+`tables/Tables.pak` contains a tagged DataTable with two rows, a DataTable
+missing RowStruct, a StringTable with a negative entry count, and a StringTable with long text, metadata, ordered map
+references and an integer array. Run generate.py to recreate the samples.

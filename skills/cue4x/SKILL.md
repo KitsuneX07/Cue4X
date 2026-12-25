@@ -25,6 +25,8 @@ Inspect a matching package ID to distinguish exports by type, name and slot, inc
 
 ## Choose and export
 
+- For full properties, run `cue4x search Shield` and `cue4x inspect "$package"` with a returned package ID. Run `cue4x export "$package" "$object" --format json --output ./out` with that ID and a chosen export ID, or pass just the selection you need. Parse the files at the receipt paths. Match objects by ID and slot, keep duplicate properties in order and read table rows or entries under `table`. Follow references separately.
+
 - To preserve mounted bytes, search for a package or standalone file. For example, run `cue4x search Set` and `cue4x search LICENSE --kind file`, then `cue4x export "$package" "$file" --format raw --output ./out` with the returned IDs. Verify all available companions in `artifacts`, primary first. On failure check for published companions and retry the failed group in a fresh directory.
 
 - Preview a short list of Texture2D object IDs together. Open the returned local image with your image viewer and judge the visual match yourself. Map the requested printed number to the same response's item by `number`, checking for failures. Keep gaps in numbering. If you cannot see the image or the choice is ambiguous, ask for a number from that sheet. Export only the corresponding object ID as PNG.

@@ -22,17 +22,17 @@ internal static class Export
 
     public static Command Create()
     {
-        var ids = new Argument<string[]>("id") { Arity = new ArgumentArity(1, 20), Description = "1–20 package or file IDs from search for raw, object IDs from inspect or standalone audio file IDs from search." };
-        var format = new Option<string>("--format") { Required = true, Description = "raw (mounted files with available package companions), png (Texture2D), audio (original .audio payload), wav (PCM16 WAV or decoded Ogg Vorbis). Mono/stereo non-streaming SoundWave or standalone .wav/.ogg, PCM16 or Vorbis only." };
+        var ids = new Argument<string[]>("id") { Arity = new ArgumentArity(1, 20), Description = "1–20 package or file IDs from search for raw, package or object IDs for JSON, object IDs from inspect or standalone audio file IDs from search." };
+        var format = new Option<string>("--format") { Required = true, Description = "json (package or object properties and tables), raw (mounted files with available package companions), png (Texture2D), audio (original .audio payload), wav (PCM16 WAV or decoded Ogg Vorbis). Mono/stereo non-streaming SoundWave or standalone .wav/.ogg, PCM16 or Vorbis only." };
         var output = new Option<string>("--output") { Required = true, Description = "Destination directory relative to caller or absolute." };
         var overwrite = new Option<bool>("--overwrite") { Arity = ArgumentArity.Zero, Description = "Replace each existing file atomically." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
-        var command = new CliCommand("export", "Write raw files, Texture2D PNGs or single audio tracks.",
+        var command = new CliCommand("export", "Write JSON properties, raw files, Texture2D PNGs or single audio tracks.",
             "cue4x export 'obj:<version>:Fixture/Content/Shield.uasset#1' --format png --output ./out",
             new { partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { role = "primary or companion for multi-file raw", path = "absolute path", bytes = "integer" } }, code = "failure only" } } })
         {
-            Conversions = ["raw", "png", "audio", "wav"],
+            Conversions = ["raw", "png", "audio", "wav", "json"],
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
                 "mapping_required", "unsupported", "decode_failed", "io_error", "output_exists", "daemon_unavailable", "partial"],
             Cost = "Mount once, export up to 20 resources synchronously.",
@@ -47,15 +47,22 @@ internal static class Export
         command.SetAction((p, cancellation) => Task.FromResult(Profiles.Execute(() =>
         {
             var target = p.GetValue(format);
-            if (target is not ("raw" or "png" or "audio" or "wav")) return Output.Invalid("Use --format raw, png, audio or wav.");
+            if (target is not ("raw" or "png" or "audio" or "wav" or "json")) return Output.Invalid("Use --format raw, png, audio, wav or json.");
             var values = p.GetValue(ids)!;
             try
             {
                 foreach (var value in values)
                 {
                     var id = ResourceId.Parse(value);
-                    if (target == "raw" ? id.Slot != null : id.Slot == null && (id.IsPackage || target == "png"))
-                        return Output.Invalid("Pass package/file IDs for raw, object IDs for PNG or object/file IDs for audio.");
+                    var valid = target switch
+                    {
+                        "json" => id.IsPackage,
+                        "raw" => id.Slot == null,
+                        "png" => id.Slot != null,
+                        _ => !id.IsPackage || id.Slot != null
+                    };
+                    if (!valid)
+                        return Output.Invalid("Pass package/file IDs for raw, package/object IDs for JSON, object IDs for PNG or object/file IDs for audio.");
                 }
             }
             catch (SelectionError) { return Output.Invalid("Pass valid resource IDs."); }

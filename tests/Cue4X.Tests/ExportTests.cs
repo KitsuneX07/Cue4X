@@ -10,6 +10,99 @@ public partial class CliTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task ExportJsonPreservesSlotsAndTables(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        var output = Path.Combine(directory.FullName, "out");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+        async Task<string> ObjectId(string name, int slot)
+        {
+            var package = (await Check(0, null, "search", name))[0].GetProperty("id").GetString()!;
+            return (await Check(0, null, "inspect", package))[slot].GetProperty("id").GetString()!;
+        }
+
+        JsonElement Read(JsonElement item)
+        {
+            var bytes = File.ReadAllBytes(item.GetProperty("path").GetString()!);
+            Assert.Equal(bytes.LongLength, item.GetProperty("bytes").GetInt64());
+            Assert.False(item.TryGetProperty("objects", out _));
+            return JsonSerializer.Deserialize<JsonElement>(bytes).GetProperty("objects");
+        }
+
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+            foreach (var file in new[] { "Base.pak", "Base_1_P.pak", "tables/Tables.pak" })
+                File.Copy(Path.Combine(fixtures, file), Path.Combine(root.FullName, Path.GetFileName(file)));
+            var package = (await Check(0, null, "search", "Shield"))[0].GetProperty("id").GetString()!;
+            var shield = await ObjectId("Shield", 1);
+            var records = await ObjectId("Records", 0);
+            var labels = await ObjectId("Labels", 0);
+            var damaged = await ObjectId("Damaged", 0);
+            var corrupt = await ObjectId("Corrupt", 0);
+            string[] options = ["--format", "json", "--output", "out"];
+            await Check(3, "not_found", ["export", package, shield[..^1] + "2", ..options]);
+            await Check(2, "invalid_argument", ["export", package, package, ..options]);
+            await Check(2, "invalid_argument", ["export", package, "--format", "json", "--output", "data"]);
+            await Check(4, "stale_id", ["export", package, shield[..4] + new string('0', 64) + shield[68..], ..options]);
+            Assert.False(Directory.Exists(output));
+            await Check(5, "decode_failed", ["export", damaged, ..options]);
+            await Check(5, "decode_failed", ["export", corrupt, ..options]);
+            var items = await Check(0, null, ["export", package, shield, records, labels, ..options]);
+            var objects = Read(items[0]);
+            Assert.Equal(2, objects.GetArrayLength());
+            Assert.Equal(objects[0].GetProperty("name").GetString(), objects[1].GetProperty("name").GetString());
+            var single = Assert.Single(Read(items[1]).EnumerateArray());
+            Assert.Equal(objects[1].GetRawText(), single.GetRawText());
+            Assert.Equal(shield, single.GetProperty("id").GetString());
+            var tags = single.GetProperty("properties");
+            Assert.Equal("Score", tags[0].GetProperty("name").GetString());
+            Assert.Equal("Score", tags[1].GetProperty("name").GetString());
+            Assert.Equal(51, tags[1].GetProperty("value").GetInt32());
+            Assert.Equal(shield[..^1] + "0", tags[2].GetProperty("value").GetProperty("id").GetString());
+            var rows = Read(items[2])[0].GetProperty("table").GetProperty("rows");
+            Assert.Equal("Second", rows[1].GetProperty("name").GetString());
+            Assert.Equal(72, rows[1].GetProperty("properties")[0].GetProperty("value").GetInt32());
+            var strings = Read(items[3])[0];
+            var links = strings.GetProperty("properties")[0].GetProperty("children");
+            Assert.Equal(9, links[0].GetProperty("children")[0].GetProperty("value").GetInt32());
+            Assert.Equal(JsonValueKind.Null, links[0].GetProperty("children")[1].GetProperty("value").ValueKind);
+            Assert.Equal(3, links[1].GetProperty("children")[0].GetProperty("value").GetInt32());
+            Assert.Equal(119, strings.GetProperty("properties")[1].GetProperty("children")[119].GetProperty("value").GetInt32());
+            var table = strings.GetProperty("table");
+            Assert.Equal("Demo", table.GetProperty("tableNamespace").GetString());
+            Assert.Equal(new string('A', 5000), table.GetProperty("entries")[0].GetProperty("value").GetString());
+            Assert.Equal("Menu", table.GetProperty("metadata")[0].GetProperty("values")[0].GetProperty("value").GetString());
+            var mixed = await Check(6, "partial", ["export", shield, damaged, "--format", "json", "--output", "retry"]);
+            Assert.True(mixed[0].GetProperty("written").GetBoolean());
+            Assert.Equal("decode_failed", mixed[1].GetProperty("code").GetString());
+            await Check(4, "output_exists", ["export", shield, ..options]);
+            var retry = await Check(0, null, ["export", shield, ..options, "--overwrite"]);
+            Assert.Equal(single.GetRawText(), Read(retry[0])[0].GetRawText());
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task ExportPublishesOnlyValidatedObjects(bool independent)
     {
         var directory = Directory.CreateTempSubdirectory();
