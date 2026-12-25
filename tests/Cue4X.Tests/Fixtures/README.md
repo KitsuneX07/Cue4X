@@ -62,3 +62,7 @@ Scene.pak contains a persistent level with two static actors. Block.pak contains
 inline Wwise bank and RIFF records, prefetch and media chunks, empty and unreadable data
 and a traversal name. Regenerate with `python tests/Cue4X.Tests/Fixtures/generate.py`.
 Only compare exported bytes. These fixtures are not intended for playback or execution.
+
+documents/Pages.pak contains original UTF-8 and UTF-16 documents, malformed inputs,
+a version 3 LOCRES with one Menu/Play entry and a version 2 LOCMETA with two cultures.
+The generator writes placeholder key hashes and a UTF-16 translation.

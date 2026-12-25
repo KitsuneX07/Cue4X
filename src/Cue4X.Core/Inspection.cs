@@ -14,7 +14,7 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
 {
     public static Inspection Open(GameMount mount, ResourceIndex index, ResourceId id)
     {
-        if (!id.IsPackage) throw new SelectionError("invalid_argument");
+        if (!id.IsPackage) return Standalone.Open(index.Resolve(id.ToString()).File);
         IPackage? loaded = null;
         var target = id.Slot.HasValue
             ? index.ResolveObject(id.ToString(), file => (loaded = mount.Provider.LoadPackage(file)).ExportMapLength)
@@ -59,7 +59,7 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
         return package.GetExport(slot) ?? throw new SelectionError("decode_failed");
     }
 
-    private sealed class ChildrenList(int count, Func<int, Inspection> read) : IReadOnlyList<Inspection>
+    internal sealed class ChildrenList(int count, Func<int, Inspection> read) : IReadOnlyList<Inspection>
     {
         public int Count => count;
         public Inspection this[int index] => read(index);
