@@ -66,6 +66,50 @@ public sealed class SceneExportTests(CliHost host) : CliTestBase(host)
             await Check(4, "output_exists", ["export", world, ..options]);
             Assert.False(File.Exists(path));
             await Check(0, null, ["export", world, ..options, "--overwrite"]);
+
+            await Check(3, "not_found", ["export", world, ..options, "--materials", "--overwrite"]);
+            Assert.Equal(scene, File.ReadAllText(path));
+            Mount("Preview.pak");
+            Mount("Bound.pak");
+            foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", "materials"), "*.pak"))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+            var gallery = await ObjectId("Gallery");
+            var preview = await ObjectId("Preview_C");
+            var overridden = await ObjectId("Overridden");
+            string[] bound = ["--format", "usda", "--materials", "--output", "bound"];
+            await Check(5, "unsupported", ["export", overridden, ..bound]);
+            Assert.False(Directory.Exists(Path.Combine(directory.FullName, "bound")));
+            var scenes = await Check(0, null, ["export", gallery, preview, ..bound]);
+            var dependencies = new HashSet<string>();
+            foreach (var item in scenes.EnumerateArray())
+            {
+                var files = item.GetProperty("artifacts").EnumerateArray().ToArray();
+                Assert.Equal(4, files.Length);
+                string FileFor(string role) => files.Single(file => file.GetProperty("role").GetString() == role)
+                    .GetProperty("path").GetString()!;
+                var primary = File.ReadAllText(FileFor("primary"));
+                var mesh = FileFor("mesh");
+                var layer = FileFor("material");
+                var png = FileFor("texture");
+                var isWorld = item.GetProperty("id").GetString() == gallery;
+                Assert.Equal(isWorld ? 2 : 1, primary.Split("@./" + Path.GetFileName(mesh) + "@").Length - 1);
+                Assert.Contains(isWorld ? "(50, -20, 0)" : "(20, -20, 0)", primary);
+                var geometry = File.ReadAllText(mesh);
+                Assert.Contains("unrealMaterialIndex = 0", geometry);
+                Assert.Contains("/Materials/Slot_0>", geometry);
+                Assert.DoesNotContain("/Materials/Slot_1>", geometry);
+                Assert.Contains("@" + Path.GetFileName(layer) + "@", geometry);
+                Assert.Contains("@" + Path.GetFileName(png) + "@", File.ReadAllText(layer));
+                Assert.Equal(new byte[] { 137, 80, 78, 71 }, File.ReadAllBytes(png)[..4]);
+                dependencies.Add(layer);
+                dependencies.Add(png);
+            }
+            Assert.Equal(2, dependencies.Count);
+            Assert.Equal(6, Directory.GetFiles(Path.Combine(directory.FullName, "bound")).Length);
+            var galleryPath = scenes[0].GetProperty("path").GetString()!;
+            File.Delete(galleryPath);
+            await Check(4, "output_exists", ["export", gallery, ..bound]);
+            Assert.False(File.Exists(galleryPath));
         }
         finally { directory.Delete(true); }
     }

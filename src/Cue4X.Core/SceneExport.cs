@@ -15,11 +15,12 @@ namespace Cue4X.Core;
 internal static class SceneExport
 {
     internal static Artifact Write(UObject scene, string id, ObjectDependency dependencies, LocalProfile profile,
-        string path, string directory, bool overwrite, HashSet<string> paths, CancellationToken token, string? streamingLevel = null)
+        string path, string directory, bool overwrite, HashSet<string> paths, CancellationToken token, string? streamingLevel = null, MaterialExport? materials = null)
     {
         var root = UsdPrim.Def("Scope", scene is UWorld ? "PersistentLevel" : "Blueprint");
         var sourceId = id;
         var outputs = new List<RawExport.Output> { new(path, () => new UsdStage(root).SerializeToBinary()) };
+        var shared = new List<MemberReceipt>();
         var meshes = new Dictionary<string, string>();
         // Local fixed-depth edges only. Never chase streaming or attachment graphs.
         if (scene is UWorld world)
@@ -56,7 +57,10 @@ internal static class SceneExport
             AddActor(defaults, blueprint.ClassDefaultObject);
         }
         if (meshes.Count == 0) throw new SelectionError("unsupported");
-        return RawExport.Publish(id, outputs.ToArray(), directory, profile.Root, overwrite, token) with { StreamingLevel = streamingLevel };
+        var result = RawExport.Publish(id, outputs.ToArray(), directory, profile.Root, overwrite, token) with { StreamingLevel = streamingLevel };
+        if (!result.Written || materials == null) return result;
+        materials.Remember(result.Artifacts ?? []);
+        return shared.Count == 0 ? result : result with { Artifacts = [.. result.Artifacts!, .. shared] };
 
         void AddLevel(UWorld map)
         {
@@ -129,6 +133,8 @@ internal static class SceneExport
 
         string MeshFile(UStaticMeshComponent component)
         {
+            if (materials != null && component.OverrideMaterials.Any(value => value is { IsNull: false }))
+                throw new SelectionError("unsupported");
             var source = component.GetOrDefault<FPackageIndex>("StaticMesh");
             if (source == null || source.IsNull) throw new SelectionError("not_found");
             var (target, package, slot) = dependencies.ResolveAsset(source, sourceId);
@@ -170,7 +176,15 @@ internal static class SceneExport
                 !paths.Add(destination) || AssetExport.Linked(destination))
                 throw new SelectionError("invalid_argument");
             meshes.Add(target, file);
-            outputs.Add(new(destination, () => MeshExport.SceneMesh(mesh, profile.Versions.Platform), "mesh"));
+            if (materials == null || mesh is ALandscapeProxy)
+                outputs.Add(new(destination, Encode, "mesh"));
+            else
+            {
+                // Resolve all dependencies before Publish snapshots the output list.
+                var data = Encode();
+                outputs.Add(new(destination, () => data, "mesh"));
+            }
+            byte[] Encode() => MeshExport.SceneMesh(mesh, profile.Versions.Platform, target, materials, outputs, shared);
             return file;
         }
 

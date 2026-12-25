@@ -175,7 +175,7 @@ public static class AssetExport
                     if (mesh || format is "heightmap" or "weightmap" or "abc" or "psa" or "ueanim" or "uepose")
                     {
                         var obj = Inspection.Decode(plan.Package, plan.Slot);
-                        if (includeMaterials && obj is not (UStaticMesh or USkeletalMesh)) throw new SelectionError("unsupported");
+                        if (includeMaterials && obj is not (UStaticMesh or USkeletalMesh or UWorld or UBlueprintGeneratedClass)) throw new SelectionError("unsupported");
                         if (format is "heightmap" or "weightmap")
                             return LandscapeImages.Write(plan.Id, obj, profile.Versions.Platform, format, plan.Path,
                                 directory, profile.Root, overwrite, paths, token);
@@ -193,7 +193,7 @@ public static class AssetExport
                         {
                             if (lod != null) throw new SelectionError("invalid_argument");
                             return SceneExport.Write(obj, plan.Id, new ObjectDependency(mount, index), profile,
-                                plan.Path, directory, overwrite, paths, token, streamingLevel);
+                                plan.Path, directory, overwrite, paths, token, streamingLevel, includeMaterials ? materials : null);
                         }
                         if (format == "uepose")
                             bytes = RigExport.Pose(obj, options);
