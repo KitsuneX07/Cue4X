@@ -636,6 +636,81 @@ io20 += ints(1) + bytes.fromhex('89ABCDEF0123456789ABCDEF0123456789ABCDEF')
 io20 += ints(0) * 5
 io20 = ints(1) + io20
 
+# Synthetic PSO pipeline caches for the pinned FPipelineCacheFile reader.
+# Only metadata and descriptor hashes are present; no shader code is included.
+def pso_hash(start):
+    return bytes((start + i) & 0xff for i in range(20))
+
+def pso_payload(version, kind):
+    if kind == 'raytracing':
+        return pack('<I', 2) + pso_hash(0x40) + pack('<II', 0x1234, 5)
+    if kind == 'compute':
+        return pack('<I', 0) + pso_hash(0x00)
+    data = pack('<I', 1) + pso_hash(0x10) + pso_hash(0x30) + pso_hash(0x50)
+    if version < 21:
+        data += pso_hash(0x70) + pso_hash(0x90)
+    data += pso_hash(0xB0) + pso_hash(0xD0)
+    data += ints(1) + pack('<BBBBHH', 1, 2, 3, 4, 5, 6)
+    for i in range(8):
+        data += bytes([1, 2, 3, 4, 5, 6, 7]) if i == 0 else bytes(7)
+    data += pack('<2I', 1, 1) + pack('<ff', 1.5, -2.5) + bytes([2, 1])
+    if version >= 25:
+        data += bytes([1])
+    data += pack('<I', 1)
+    if version < 27:
+        data += pack('<I', 1)
+    data += pack('<I', 1) + bytes([2]) + pack('<I', 1) + bytes([3, 4, 5, 6])
+    data += pack('<I', 1) + bytes([2, 3, 4, 5, 0x0F, 0xF0])
+    for i in range(8):
+        data += pack('<I', i + 1)
+        data += pack('<Q', 1 << 25 if i == 0 else 0) if version >= 23 else pack('<I', 0)
+        data += bytes(2)
+    data += pack('<4I', 1, 4, 1, 2)
+    data += pack('<Q', 5) if version >= 23 else pack('<I', 5)
+    data += bytes([1, 2, 1, 2, 1, 2, 3]) + pack('<I', 1)
+    if version >= 28:
+        data += pack('<I', 1)
+    return data
+
+def pipeline_cache(version, specs, all_same_guid=False, sorted_order=2):
+    header_guid = pack('<4I', 0x11223344, 0x55667788, 0x99AABBCC, 0xDDEEFF00)
+    shared_guid = pack('<4I', 0x0A1B2C3D, 0x4E5F6071, 0x8293A4B5, 0xC6D7E8F9)
+    payloads = [pso_payload(version, spec['kind']) for spec in specs]
+    header_size = 8 + 4 + 4 + 1 + 16 + 8 + (8 if version >= 22 else 0)
+    offset = header_size
+    records = []
+    for payload in payloads:
+        records.append((offset, len(payload)))
+        offset += len(payload)
+    out = pack('<QIIB', 0x5049504543414348, version, 0x01020304, 7) + header_guid + pack('<Q', offset)
+    if version >= 22:
+        out += pack('<Q', 0x1122334455667788)
+    out += b''.join(payloads)
+    toc = pack('<Q', 0x544F435354415232)
+    toc += bytes([1]) + shared_guid if all_same_guid else bytes([0])
+    toc += pack('<I', sorted_order) + ints(len(specs))
+    for index, (spec, (file_offset, file_size)) in enumerate(zip(specs, records)):
+        guid = bytes(16) if all_same_guid else spec.get('guid', header_guid)
+        stats = spec.get('stats', (10, 20, 30, 40, 0xAABBCCDD))
+        shaders = spec.get('shaders', [pso_hash(0xE0)])
+        toc += pack('<I', spec.get('key', index + 1)) + pack('<QQ', file_offset, file_size) + guid
+        toc += pack('<qqQqI', *stats)
+        toc += ints(len(shaders)) + b''.join(shaders)
+        toc += pack('<Q', spec.get('usageMask', 0x1122334455667788)) + pack('<H', spec.get('engineFlags', 0))
+        if version >= 22:
+            toc += pack('<q', spec.get('lastUsed', 123456789))
+    toc += pack('<Q', 0x454F462D4D41524B)
+    return out + toc
+
+compute24 = pipeline_cache(24, [{'key': 0x01020304, 'kind': 'compute', 'shaders': [pso_hash(0xA0)]}])
+graphics28 = pipeline_cache(28, [{
+    'key': 0x02030405, 'kind': 'graphics', 'shaders': [pso_hash(0xE0)],
+    'stats': (11, 22, 33, 44, 0x12345678), 'usageMask': 0xF0E0D0C0B0A09080,
+    'engineFlags': 0x0102, 'lastUsed': 0x0102030405060708,
+}], all_same_guid=True, sorted_order=1)
+empty_cache = pipeline_cache(28, [])
+raytrace28 = pipeline_cache(28, [{'key': 7, 'kind': 'raytracing'}])
+
 pak('documents/Shaders.pak', {
     'ShaderTypes.stinfo': shader_types_file,
     'Empty.stinfo': b'',
@@ -655,6 +730,12 @@ pak('documents/Shaders.pak', {
     'StoreHugeCount.ushadercode': ints(1) + ints(100001),
     'StoreTrailing.ushaderbytecode': io8 + b'\0',
     'EmptyShaderArchive.ushaderbytecode': b'',
+    'Compute24.upipelinecache': compute24,
+    'Graphics28.upipelinecache': graphics28,
+    'EmptyCache.upipelinecache': empty_cache,
+    'RayTrace28.upipelinecache': raytrace28,
+    'Old19.upipelinecache': pack('<QI', 0x5049504543414348, 19),
+    'Future29.upipelinecache': pack('<QI', 0x5049504543414348, 29),
     'GlobalShaderCache-TEST.bin': shader_types_file,
     'Shader.upipelinecache': shader_types_file,
 })

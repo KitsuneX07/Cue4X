@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
 using Xunit;
@@ -15,11 +16,13 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             Assert.Contains("locres", help);
             Assert.Contains("AssetRegistry.bin", help);
             Assert.Contains("ushadercode", help);
+            Assert.Contains("upipelinecache", help);
             var schema = await Success("schema", command);
             Assert.Contains("BinaryConfig.ini", schema);
             Assert.Contains("locmeta", schema);
             Assert.Contains("stinfo", schema);
             Assert.Contains("ushaderbytecode", schema);
+            Assert.Contains("upipelinecache", schema);
             if (command != "inspect") continue;
             Assert.Contains("lua, luac", help);
             Assert.Contains("lua, luac", schema);
@@ -214,9 +217,134 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
                 await Check(5, "decode_failed", "inspect", files[name]);
             await Check(5, "decode_failed", "export", files["Empty.stinfo"], "--format", "json", "--output", "bad-types");
             await Check(5, "decode_failed", "export", files["HugeCount.stinfo"], "--format", "json", "--output", "bad-types");
-            foreach (var name in new[] { "GlobalShaderCache-TEST.bin", "Shader.upipelinecache", "StoreArchive8.ushadercode" })
+            foreach (var name in new[] { "GlobalShaderCache-TEST.bin", "StoreArchive8.ushadercode" })
                 await Check(5, "unsupported", "inspect", files[name]);
             await Check(5, "unsupported", "export", files["GlobalShaderCache-TEST.bin"], "--format", "json", "--output", "bad-types");
+
+            var compute = files["Compute24.upipelinecache"];
+            var computePage = await Check(0, null, "inspect", compute, "--limit", "1");
+            Assert.Equal("header", computePage[0].GetProperty("name").GetString());
+            var computeReceipt = (await Check(0, null, "export", compute, "--format", "json", "--output", "pso-compute"))[0];
+            Receipt(computeReceipt, compute);
+            var computeDoc = Read(computeReceipt);
+            var computeHeader = computeDoc.GetProperty("header");
+            Assert.Equal(24, computeHeader.GetProperty("version").GetInt32());
+            Assert.Equal(0x01020304u, computeHeader.GetProperty("gameVersion").GetUInt32());
+            Assert.Equal(7, computeHeader.GetProperty("platform").GetInt32());
+            Assert.Equal("112233445566778899AABBCCDDEEFF00", computeHeader.GetProperty("guid").GetString());
+            Assert.Equal(73UL, computeHeader.GetProperty("tableOffset").GetUInt64());
+            Assert.Equal(0x1122334455667788UL, computeHeader.GetProperty("lastGCUnixTime").GetUInt64());
+            var computeToc = computeDoc.GetProperty("toc");
+            Assert.Equal(2, computeToc.GetProperty("sortedOrder").GetInt32());
+            Assert.False(computeToc.TryGetProperty("sharedGuid", out _));
+            var computeEntry = computeToc.GetProperty("entries")[0];
+            Assert.Equal(0x01020304u, computeEntry.GetProperty("key").GetUInt32());
+            Assert.Equal(49UL, computeEntry.GetProperty("fileOffset").GetUInt64());
+            Assert.Equal(24UL, computeEntry.GetProperty("fileSize").GetUInt64());
+            Assert.Equal("112233445566778899AABBCCDDEEFF00", computeEntry.GetProperty("fileGuid").GetString());
+            var computeStats = computeEntry.GetProperty("stats");
+            Assert.Equal(10, computeStats.GetProperty("firstFrameUsed").GetInt64());
+            Assert.Equal(20, computeStats.GetProperty("lastFrameUsed").GetInt64());
+            Assert.Equal(30UL, computeStats.GetProperty("createCount").GetUInt64());
+            Assert.Equal(40, computeStats.GetProperty("totalBindCount").GetInt64());
+            Assert.Equal(0xAABBCCDDu, computeStats.GetProperty("psoHash").GetUInt32());
+            Assert.Equal("A0A1A2A3A4A5A6A7A8A9AAABACADAEAFB0B1B2B3", computeEntry.GetProperty("shaders")[0].GetString());
+            Assert.Equal(0x1122334455667788UL, computeEntry.GetProperty("usageMask").GetUInt64());
+            Assert.Equal(0, computeEntry.GetProperty("engineFlags").GetInt32());
+            Assert.Equal(123456789L, computeEntry.GetProperty("lastUsedUnixTime").GetInt64());
+            var computePso = computeDoc.GetProperty("psos")[0];
+            Assert.Equal(0x01020304u, computePso.GetProperty("key").GetUInt32());
+            Assert.Equal("compute", computePso.GetProperty("type").GetString());
+            Assert.Equal("000102030405060708090A0B0C0D0E0F10111213",
+                computePso.GetProperty("compute").GetProperty("shader").GetString());
+
+            var graphics = files["Graphics28.upipelinecache"];
+            var psoType = await Check(0, null, "inspect", graphics, "--at", "/2/0/1");
+            Assert.Equal("graphics", psoType.GetProperty("value").GetString());
+            var graphicsReceipt = (await Check(0, null, "export", graphics, "--format", "json", "--output", "pso-graphics"))[0];
+            Receipt(graphicsReceipt, graphics);
+            var graphicsDoc = Read(graphicsReceipt);
+            Assert.Equal(28, graphicsDoc.GetProperty("header").GetProperty("version").GetInt32());
+            var graphicsToc = graphicsDoc.GetProperty("toc");
+            Assert.Equal(1, graphicsToc.GetProperty("sortedOrder").GetInt32());
+            Assert.Equal("0A1B2C3D4E5F60718293A4B5C6D7E8F9", graphicsToc.GetProperty("sharedGuid").GetString());
+            var graphicsEntry = graphicsToc.GetProperty("entries")[0];
+            Assert.Equal("0A1B2C3D4E5F60718293A4B5C6D7E8F9", graphicsEntry.GetProperty("fileGuid").GetString());
+            Assert.Equal(11, graphicsEntry.GetProperty("stats").GetProperty("firstFrameUsed").GetInt64());
+            Assert.Equal(44, graphicsEntry.GetProperty("stats").GetProperty("totalBindCount").GetInt64());
+            Assert.Equal(0x12345678u, graphicsEntry.GetProperty("stats").GetProperty("psoHash").GetUInt32());
+            Assert.Equal("E0E1E2E3E4E5E6E7E8E9EAEBECEDEEEFF0F1F2F3", graphicsEntry.GetProperty("shaders")[0].GetString());
+            Assert.Equal(0xF0E0D0C0B0A09080UL, graphicsEntry.GetProperty("usageMask").GetUInt64());
+            Assert.Equal(0x0102, graphicsEntry.GetProperty("engineFlags").GetInt32());
+            Assert.Equal(0x0102030405060708L, graphicsEntry.GetProperty("lastUsedUnixTime").GetInt64());
+            var graphicsPso = graphicsDoc.GetProperty("psos")[0];
+            Assert.Equal("graphics", graphicsPso.GetProperty("type").GetString());
+            var graphicsDesc = graphicsPso.GetProperty("graphics");
+            var graphicsShaders = graphicsDesc.GetProperty("shaders");
+            Assert.Equal("101112131415161718191A1B1C1D1E1F20212223", graphicsShaders.GetProperty("vertex").GetString());
+            Assert.Equal("303132333435363738393A3B3C3D3E3F40414243", graphicsShaders.GetProperty("fragment").GetString());
+            Assert.Equal("505152535455565758595A5B5C5D5E5F60616263", graphicsShaders.GetProperty("geometry").GetString());
+            Assert.False(graphicsShaders.TryGetProperty("hull", out _));
+            Assert.Equal("B0B1B2B3B4B5B6B7B8B9BABBBCBDBEBFC0C1C2C3", graphicsShaders.GetProperty("mesh").GetString());
+            Assert.Equal("D0D1D2D3D4D5D6D7D8D9DADBDCDDDEDFE0E1E2E3", graphicsShaders.GetProperty("amplification").GetString());
+            var vertex = graphicsDesc.GetProperty("vertexDescriptor")[0];
+            Assert.Equal(1, vertex.GetProperty("streamIndex").GetInt32());
+            Assert.Equal(2, vertex.GetProperty("offset").GetInt32());
+            Assert.Equal(3, vertex.GetProperty("type").GetInt32());
+            Assert.Equal(4, vertex.GetProperty("attributeIndex").GetInt32());
+            Assert.Equal(5, vertex.GetProperty("stride").GetInt32());
+            Assert.Equal(6, vertex.GetProperty("useInstanceIndex").GetInt32());
+            var blend = graphicsDesc.GetProperty("blendState");
+            Assert.Equal(8, blend.GetProperty("renderTargets").GetArrayLength());
+            var target = blend.GetProperty("renderTargets")[0];
+            Assert.Equal(1, target.GetProperty("colorBlendOp").GetInt32());
+            Assert.Equal(6, target.GetProperty("alphaDestBlend").GetInt32());
+            Assert.Equal(7, target.GetProperty("colorWriteMask").GetInt32());
+            Assert.True(blend.GetProperty("independentRenderTargetBlendStates").GetBoolean());
+            Assert.True(blend.GetProperty("alphaToCoverage").GetBoolean());
+            var rasterizer = graphicsDesc.GetProperty("rasterizerState");
+            Assert.Equal(1.5, rasterizer.GetProperty("depthBias").GetDouble());
+            Assert.Equal(-2.5, rasterizer.GetProperty("slopeScaleDepthBias").GetDouble());
+            Assert.Equal(2, rasterizer.GetProperty("fillMode").GetInt32());
+            Assert.Equal(1, rasterizer.GetProperty("cullMode").GetInt32());
+            Assert.Equal(1, rasterizer.GetProperty("depthClipMode").GetInt32());
+            Assert.True(rasterizer.GetProperty("allowMSAA").GetBoolean());
+            Assert.False(rasterizer.TryGetProperty("enableLineAA", out _));
+            var depthStencil = graphicsDesc.GetProperty("depthStencilState");
+            Assert.True(depthStencil.GetProperty("enableDepthWrite").GetBoolean());
+            Assert.Equal(2, depthStencil.GetProperty("depthTest").GetInt32());
+            Assert.Equal(5, depthStencil.GetProperty("backFacePassStencilOp").GetInt32());
+            Assert.Equal(15, depthStencil.GetProperty("stencilReadMask").GetInt32());
+            Assert.Equal(240, depthStencil.GetProperty("stencilWriteMask").GetInt32());
+            Assert.Equal(1, graphicsDesc.GetProperty("renderTargetsActive").GetInt32());
+            Assert.Equal(4, graphicsDesc.GetProperty("msaaSamples").GetInt32());
+            Assert.Equal(1, graphicsDesc.GetProperty("primitiveType").GetInt32());
+            Assert.Equal(2, graphicsDesc.GetProperty("depthStencilFormat").GetInt32());
+            Assert.Equal(5UL, graphicsDesc.GetProperty("depthStencilFlags").GetUInt64());
+            Assert.Equal(1, graphicsDesc.GetProperty("renderTargetFormats")[0].GetInt32());
+            Assert.Equal(33554432UL, graphicsDesc.GetProperty("renderTargetFlags")[0].GetUInt64());
+            Assert.Equal(1, graphicsDesc.GetProperty("depthLoad").GetInt32());
+            Assert.Equal(2, graphicsDesc.GetProperty("stencilLoad").GetInt32());
+            Assert.Equal(1, graphicsDesc.GetProperty("depthStore").GetInt32());
+            Assert.Equal(2, graphicsDesc.GetProperty("stencilStore").GetInt32());
+            Assert.Equal(1, graphicsDesc.GetProperty("subpassHint").GetInt32());
+            Assert.Equal(2, graphicsDesc.GetProperty("subpassIndex").GetInt32());
+            Assert.Equal(3, graphicsDesc.GetProperty("multiViewCount").GetInt32());
+            Assert.True(graphicsDesc.GetProperty("hasFragmentDensityAttachment").GetBoolean());
+            Assert.True(graphicsDesc.GetProperty("depthBounds").GetBoolean());
+
+            var emptyCache = files["EmptyCache.upipelinecache"];
+            var emptyReceipt = (await Check(0, null, "export", emptyCache, "--format", "json", "--output", "pso-empty"))[0];
+            Receipt(emptyReceipt, emptyCache);
+            var emptyDoc = Read(emptyReceipt);
+            Assert.Equal(0, emptyDoc.GetProperty("toc").GetProperty("entries").GetArrayLength());
+            Assert.Equal(0, emptyDoc.GetProperty("psos").GetArrayLength());
+            await Check(5, "decode_failed", "inspect", files["Shader.upipelinecache"]);
+            await Check(5, "decode_failed", "export", files["Shader.upipelinecache"], "--format", "json", "--output", "bad-pso");
+            foreach (var name in new[] { "Old19.upipelinecache", "Future29.upipelinecache", "RayTrace28.upipelinecache" })
+                await Check(5, "unsupported", "inspect", files[name]);
+            await Check(5, "unsupported", "export", files["Future29.upipelinecache"], "--format", "json", "--output", "bad-pso");
+            await Check(5, "unsupported", "export", files["RayTrace28.upipelinecache"], "--format", "json", "--output", "bad-pso");
 
             var pakOld = files["PakArchive.ushaderbytecode"];
             var pakPage = await Check(0, null, "inspect", pakOld, "--limit", "1");
@@ -253,15 +381,24 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             await Check(5, "decode_failed", "export", files["PakTruncated.ushaderbytecode"], "--format", "json", "--output", "bad-pak");
             await Check(5, "unsupported", "export", files["PakVersion.ushaderbytecode"], "--format", "json", "--output", "bad-pak");
 
-            var rawIds = new[] { types, files["Truncated.stinfo"], pakOld, files["StoreArchive.ushaderbytecode"] };
+            var rawIds = new[] { types, files["Truncated.stinfo"], pakOld, files["StoreArchive.ushaderbytecode"], compute, files["Shader.upipelinecache"], files["Future29.upipelinecache"] };
             var raw = (await Check(0, null, ["export", .. rawIds, "--format", "raw", "--output", "raw-shaders"])).EnumerateArray()
                 .ToDictionary(item => Path.GetFileName(item.GetProperty("path").GetString()!), item => item);
             Receipt(raw["ShaderTypes.stinfo"], types);
             Receipt(raw["Truncated.stinfo"], files["Truncated.stinfo"]);
             Receipt(raw["PakArchive.ushaderbytecode"], pakOld);
             Receipt(raw["StoreArchive.ushaderbytecode"], files["StoreArchive.ushaderbytecode"]);
+            Receipt(raw["Compute24.upipelinecache"], compute);
+            Receipt(raw["Shader.upipelinecache"], files["Shader.upipelinecache"]);
+            Receipt(raw["Future29.upipelinecache"], files["Future29.upipelinecache"]);
+            Assert.Equal(12, raw["Future29.upipelinecache"].GetProperty("bytes").GetInt64());
             Assert.Equal(Convert.FromHexString("0300000002000000EFCDAB89674523011032547698BADCFE01000000A50000000000000000000000"),
                 File.ReadAllBytes(raw["ShaderTypes.stinfo"].GetProperty("path").GetString()!));
+            Assert.Equal(Convert.FromHexString("0300000002000000EFCDAB89674523011032547698BADCFE01000000A50000000000000000000000"),
+                File.ReadAllBytes(raw["Shader.upipelinecache"].GetProperty("path").GetString()!));
+            var rawCompute = File.ReadAllBytes(raw["Compute24.upipelinecache"].GetProperty("path").GetString()!);
+            Assert.Equal("4843414345504950", Convert.ToHexString(rawCompute.AsSpan(0, 8)));
+            Assert.Equal(24u, BinaryPrimitives.ReadUInt32LittleEndian(rawCompute.AsSpan(8, 4)));
             Assert.Equal(16, raw["Truncated.stinfo"].GetProperty("bytes").GetInt64());
             Assert.Equal(207, raw["PakArchive.ushaderbytecode"].GetProperty("bytes").GetInt64());
             Assert.Equal(72, raw["StoreArchive.ushaderbytecode"].GetProperty("bytes").GetInt64());
@@ -296,6 +433,14 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             Assert.Equal(1, newShaders.GetProperty("shaderEntries")[0].GetProperty("frequency").GetInt32());
             Assert.Equal(0, newShaders.GetProperty("preloadEntries").GetArrayLength());
             Assert.Equal(0, newShaders.GetProperty("shaderIndices")[0].GetInt32());
+
+            var psoNew = files["Graphics28.upipelinecache"];
+            var psoNewReceipt = (await Check(0, null, "export", psoNew, "--format", "json", "--output", "pso-new"))[0];
+            Receipt(psoNewReceipt, psoNew);
+            var psoNewDocument = Read(psoNewReceipt);
+            Assert.Equal(28, psoNewDocument.GetProperty("header").GetProperty("version").GetInt32());
+            Assert.Equal("101112131415161718191A1B1C1D1E1F20212223",
+                psoNewDocument.GetProperty("psos")[0].GetProperty("graphics").GetProperty("shaders").GetProperty("vertex").GetString());
 
             var storeNew = files["StoreArchive8.ushadercode"];
             var storePage = await Check(0, null, "inspect", storeNew, "--limit", "1");
@@ -336,6 +481,11 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             var pak6Receipt = (await Check(0, null, "export", pak6, "--format", "json", "--output", "pak-ue6"))[0];
             Receipt(pak6Receipt, pak6);
             Assert.Equal("1122334455667788", Read(pak6Receipt).GetProperty("serializedShaders").GetProperty("shaderMapHashes")[0].GetString());
+            var pso6 = files["Compute24.upipelinecache"];
+            var pso6Receipt = (await Check(0, null, "export", pso6, "--format", "json", "--output", "pso-ue6"))[0];
+            Receipt(pso6Receipt, pso6);
+            Assert.Equal("000102030405060708090A0B0C0D0E0F10111213",
+                Read(pso6Receipt).GetProperty("psos")[0].GetProperty("compute").GetProperty("shader").GetString());
         }
         finally
         {
