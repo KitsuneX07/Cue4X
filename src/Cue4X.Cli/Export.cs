@@ -69,7 +69,7 @@ internal static class Export
     public static Command Create()
     {
         var ids = new Argument<string[]>("id") { Arity = new ArgumentArity(0, 20), Description = "1–20 package or file IDs from search for raw, package IDs for metadata, package or object IDs for embedded or JSON, standalone document IDs for JSON, object IDs from inspect for meshes, textures or audio, or standalone audio file IDs from search." };
-        var format = new Option<string>("--format") { Required = true, Description = "embedded (original HDA, SWF or Wwise payloads from a package or object, no decoding), material (MaterialInstanceConstant global scalar/vector/texture overrides through instance parents), material-png (also referenced Texture2D PNGs), psa or ueanim (AnimSequence with raw tracks and Skeleton), pskx (Skeleton or StaticMesh), psk (SkeletalMesh up to 65536 vertices), uemodel (Skeleton or either mesh), usda (also World persistent level with StaticMeshActor roots or BlueprintGeneratedClass with static mesh default root, no --lod), glb or usda (StaticMesh or SkeletalMesh), metadata (legacy package summary, imports and exports as JSON), json (package or object properties and tables, explicit standalone JSON, locres or locmeta IDs), raw (mounted files with available package companions), png or webp for PaperSprite, animated png (APNG), webp or gif for PaperFlipbook, png, jpeg (.jpg, drops alpha), webp (100 lossless), tga (32-bit RLE) for Texture2D, Texture2DArray or TextureCube, audio (original .audio payload), wav (PCM16 WAV or decoded Ogg Vorbis). Mono/stereo non-streaming SoundWave or standalone .wav/.ogg, PCM16 or Vorbis only." };
+        var format = new Option<string>("--format") { Required = true, Description = "media (standalone Wwise BNK/PCK indexed bytes as .wem, no event resolution), embedded (original HDA, SWF or Wwise payloads from a package or object, no decoding), material (MaterialInstanceConstant global scalar/vector/texture overrides through instance parents), material-png (also referenced Texture2D PNGs), psa or ueanim (AnimSequence with raw tracks and Skeleton), pskx (Skeleton or StaticMesh), psk (SkeletalMesh up to 65536 vertices), uemodel (Skeleton or either mesh), usda (also World persistent level with StaticMeshActor roots or BlueprintGeneratedClass with static mesh default root, no --lod), glb or usda (StaticMesh or SkeletalMesh), metadata (legacy package summary, imports and exports as JSON), json (package or object properties and tables, explicit standalone JSON, locres or locmeta IDs), raw (mounted files with available package companions), png or webp for PaperSprite, animated png (APNG), webp or gif for PaperFlipbook, png, jpeg (.jpg, drops alpha), webp (100 lossless), tga (32-bit RLE) for Texture2D, Texture2DArray or TextureCube, audio (original .audio payload), wav (PCM16 WAV or decoded Ogg Vorbis). Mono/stereo non-streaming SoundWave or standalone .wav/.ogg, PCM16 or Vorbis only." };
         var mip = new Option<string>("--mip") { Description = "Texture2D, Texture2DArray (all slices), TextureCube (panorama). Stored mip index or all, default first available." };
         var lod = new Option<string>("--lod") { Description = "Mesh source index (0-based) or all, default highest available. One file per LOD, no material dependencies." };
         var quality = new Option<int?>("--quality") { Description = "JPEG or WebP only, 1–100 (default 100). JPEG is lossy. WebP below 100 is lossy and preserves alpha." };
@@ -79,9 +79,9 @@ internal static class Export
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var command = new CliCommand("export", "Write JSON properties, raw files, texture images, meshes or single audio tracks.",
             "cue4x export 'obj:<version>:Fixture/Content/Shield.uasset#1' --format png --output ./out",
-            new { partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { mip = "stored mip index", slice = "array layer index", owner = "embedded object ID", index = "zero-based embedded file within owner", role = "primary then mip, slice or panorama for images, primary then embedded for embedded, primary then mesh for World or BlueprintGeneratedClass USDA, lod for meshes, companion for raw or texture for material-png", path = "absolute path", bytes = "integer" } }, code = "failure only" } } })
+            new { partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { mediaId = "decimal string", source = "bank or package table", offset = "absolute byte offset", folder = "package folder ID", mip = "stored mip index", slice = "array layer index", owner = "embedded object or media file ID", index = "zero-based embedded file or bank row", role = "primary then media for banks, primary then mip, slice or panorama for images, primary then embedded for embedded, primary then mesh for World or BlueprintGeneratedClass USDA, lod for meshes, companion for raw or texture for material-png", path = "absolute path", bytes = "integer" } }, code = "failure only" } } })
         {
-            Conversions = ["embedded", "raw", "gif", "png", "jpeg", "webp", "tga", "audio", "wav", "glb", "psk", "pskx", "uemodel", "usda", "psa", "ueanim", "material", "material-png", "json", "metadata"],
+            Conversions = ["media", "embedded", "raw", "gif", "png", "jpeg", "webp", "tga", "audio", "wav", "glb", "psk", "pskx", "uemodel", "usda", "psa", "ueanim", "material", "material-png", "json", "metadata"],
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
                 "mapping_required", "missing_skeleton", "codec_unavailable", "unsupported", "decode_failed", "io_error", "output_exists", "daemon_unavailable", "partial"],
             Cost = "1–20 positional IDs or up to 100 batch items. Default synchronous.",
@@ -105,7 +105,7 @@ internal static class Export
         command.SetAction((p, cancellation) => Task.FromResult(Profiles.Execute(() =>
         {
             var target = p.GetValue(format);
-            if (target is not ("embedded" or "raw" or "gif" or "png" or "jpeg" or "webp" or "tga" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "psa" or "ueanim" or "material" or "material-png" or "json" or "metadata")) return Output.Invalid("Use --format embedded, raw, gif, png, jpeg, webp, tga, audio, wav, glb, psk, pskx, uemodel, usda, psa, ueanim, material, material-png, json or metadata.");
+            if (target is not ("media" or "embedded" or "raw" or "gif" or "png" or "jpeg" or "webp" or "tga" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "psa" or "ueanim" or "material" or "material-png" or "json" or "metadata")) return Output.Invalid("Use --format media, embedded, raw, gif, png, jpeg, webp, tga, audio, wav, glb, psk, pskx, uemodel, usda, psa, ueanim, material, material-png, json or metadata.");
             var mipSelection = p.GetValue(mip);
             if (!AssetExport.ValidMip(target!, mipSelection))
                 return Output.Invalid("Use --mip INDEX or all with png, jpeg, webp or tga.");
@@ -135,6 +135,7 @@ internal static class Export
                     var id = ResourceId.Parse(value);
                     var valid = target switch
                     {
+                        "media" => !id.IsPackage,
                         "json" => true,
                         "embedded" => id.IsPackage,
                         "metadata" => id.IsPackage && id.Slot == null,
@@ -143,7 +144,7 @@ internal static class Export
                         _ => !id.IsPackage || id.Slot != null
                     };
                     if (!valid)
-                        return Output.Invalid("Pass package/file IDs for raw, package IDs for metadata, package/object IDs for embedded or JSON, JSON/LOCRES/LOCMETA file IDs for JSON, object IDs for textures, materials and meshes or object/file IDs for audio.");
+                        return Output.Invalid("Pass file IDs for media, package/file IDs for raw, package IDs for metadata, package/object IDs for embedded or JSON, JSON/LOCRES/LOCMETA file IDs for JSON, object IDs for textures, materials and meshes or object/file IDs for audio.");
                 }
             }
             catch (SelectionError) { return Output.Invalid("Pass valid resource IDs."); }

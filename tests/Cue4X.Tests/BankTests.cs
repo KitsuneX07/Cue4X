@@ -1,0 +1,133 @@
+using System.Text.Json;
+using Xunit;
+
+namespace Cue4X.Tests;
+
+public partial class CliTests
+{
+    [Fact]
+    public async Task BankDiscovery()
+    {
+        var schema = JsonLine(await Success("schema", "export"));
+        Assert.Contains("media", schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
+        Assert.Contains("mediaId", schema.ToString());
+        Assert.Contains("BNK", await Success("help", "export"));
+        Assert.Contains("bnk", await Success("help", "inspect"));
+        Assert.Contains("bank row", await Success("schema", "inspect"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BankMedia(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        var output = Path.Combine(directory.FullName, "out");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+        async Task<string> Track(string name)
+        {
+            return (await Check(0, null, "search", name, "--kind", "file"))[0].GetProperty("id").GetString()!;
+        }
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            var pak = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Audio.pak"));
+            File.WriteAllBytes(Path.Combine(root.FullName, "Audio.pak"), pak);
+            byte[] first = [1, 3, 5];
+            byte[] second = [2, 4];
+            byte[] bank = [
+                .. "BKHD"u8, 8,0,0,0, 140,0,0,0, 1,0,0,0,
+                .. "DIDX"u8, 24,0,0,0, 42,0,0,0, 0,0,0,0, 3,0,0,0,
+                42,0,0,0, 3,0,0,0, 2,0,0,0,
+                .. "DATA"u8, 5,0,0,0, .. first, .. second,
+                .. "HIRC"u8, 14,0,0,0, 1,0,0,0, 4,5,0,0,0, 7,0,0,0, 0
+            ];
+            byte[] pack = [
+                .. "AKPK"u8, 80,0,0,0, 1,0,0,0, 4,0,0,0, 4,0,0,0, 24,0,0,0, 28,0,0,0,
+                0,0,0,0, 0,0,0,0,
+                1,0,0,0, 9,0,0,0, 2,0,0,0, 3,0,0,0, 44,0,0,0, 0,0,0,0,
+                1,0,0,0, 5,0,0,0, 1,0,0,0, 1,0,0,0, 2,0,0,0, 91,0,0,0, 0,0,0,0,
+                .. first, .. second
+            ];
+            byte[] nested = [
+                .. "AKPK"u8, 52,0,0,0, 1,0,0,0, 4,0,0,0, 24,0,0,0, 4,0,0,0, 0,0,0,0,
+                0,0,0,0, 1,0,0,0, 10,0,0,0, 1,0,0,0, (byte)bank.Length,0,0,0, 60,0,0,0,
+                3,0,0,0, 0,0,0,0, .. bank
+            ];
+            File.WriteAllBytes(Path.Combine(root.FullName, "Nested.pck"), nested);
+            File.WriteAllBytes(Path.Combine(root.FullName, "Missing.pck"), pack[..91]);
+            File.WriteAllBytes(Path.Combine(root.FullName, "Toolbox.bnk"), bank);
+            File.WriteAllBytes(Path.Combine(root.FullName, "Streams.pck"), pack);
+            File.WriteAllBytes(Path.Combine(root.FullName, "Damaged.bnk"), bank[..50]);
+            var toolbox = await Track("Toolbox.bnk");
+            var streams = await Track("Streams.pck");
+            var broken = await Track("Damaged.bnk");
+            var missing = await Track("Missing.pck");
+            var packaged = await Track("Nested.pck");
+            var page = await Run(["inspect", toolbox, "--limit", "1", .. independent ? new[] { "--no-daemon" } : Array.Empty<string>()],
+                directory.FullName, config, profile);
+            Assert.Empty(page.Stderr);
+            Assert.Equal(0, page.Exit);
+            var response = JsonLine(page.Stdout);
+            var rows = response.GetProperty("items");
+            Assert.Single(rows.EnumerateArray());
+            var next = response.GetProperty("next").GetString()!;
+            var more = await Check(0, null, "inspect", toolbox, "--cursor", next);
+            Assert.Equal("/1", more[0].GetProperty("at").GetString());
+            Assert.Equal("7", rows[0].GetProperty("name").GetString());
+            rows = await Check(0, null, "inspect", toolbox);
+            Assert.Equal("42", rows[1].GetProperty("name").GetString());
+            Assert.Equal(56, rows[1].GetProperty("value").GetProperty("offset").GetInt32());
+            Assert.Equal("bank/unresolvedEvent", rows[0].GetProperty("type").GetString());
+            string[] options = ["--format", "media", "--output", "out"];
+            await Check(5, "decode_failed", ["export", broken, .. options]);
+            await Check(5, "decode_failed", "inspect", broken);
+            await Check(5, "decode_failed", ["export", missing, .. options]);
+            await Check(4, "stale_id", ["export", toolbox[..5] + new string('0', 64) + toolbox[69..], .. options]);
+            Assert.False(Directory.Exists(output));
+            var exported = await Check(0, null, ["export", toolbox, streams, packaged, .. options]);
+            void Verify(int item, int index, string id, int offset, byte[] expected)
+            {
+                var member = exported[item].GetProperty("artifacts")[index];
+                Assert.Equal(item == 0 ? toolbox : item == 1 ? streams : packaged, member.GetProperty("owner").GetString());
+                Assert.Equal(item == 1 ? index : index + 1, member.GetProperty("index").GetInt32());
+                Assert.Equal(id, member.GetProperty("mediaId").GetString());
+                Assert.Equal(offset, member.GetProperty("offset").GetInt32());
+                Assert.Equal(expected, File.ReadAllBytes(member.GetProperty("path").GetString()!));
+            }
+            Verify(0, 0, "42", 56, first);
+            Verify(0, 1, "42", 59, second);
+            Verify(1, 0, "9", 88, first);
+            Verify(1, 1, "4294967301", 91, second);
+            Verify(2, 0, "42", 116, first);
+            Verify(2, 1, "42", 119, second);
+            Assert.Equal("bank/3/10", exported[2].GetProperty("artifacts")[0].GetProperty("source").GetString());
+            File.Delete(Path.Combine(output, "Toolbox.bnk.1.42.wem"));
+            await Check(4, "output_exists", ["export", toolbox, .. options]);
+            Assert.False(File.Exists(Path.Combine(output, "Toolbox.bnk.1.42.wem")));
+            var mixed = await Check(6, "partial", ["export", toolbox, broken, .. options, "--overwrite"]);
+            Assert.True(mixed[0].GetProperty("written").GetBoolean());
+            Assert.Equal("decode_failed", mixed[1].GetProperty("code").GetString());
+            File.WriteAllLines(Path.Combine(directory.FullName, "ids.txt"), [toolbox, streams]);
+            var batch = await Check(0, null, "export", "--ids-file", "ids.txt", "--format", "media", "--output", "many");
+            Assert.Equal("42", batch[0].GetProperty("artifacts")[1].GetProperty("mediaId").GetString());
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+}
