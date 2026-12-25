@@ -28,12 +28,18 @@ public static class AssetExport
             nanite is not ("none" or "only" or "first" or "last") || nanite == "only" && lod != null))
             throw new SelectionError("invalid_argument");
         var previous = mount.Provider.ReadNaniteData;
+        var scripts = mount.Provider.ReadScriptData;
         try
         {
+            mount.Provider.ReadScriptData = format == "cpp";
             mount.Provider.ReadNaniteData = nanite is "only" or "first" or "last";
             return Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs);
         }
-        finally { mount.Provider.ReadNaniteData = previous; }
+        finally
+        {
+            mount.Provider.ReadScriptData = scripts;
+            mount.Provider.ReadNaniteData = previous;
+        }
     }
 
     private static Artifact[] Export(LocalProfile profile, GameMount mount, ResourceIndex index,
@@ -47,7 +53,7 @@ public static class AssetExport
             "jpeg" => ETextureFormat.Jpeg,
             "webp" => ETextureFormat.Webp,
             "tga" => ETextureFormat.Tga,
-            "embedded" or "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "abc" or "psa" or "ueanim" or "uepose" or "json" or "metadata" => (ETextureFormat?)null,
+            "embedded" or "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "abc" or "psa" or "ueanim" or "uepose" or "cpp" or "json" or "metadata" => (ETextureFormat?)null,
             _ => throw new SelectionError("invalid_argument")
         };
         if (!ValidMip(format, mip)) throw new SelectionError("invalid_argument");
@@ -94,9 +100,9 @@ public static class AssetExport
                 catch (CUE4Parse.UE4.Exceptions.MappingException) { throw new SelectionError("mapping_required"); }
                 if (slot >= package.ExportMapLength) throw new SelectionError("not_found");
             }
-            if (format is "json" or "metadata")
+            if (format is "cpp" or "json" or "metadata")
             {
-                if (format == "metadata" && !selection.File.IsUePackage) throw new SelectionError("invalid_argument");
+                if (format != "json" && !selection.File.IsUePackage) throw new SelectionError("invalid_argument");
                 name = selection.File.NameWithoutExtension + (slot < 0 ? "" : $".{slot}");
             }
             else if (package != null)
@@ -140,12 +146,16 @@ public static class AssetExport
             {
                 if (format == "json" && !plan.File.IsUePackage)
                     bytes = Standalone.Json(plan.File);
-                else if (format is "json" or "metadata")
+                else if (format is "cpp" or "json" or "metadata")
                 {
                     var package = plan.Package ?? mount.Provider.LoadPackage(plan.File);
-                    bytes = format == "metadata"
-                        ? PackageMetadata.Encode(package, ResourceId.Parse(plan.Id))
-                        : JsonExport.Encode(package, ResourceId.Parse(plan.Id));
+                    var resource = ResourceId.Parse(plan.Id);
+                    bytes = format switch
+                    {
+                        "metadata" => PackageMetadata.Encode(package, resource),
+                        "cpp" => BlueprintExport.Encode(package, resource),
+                        _ => JsonExport.Encode(package, resource)
+                    };
                 }
                 else if (plan.Package == null)
                 {
