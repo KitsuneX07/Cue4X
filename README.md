@@ -2,7 +2,7 @@
 
 Cue4X is a C# CLI and companion skill for AI agents exploring Unreal Engine game data. The goal is to let an agent find a package, inspect its objects and references, and preview or export selected assets without opening a desktop application.
 
-**Current status.** The .NET 10 solution builds and includes a native library smoke test. The CLI entry point is a placeholder. The commands in the design documents and the companion skill are planned.
+**Current status.** The CLI supports command discovery and offline parser preset search. Game profiles, asset operations and the companion skill are planned.
 
 ## Scope
 
@@ -21,7 +21,19 @@ dotnet build
 dotnet test --no-build
 ```
 
-The smoke test checks that CUE4Parse can load its native library.
+Tests check native library loading and run the CLI in separate processes to verify output, diagnostics and exit codes.
+
+## Find a parser preset
+
+After building, run these commands from the repository root. No game installation or profile is required.
+
+```sh
+dotnet run --no-build --project src/Cue4X.Cli -- --help
+dotnet run --no-build --project src/Cue4X.Cli -- schema games search
+dotnet run --no-build --project src/Cue4X.Cli -- games search Wuthering
+```
+
+The search returns `GAME_WutheringWaves` with base engine `GAME_UE4_26`. Keep the returned `id` to preserve game-specific behavior. A matching preset does not guarantee compatibility with a particular build.
 
 ## Design
 

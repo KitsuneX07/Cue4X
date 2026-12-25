@@ -69,7 +69,7 @@ internal static class Discovery
             foreach (var name in Commands(command))
                 Console.WriteLine($"  cue4x {name}");
             Console.WriteLine("Use cue4x help <command> for details or cue4x --version for the version.");
-            Console.WriteLine("Example: cue4x schema");
+            Console.WriteLine($"Example: {Games.Example}");
         }
         return (int)Exit.Success;
     }
@@ -77,7 +77,7 @@ internal static class Discovery
     private static IEnumerable<string> Commands(Command group) =>
         group.Subcommands.SelectMany(c => c is CliCommand ? [Path(c)] : Commands(c));
 
-    private static string Path(Command command) =>
+    public static string Path(Command command) =>
         command.Parents.SingleOrDefault() is Command parent && parent.Parents.Any()
             ? $"{Path(parent)} {command.Name}"
             : command.Name;

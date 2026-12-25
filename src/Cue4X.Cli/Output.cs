@@ -26,9 +26,10 @@ internal static class Output
     public static int Invalid(string message) =>
         Error(Exit.InvalidRequest, "invalid_argument", message, "Run cue4x --help to see available commands.");
 
-    public static int Error(Exit exit, string code, string message, string hint)
+    public static int Error(Exit exit, string code, string message, string hint, string? field = null)
     {
-        Console.Error.WriteLine(JsonSerializer.Serialize(new { code, message, hint }));
+        object diagnostic = field is null ? new { code, message, hint } : new { code, message, hint, field };
+        Console.Error.WriteLine(JsonSerializer.Serialize(diagnostic, JsonOptions));
         return (int)exit;
     }
 }

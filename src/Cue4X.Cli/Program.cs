@@ -28,13 +28,19 @@ static int Run(string[] args)
         new { contractMajor = "integer", commands = "string[] (index)", command = "string (detail)" }) { target };
     root.Add(helpCommand);
     root.Add(schema);
+    root.Add(Games.Create());
     root.SetAction(_ => Discovery.Help(root));
     helpCommand.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], false));
     schema.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], true));
 
     var parsed = root.Parse(args, new ParserConfiguration { ResponseFileTokenReplacer = null });
     if (parsed.Errors.Count > 0)
+    {
+        if (parsed.CommandResult.Command is CliCommand task)
+            return Output.Error(Exit.InvalidRequest, "invalid_argument", "Invalid arguments.",
+                $"Run cue4x help {Discovery.Path(task)} for valid arguments.");
         return Output.Invalid("Unknown command or invalid arguments.");
+    }
     if (parsed.GetValue(version))
     {
         if (args.Length != 1)
