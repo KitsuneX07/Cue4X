@@ -10,7 +10,8 @@ public partial class CliTests
     {
         var schema = JsonLine(await Success("schema", "export"));
         Assert.Contains("psa", schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
-        Assert.Contains("psa", await Success("help", "export"));
+        Assert.Contains("AnimSequence", schema.GetProperty("description").GetString());
+        Assert.Contains("psa, ueanim or usda", await Success("help", "export"));
     }
 
     [Theory]
@@ -39,17 +40,23 @@ public partial class CliTests
                 Path.Combine(root.FullName, "Motion.pak"));
             var package = (await Check(0, null, "search", "Bones"))[0].GetProperty("id").GetString()!;
             var objects = await Check(0, null, "inspect", package);
-            foreach (var format in new[] { "pskx", "uemodel", "psa", "ueanim" })
+            foreach (var format in new[] { "pskx", "uemodel", "psa", "ueanim", "usda" })
             {
-                var slot = format is "psa" or "ueanim" ? 1 : 0;
+                var slot = format is "psa" or "ueanim" or "usda" ? 1 : 0;
                 var id = objects[slot].GetProperty("id").GetString()!;
                 string[] options = ["--format", format, "--output", "out"];
-                if (slot == 0)
+                if (slot == 0 || format == "usda")
                     await Check(2, "invalid_argument", ["export", id, .. options, "--lod", "all"]);
                 var rows = await Check(0, null, ["export", id, .. options]);
                 var path = rows[0].GetProperty("path").GetString()!;
                 Assert.Equal("." + format, Path.GetExtension(path));
                 VerifyMotion(File.ReadAllBytes(path), format);
+                if (format == "usda")
+                {
+                    var mixed = await Check(6, "partial", ["export", id, objects[2].GetProperty("id").GetString()!, .. options, "--overwrite"]);
+                    Assert.Equal(path, mixed[0].GetProperty("path").GetString());
+                    Assert.Equal("missing_skeleton", mixed[1].GetProperty("code").GetString());
+                }
                 await Check(4, "output_exists", ["export", id, .. options]);
                 await Check(2, "invalid_argument", ["export", package, .. options]);
                 await Check(5, "unsupported", ["export", objects[1 - slot].GetProperty("id").GetString()!, .. options]);
@@ -65,6 +72,26 @@ public partial class CliTests
 
     private static void VerifyMotion(byte[] data, string format)
     {
+        if (format == "usda")
+        {
+            var stage = System.Text.Encoding.UTF8.GetString(data).Replace("-0", "0");
+            Assert.Contains("timeCodesPerSecond = 3", stage);
+            Assert.Contains("startTimeCode = 0", stage);
+            Assert.Contains("endTimeCode = 2", stage);
+            Assert.Contains("rel skel:animationSource = </Bones/Move>", stage);
+            var animation = stage.Split("def SkelAnimation \"Move\"")[1];
+            Assert.Contains("uniform token[] joints = [\"root\", \"root/tip\"]", animation);
+            var translations = animation.Split("float3[] translations.timeSamples = {")[1].Split('}')[0];
+            var rotations = animation.Split("quatf[] rotations.timeSamples = {")[1].Split('}')[0];
+            var scales = animation.Split("half3[] scales.timeSamples = {")[1].Split('}')[0];
+            for (var frame = 0; frame < 3; frame++)
+            {
+                Assert.Contains($"{frame}: [({5 * frame}, 0, 0), ({100 + 5 * frame}, 0, 0)]", translations);
+                Assert.Contains($"{frame}: [(1, 0, 0, 0), (1, 0, 0, 0)]", rotations);
+                Assert.Contains($"{frame}: [(1, 1, 1), (1, 1, 1)]", scales);
+            }
+            return;
+        }
         int After(string tag)
         {
             var bytes = System.Text.Encoding.ASCII.GetBytes(tag);
