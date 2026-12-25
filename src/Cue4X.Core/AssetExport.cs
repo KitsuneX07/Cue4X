@@ -22,7 +22,7 @@ public sealed record Artifact(string Id, bool Written, string? Path = null, long
 public static class AssetExport
 {
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null, bool morphs = false, string? streamingLevel = null, bool materials = false)
+        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null, bool morphs = false, string? streamingLevel = null, string? audioFormat = null, bool materials = false)
     {
         if (morphs && (nanite != null || format is not ("glb" or "psk" or "uemodel" or "usda")))
             throw new SelectionError("invalid_argument");
@@ -35,7 +35,7 @@ public static class AssetExport
         {
             mount.Provider.ReadScriptData = format == "cpp";
             mount.Provider.ReadNaniteData = nanite is "only" or "first" or "last";
-            return Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs, streamingLevel, materials);
+            return Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs, streamingLevel, audioFormat, materials);
         }
         finally
         {
@@ -46,7 +46,7 @@ public static class AssetExport
 
     private static Artifact[] Export(LocalProfile profile, GameMount mount, ResourceIndex index,
         string[] ids, string directory, bool overwrite, string format, int? quality, CancellationToken token,
-        HashSet<string>? destinations, string? lod, string? mip, bool sockets, string? nanite, bool morphs, string? streamingLevel, bool includeMaterials)
+        HashSet<string>? destinations, string? lod, string? mip, bool sockets, string? nanite, bool morphs, string? streamingLevel, string? audioFormat, bool includeMaterials)
     {
         var textureFormat = format switch
         {
@@ -96,6 +96,8 @@ public static class AssetExport
             IPackage? package = null;
             var selection = index.Resolve(id);
             var slot = selection.Slot ?? -1;
+            if (audioFormat != null && (slot < 0 || ids.Length != 1 || format is not ("audio" or "wav")))
+                throw new SelectionError("invalid_argument");
             string? name;
             if (format == "metadata" && slot >= 0) throw new SelectionError("invalid_argument");
             if (slot >= 0)
@@ -209,7 +211,7 @@ public static class AssetExport
                     else
                     {
                         var wave = Sound(plan.Package, plan.Slot) ?? throw new SelectionError("unsupported");
-                        bytes = AudioExport.Extract(wave, format);
+                        bytes = AudioExport.Extract(wave, format, audioFormat: audioFormat);
                     }
                 }
             }

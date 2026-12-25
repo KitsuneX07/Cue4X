@@ -16,17 +16,17 @@ internal static class Inspect
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
-        var command = new CliCommand("inspect", "List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, txt, ini, csv, yaml, yml, xml, lua, luac, json, locres, locmeta, AssetRegistry.bin v6, BinaryConfig.ini).",
+        var command = new CliCommand("inspect", "Inspect a SoundWave object for audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, txt, ini, csv, yaml, yml, xml, lua, luac, json, locres, locmeta, AssetRegistry.bin v6, BinaryConfig.ini, stinfo, ushaderbytecode, ushadercode).",
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
                 items = new[] { new { id = "object ID (package rows)", slot = "integer", at = "selector (object or file rows)",
                     name = "string|null", type = "string|null", count = "integer", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder or FMOD rate and channels)", truncated = "boolean" } },
-                next = "string|null", selected = new { at = "selector", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder or FMOD rate and channels)", nextOffset = "integer|null (strings)" },
+                audioFormats = "exact platform keys on multi-format SoundWave objects", next = "string|null", selected = new { at = "selector", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder or FMOD rate and channels)", nextOffset = "integer|null (strings)" },
                 partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
             })
         {
-            Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. Plain Lua source is inert text; compiled Lua bytecode is not decoded.",
+            Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. Plain Lua source is inert text; compiled Lua bytecode is not decoded. Shader readers expose metadata only and never decode shader code.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
                 "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
             Recovery = "Search again after data changes. Check mappings and payloads if decoding fails."
@@ -97,6 +97,8 @@ internal static class Inspect
                 var coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable };
                 if (result.Selected != null)
                     Output.Json(new { selected = result.Selected, partial = info.Partial, coverage });
+                else if (result.AudioFormats != null)
+                    Output.Json(new { items = result.Items, result.AudioFormats, next = paging.Next(result.More, position + size), partial = info.Partial, coverage });
                 else
                     Output.Json(new { items = result.Items, next = paging.Next(result.More, position + size), partial = info.Partial, coverage });
                 return info.Partial ? Partial() : 0;
@@ -123,7 +125,7 @@ internal static class Inspect
     }
 
     internal sealed record Page(Dictionary<string, object?>[]? Items = null, bool More = false,
-        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0);
+        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null);
 
     internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false)
     {
@@ -164,7 +166,7 @@ internal static class Inspect
                 if (Position > 0 && Position >= node.Children.Count) return new(Error: "invalid_cursor");
                 var end = Position + Math.Min(Size, node.Children.Count - Position);
                 var items = Enumerable.Range(Position, end - Position).Select(i => Row(node.Children[i], Fields)).ToArray();
-                return new(items, end < node.Children.Count);
+                return new(items, end < node.Children.Count, AudioFormats: node.AudioFormats);
             }
             catch (SelectionError error) { return new(Error: error.Code); }
             catch (CUE4Parse.UE4.Exceptions.MappingException) { return new(Error: "mapping_required"); }

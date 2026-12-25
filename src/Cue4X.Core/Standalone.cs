@@ -1,18 +1,23 @@
+using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.UE4.AssetRegistry;
 using CUE4Parse.UE4.BinaryConfig;
 using CUE4Parse.UE4.BinaryConfig.Objects;
+using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse.UE4.Localization;
+using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Readers;
+using CUE4Parse.UE4.Shaders;
 
 namespace Cue4X.Core;
 
 internal static class Standalone
 {
     private const int MaxBytes = 8 * 1024 * 1024;
+    private const int MaxCount = 100_000;
 
     private static bool BinaryConfig(GameFile file) =>
         file.Extension.Equals("ini", StringComparison.OrdinalIgnoreCase) &&
@@ -116,6 +121,8 @@ internal static class Standalone
     private static JsonDocument Parse(GameFile file)
     {
         var extension = file.Extension.ToLowerInvariant();
+        if (extension == "stinfo") return ShaderTypes(file);
+        if (extension is "ushaderbytecode" or "ushadercode") return ShaderArchive(file);
         if (BinaryConfig(file) || (extension == "bin" && file.Name.Contains("AssetRegistry", StringComparison.OrdinalIgnoreCase)))
         {
             if (file.Size is < 0 or > MaxBytes) throw new SelectionError("unsupported");
@@ -157,6 +164,194 @@ internal static class Standalone
                 translation = pair.Value.LocalizedString
             })
         }));
+    }
+
+    private static FArchive OpenBinary(GameFile file)
+    {
+        if (file.Size is < 0 or > MaxBytes) throw new SelectionError("unsupported");
+        return file.CreateReader();
+    }
+
+    private static int ReadCount(FArchive reader)
+    {
+        if (reader.Length - reader.Position < 4) throw new InvalidDataException();
+        var count = reader.Read<int>();
+        if (count is < 0 or > MaxCount) throw new InvalidDataException();
+        return count;
+    }
+
+    private static void SkipBytes(FArchive reader, long length)
+    {
+        if (length < 0 || length > reader.Length - reader.Position) throw new InvalidDataException();
+        reader.Position += length;
+    }
+
+    private static void SkipArray(FArchive reader, int elementSize)
+    {
+        var count = ReadCount(reader);
+        SkipBytes(reader, (long)count * elementSize);
+    }
+
+    private static void ValidateShaderTypes(FArchive reader)
+    {
+        var groups = ReadCount(reader);
+        for (var i = 0; i < groups; i++)
+        {
+            var count = ReadCount(reader);
+            SkipBytes(reader, (long)count * sizeof(ulong));
+        }
+        if (reader.Position != reader.Length) throw new InvalidDataException();
+    }
+
+    private static void ValidateSerializedShaderArchive(FArchive reader)
+    {
+        var shaderHashSize = reader.Game switch
+        {
+            EGame.GAME_MarvelRivals => 28,
+            >= EGame.GAME_UE5_8 => 8,
+            _ => 20
+        };
+        SkipArray(reader, reader.Game >= EGame.GAME_UE5_8 ? 8 : 20);
+        SkipArray(reader, shaderHashSize);
+        if (reader.Game == EGame.GAME_MarvelRivals) SkipBytes(reader, 4);
+        SkipArray(reader, 16); // FShaderMapEntry
+        SkipArray(reader, 17); // FShaderCodeEntry
+        SkipArray(reader, 16); // FFileCachePreloadEntry
+        SkipArray(reader, 4); // ShaderIndices
+    }
+
+    private static void ValidateSerializedShaderCode(FArchive reader, FSerializedShaderArchive shaders)
+    {
+        var remaining = (ulong)(reader.Length - reader.Position);
+        ulong total = 0;
+        foreach (var entry in shaders.ShaderEntries)
+        {
+            if (entry.Offset > remaining || entry.Size > remaining - entry.Offset) throw new InvalidDataException();
+            total += entry.Size;
+        }
+        if (total != remaining) throw new InvalidDataException();
+    }
+
+    private static void ValidateIoStoreShaderArchive(FArchive reader)
+    {
+        var hashSize = reader.Game >= EGame.GAME_UE5_8 ? 8 : 20;
+        SkipArray(reader, hashSize); // ShaderMapHashes
+        SkipArray(reader, hashSize); // ShaderHashes
+        SkipArray(reader, 12); // FIoChunkId
+        SkipArray(reader, 8); // FIoStoreShaderMapEntry
+        SkipArray(reader, 8); // FIoStoreShaderCodeEntry
+        SkipArray(reader, 16); // FIoStoreShaderGroupEntry
+        SkipArray(reader, 4); // ShaderIndices
+        if (reader.Position != reader.Length) throw new InvalidDataException();
+    }
+
+    private static string HashHex(FSHAHash hash, int length)
+    {
+        ReadOnlySpan<byte> bytes = hash.Hash;
+        return Convert.ToHexString(bytes[..length]);
+    }
+
+    private static string ChunkIdHex(FIoChunkId id)
+    {
+        Span<byte> bytes = stackalloc byte[12];
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes[..8], id.ChunkId);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes[8..10], id._chunkIndex);
+        bytes[10] = id._padding;
+        bytes[11] = id.ChunkType;
+        return Convert.ToHexString(bytes);
+    }
+
+    private static JsonDocument ShaderTypes(GameFile file)
+    {
+        using var source = OpenBinary(file);
+        ValidateShaderTypes(source);
+        source.Position = 0;
+        var shaderTypes = new FShaderTypeHashes(source);
+        return JsonSerializer.SerializeToDocument(new
+        {
+            data = shaderTypes.Data.Select(group => group.Select(name => name.Hash.ToString("X16")).ToArray()).ToArray()
+        });
+    }
+
+    private static JsonDocument ShaderArchive(GameFile file)
+    {
+        using var source = OpenBinary(file);
+        if (source.Length - source.Position < 4) throw new InvalidDataException();
+        var archiveVersion = source.Read<uint>();
+        var version = source.Game == EGame.GAME_ArenaBreakoutMobile ? 2u : archiveVersion;
+        if (version is not (1u or 2u)) throw new SelectionError("unsupported");
+        if (version == 1)
+        {
+            if (source.Game < EGame.GAME_UE5_0) throw new SelectionError("unsupported");
+            ValidateIoStoreShaderArchive(source);
+            source.Position = 0;
+            var codeArchive = new FShaderCodeArchive(source);
+            if (codeArchive.SerializedShaders is not FIoStoreShaderCodeArchive shaders) throw new InvalidDataException();
+            var ioHashBytes = source.Game >= EGame.GAME_UE5_8 ? 8 : 20;
+            return JsonSerializer.SerializeToDocument(new
+            {
+                archiveVersion,
+                serializedShaders = new
+                {
+                    shaderMapHashes = shaders.ShaderMapHashes.Select(hash => HashHex(hash, ioHashBytes)).ToArray(),
+                    shaderHashes = shaders.ShaderHashes.Select(hash => HashHex(hash, ioHashBytes)).ToArray(),
+                    shaderGroupIoHashes = shaders.ShaderGroupIoHashes.Select(ChunkIdHex).ToArray(),
+                    shaderMapEntries = shaders.ShaderMapEntries.Select(entry => new
+                    {
+                        shaderIndicesOffset = entry.ShaderIndicesOffset,
+                        numShaders = entry.NumShaders
+                    }).ToArray(),
+                    shaderEntries = shaders.ShaderEntries.Select(entry => new
+                    {
+                        frequency = (int)entry.Frequency,
+                        shaderGroupIndex = entry.ShaderGroupIndex,
+                        uncompressedOffsetInGroup = entry.UncompressedOffsetInGroup
+                    }).ToArray(),
+                    shaderGroupEntries = shaders.ShaderGroupEntries.Select(entry => new
+                    {
+                        shaderIndicesOffset = entry.ShaderIndicesOffset,
+                        numShaders = entry.NumShaders,
+                        uncompressedSize = entry.UncompressedSize,
+                        compressedSize = entry.CompressedSize
+                    }).ToArray(),
+                    shaderIndices = shaders.ShaderIndices
+                }
+            });
+        }
+        ValidateSerializedShaderArchive(source);
+        source.Position = 4;
+        var serialized = new FSerializedShaderArchive(source);
+        ValidateSerializedShaderCode(source, serialized);
+        var pakHashBytes = source.Game >= EGame.GAME_UE5_8 ? 8 : 20;
+        return JsonSerializer.SerializeToDocument(new
+        {
+            archiveVersion,
+            serializedShaders = new
+            {
+                shaderMapHashes = serialized.ShaderMapHashes.Select(hash => HashHex(hash, pakHashBytes)).ToArray(),
+                shaderHashes = serialized.ShaderHashes.Select(hash => HashHex(hash, pakHashBytes)).ToArray(),
+                shaderMapEntries = serialized.ShaderMapEntries.Select(entry => new
+                {
+                    shaderIndicesOffset = entry.ShaderIndicesOffset,
+                    numShaders = entry.NumShaders,
+                    firstPreloadIndex = entry.FirstPreloadIndex,
+                    numPreloadEntries = entry.NumPreloadEntries
+                }).ToArray(),
+                shaderEntries = serialized.ShaderEntries.Select(entry => new
+                {
+                    offset = entry.Offset,
+                    size = entry.Size,
+                    uncompressedSize = entry.UncompressedSize,
+                    frequency = entry.Frequency
+                }).ToArray(),
+                preloadEntries = serialized.PreloadEntries.Select(entry => new
+                {
+                    offset = entry.Offset,
+                    size = entry.Size
+                }).ToArray(),
+                shaderIndices = serialized.ShaderIndices
+            }
+        });
     }
 
     // Check lengths, dictionary capacities and lookup indices before the native-style archive reads.

@@ -25,6 +25,7 @@ stores one pixel. An independent PNG reader should return RGBA
 the fields needed by the pinned reader. Unreal Editor round trips are
 outside this fixture's scope.
 
+PairWave.pak stores the same impulse as PCM_Main and OGG_Alt in one Duet SoundWave.
 Audio.pak uses a mono 8 kHz, 800-frame impulse (16000 then 799 zeros).
 Run generate.py with FFmpeg including libvorbis on PATH to rebuild it.
 Pulse contains the same inline PCM16 WAV as Click.wav. Impulse.ogg encodes
@@ -81,3 +82,15 @@ TXT and YML text, plain Lua source with Unicode and mixed newlines, compiled Lua
 bytecode and non-UTF-8 Lua counterexamples, a version 3 LOCRES with one Menu/Play
 entry and a version 2 LOCMETA with two cultures. The generator writes placeholder
 key hashes and a UTF-16 translation.
+
+documents/Shaders.pak contains synthetic shader metadata documents only. ShaderTypes.stinfo
+has three groups with two, one and zero 64-bit hashes. PakArchive.ushaderbytecode is a
+version 2 archive with 20-byte hashes for UE4.27 and pre-5.8 presets, two shader map and
+shader entries, two preload entries, three shader indices and nine sentinel code bytes.
+PakArchive8.ushadercode is a version 2 archive with 8-byte hashes for UE5.8 and newer.
+StoreArchive.ushaderbytecode is version 1 IoStore metadata with 20-byte hashes for UE5.0
+through UE5.7. StoreArchive8.ushadercode is version 1 IoStore metadata with 8-byte hashes
+for UE5.8 and newer, one chunk ID, two packed shader entries and one shader group entry.
+The other entries are empty, truncated, trailing-byte, negative or oversized count,
+unsupported-version and non-target GlobalShaderCache .bin and .upipelinecache inputs.
+No entry contains executable code.
