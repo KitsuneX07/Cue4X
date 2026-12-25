@@ -52,12 +52,17 @@ internal static class EmbeddedExport
                     {
                         var entry = bank.Entries[i];
                         if (entry.Bytes == 0) continue;
-                        total += entry.Bytes;
+                        total += entry.Source switch
+                        {
+                            "fsb/imaadpcm" => entry.Bytes / 36 * 128 + 46,
+                            "fsb/fadpcm" => entry.Bytes / 140 * 512 + 46,
+                            _ => entry.Bytes
+                        };
                         if (total > 64 * 1024 * 1024) throw new SelectionError("unsupported");
                         var suffix = bank switch
                         {
                             AwbBank or AcbBank => $"{entry.Id}.adx",
-                            FmodBank => "pcm",
+                            FmodBank => entry.Source == "fsb/pcm16" ? "pcm" : "wav",
                             _ => $"{entry.Id}.wem"
                         };
                         var name = $"{selection.File.Name}.{i}.{suffix}";

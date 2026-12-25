@@ -1,4 +1,7 @@
 using System.Buffers.Binary;
+using Fmod5Sharp;
+using Fmod5Sharp.CodecRebuilders;
+using Fmod5Sharp.FmodTypes;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.UE4.FMod;
 using CUE4Parse.UE4.FMod.Enums;
@@ -18,6 +21,45 @@ internal sealed class FmodBank : MediaBank
             Container();
         if (Entries.Count == 0) throw new SelectionError("unsupported");
     }
+
+    internal FmodBank(byte[] bytes) : base(bytes) => Samples(0, bytes.Length);
+
+    internal override byte[] Read(Entry entry)
+    {
+        if (entry.Source == "fsb/pcm16") return base.Read(entry);
+
+        // Give the plaintext loader one validated sample, without names, chunks or padding.
+        using var stream = new MemoryStream(68 + entry.Bytes);
+        using var writer = new BinaryWriter(stream);
+        writer.Write("FSB5"u8);
+        writer.Write(1);
+        writer.Write(1);
+        writer.Write(8);
+        writer.Write(0);
+        writer.Write(entry.Bytes);
+        var ima = entry.Source == "fsb/imaadpcm";
+        writer.Write((int)(ima ? FmodAudioType.IMAADPCM : FmodAudioType.FADPCM));
+        writer.Write(new byte[32]);
+        var frames = entry.Bytes / entry.Channels!.Value / (ima ? 36 : 140);
+        var samples = frames * (ima ? 64 : 256);
+        writer.Write((ulong)samples << 34 | (uint)(entry.Channels.Value - 1) << 5 |
+            (uint)Array.IndexOf(Rates, entry.Rate!.Value) << 1);
+        writer.Write(data, entry.Offset, entry.Bytes);
+        stream.Position = 0;
+        var sample = FsbLoader.LoadFsbFromStream(stream).Samples.Single();
+        if (!ima) return FmodFadPcmRebuilder.Rebuild(sample);
+
+        // Fmod5Sharp 3.1.0 snapshots the IMA writer before Dispose finalizes RIFF sizes.
+        var wav = FmodImaAdPcmRebuilder.Rebuild(sample);
+        var pcmBytes = samples * entry.Channels.Value * 2;
+        var chunk = wav.Length - pcmBytes - 8;
+        Require(chunk >= 12 && wav.AsSpan(chunk, 4).SequenceEqual("data"u8));
+        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(4), wav.Length - 8);
+        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(chunk + 4), pcmBytes);
+        return wav;
+    }
+
+    private static readonly int[] Rates = [4000, 8000, 11000, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 96000];
 
     internal override Inspection Page() => new("", null, "fmod", null, new Inspection.ChildrenList(Entries.Count, i =>
     {
@@ -73,7 +115,8 @@ internal sealed class FmodBank : MediaBank
         Require(length >= 4);
         if (!data.AsSpan(start, 4).SequenceEqual("FSB5"u8)) throw new SelectionError("unsupported");
         Require(length >= 60);
-        if (Word(start + 4) != 1 || Word(start + 24) != 2) throw new SelectionError("unsupported");
+        var codec = (FmodAudioType)Word(start + 24);
+        if (Word(start + 4) != 1 || codec is not (FmodAudioType.PCM16 or FmodAudioType.IMAADPCM or FmodAudioType.FADPCM)) throw new SelectionError("unsupported");
         var count = Word(start + 8);
         var headers = Word(start + 12);
         var names = Word(start + 16);
@@ -84,7 +127,6 @@ internal sealed class FmodBank : MediaBank
         Require(names == 0 || names >= count * 4L && data[nameTable + (int)names - 1] == 0);
         var payload = start + length - (int)size;
         var previousEnd = payload;
-        ReadOnlySpan<int> rates = [4000, 8000, 11000, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 96000];
         for (var i = 0; i < count; i++)
         {
             if (names != 0)
@@ -95,12 +137,28 @@ internal sealed class FmodBank : MediaBank
             var bits = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(start + 60 + i * 8));
             var rate = (int)(bits >> 1 & 15);
             var channels = 1 + (int)(bits >> 5 & 3);
-            if ((bits & 1) != 0 || rate >= rates.Length || channels > 2) throw new SelectionError("unsupported");
+            if ((bits & 1) != 0 || rate >= Rates.Length || channels > 2) throw new SelectionError("unsupported");
             var offset = payload + (long)(bits >> 7 & 0x7ffffff) * 32;
-            var bytes = (long)(bits >> 34) * channels * 2;
+            var samples = (long)(bits >> 34);
+            var source = "fsb/pcm16";
+            var bytes = samples * channels * 2;
+            if (codec != FmodAudioType.PCM16)
+            {
+                var ima = codec == FmodAudioType.IMAADPCM;
+                var block = ima ? 64 : 256;
+                if (samples % block != 0) throw new SelectionError("unsupported");
+                source = ima ? "fsb/imaadpcm" : "fsb/fadpcm";
+                bytes = samples / block * channels * (ima ? 36 : 140);
+            }
             Require(bytes > 0 && offset >= previousEnd && offset + bytes <= start + length);
+            if (codec == FmodAudioType.IMAADPCM)
+            {
+                for (var frame = (int)offset; frame < offset + bytes; frame += 36 * channels)
+                    for (var channel = 0; channel < channels; channel++)
+                        Require(data[frame + channel * 4 + 2] <= 88);
+            }
             previousEnd = (int)(offset + bytes);
-            Add(new("fsb/pcm16", Entries.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), (int)offset, (int)bytes, Rate: rates[rate], Channels: channels));
+            Add(new(source, Entries.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), (int)offset, (int)bytes, Rate: Rates[rate], Channels: channels));
         }
     }
 }
