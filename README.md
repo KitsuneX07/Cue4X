@@ -58,6 +58,16 @@ cue4x profile update demo --from ./demo.json
 
 Paths inside the profile resolve from its directory. The offline check reads only the configured inputs and never mounts archives. A successful result reports the preset and availability of each input. Omitted optional inputs return null. Invalid settings exit with 2. Missing or unreadable inputs and malformed mapping or key files exit with 5 and a diagnostic on stderr.
 
+### Refresh a named mapping
+
+For a named profile, replace `mappings` with a public HTTPS metadata source you approve. Use a credential-free URL without a query, fragment or embedded login. The first JSONPath match must be an absolute HTTPS download URL. Cue4X ignores remote filenames and disables redirects.
+
+```json
+{"root":"./data","game":"GAME_UE4_26","mappingsEndpoint":{"url":"https://example.invalid/builds","path":"$[0]['url','fileName']"}}
+```
+
+Save the settings offline with `cue4x profile create demo --from ./demo.json`. Run `cue4x profile update demo` to download and validate the mapping. A successful refresh lists `mappings` in `changed` when the bytes change. On failure, check the `mappings` flag on stderr for availability of the previous cache. Run `cue4x profile check demo` offline to verify it. Replacing the source, root or preset with `--from` requires a fresh download.
+
 ## Design
 
 Start with the [CLI walkthrough](docs/cli.md#one-task-across-three-processes) or see [game profiles](docs/game-profiles.md) for preset selection and updates. The [glossary](GLOSSARY.md) defines the terms used in both documents.

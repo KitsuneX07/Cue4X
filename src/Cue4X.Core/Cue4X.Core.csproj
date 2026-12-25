@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="Cue4X.Tests" />
     <ProjectReference Include="../../external/CUE4Parse/CUE4Parse/CUE4Parse.csproj" />
   </ItemGroup>
 </Project>

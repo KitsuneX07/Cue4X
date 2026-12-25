@@ -41,18 +41,25 @@ internal static class Profiles
     private static Command Save(bool update)
     {
         var name = new Argument<string>("name") { Description = "Saved name without a .json suffix." };
-        var from = new Option<string>("--from") { Required = true, Description = "Source JSON profile." };
+        var from = new Option<string>("--from") { Required = !update, HelpName = "file", Description = "Source JSON profile." };
         var verb = update ? "update" : "create";
-        var command = new CliCommand(verb, update ? "Replace an existing profile." : "Save a new profile.",
-            $"cue4x profile {verb} demo --from ./demo.json", new { name = "string", game = "string" })
+        var description = update
+            ? "Refresh cached mappings over HTTPS or replace settings offline with --from."
+            : "Save a new profile.";
+        object result = update
+            ? new { name = "string", game = "string", changed = "string[] (refresh only)" }
+            : new { name = "string", game = "string" };
+        var command = new CliCommand(verb, description, $"cue4x profile {verb} demo --from ./demo.json", result)
         {
-            Cost = "Validate local inputs and save resolved settings.",
+            Cost = update ? "HTTPS only on explicit refresh. --from is offline." : "Validate local inputs and save resolved settings.",
             Errors = ["invalid_argument", "invalid_field", "io_error", "output_exists", "internal"],
             Recovery = "Check profile list, source settings and local input access."
         };
         command.Add(name);
         command.Add(from);
-        command.SetAction(p => Execute(() => Write(p.GetValue(name)!, p.GetValue(from)!, update)));
+        command.SetAction(p => Execute(() => p.GetValue(from) is string source
+            ? Write(p.GetValue(name)!, source, update)
+            : Refresh(p.GetValue(name)!)));
         return command;
     }
 
@@ -89,9 +96,9 @@ internal static class Profiles
     }
 
     private static LocalProfile Read(string selection) =>
-        LocalProfile.Read(selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-            ? LocalProfile.Resolve(selection, Environment.CurrentDirectory, "file.json")
-            : Saved(selection));
+        selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+            ? LocalProfile.Read(LocalProfile.Resolve(selection, Environment.CurrentDirectory, "file.json"))
+            : LocalProfile.ReadSaved(Saved(selection));
 
     private static int List(int limit, string? cursor)
     {
@@ -104,7 +111,7 @@ internal static class Profiles
             {
                 var name = Path.GetFileNameWithoutExtension(file);
                 var json = File.ReadAllText(Saved(name));
-                inventory.Add(name, LocalProfile.Parse(file, json).Game);
+                inventory.Add(name, LocalProfile.Parse(file, json, true).Game);
                 hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { name, json }));
             }
         }
@@ -117,13 +124,37 @@ internal static class Profiles
         return Output.Json(new { items, next = paging.Next(offset + limit < inventory.Count, offset + limit) });
     }
 
+    private static int Refresh(string name)
+    {
+        var profile = LocalProfile.ReadSaved(Saved(name));
+        var endpoint = profile.MappingsEndpoint ?? throw new InvalidSetting("mappingsEndpoint");
+        if (Validate(ProfileCheck.Check(profile with { Mappings = null })) is int failure)
+            return failure;
+        try
+        {
+            var changed = endpoint.Refresh(profile);
+            return Output.Json(new { name, profile.Game, changed = changed ? new[] { "mappings" } : [] });
+        }
+        catch (Exception)
+        {
+            Console.Error.WriteLine(JsonSerializer.Serialize(new
+            {
+                code = "io_error", message = "Mapping refresh failed.",
+                hint = "Check the HTTPS endpoint, selection path and mapping file, then retry profile update.",
+                mappings = ProfileCheck.Check(profile).Mappings
+            }));
+            return (int)Exit.Unavailable;
+        }
+    }
+
     private static int Write(string name, string source, bool update)
     {
         var target = Saved(name);
         var file = LocalProfile.Resolve(source, Environment.CurrentDirectory, "--from");
         var json = File.ReadAllText(file);
-        var profile = LocalProfile.Parse(file, json);
-        if (Validate(ProfileCheck.Check(profile)) is int failure)
+        var profile = LocalProfile.Parse(file, json, true);
+        var local = profile.MappingsEndpoint == null ? profile : profile with { Mappings = null };
+        if (Validate(ProfileCheck.Check(local)) is int failure)
             return failure;
         var relative = Path.GetRelativePath(profile.Root, DirectoryPath);
         if (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar))
@@ -131,16 +162,22 @@ internal static class Profiles
 
         var data = JsonNode.Parse(json)!;
         data["root"] = profile.Root;
-        if (profile.Mappings != null)
+        if (profile.MappingsEndpoint == null && profile.Mappings != null)
             data["mappings"] = profile.Mappings;
         if (profile.KeysFile != null)
             data["keysFile"] = profile.KeysFile;
 
+        var previous = update ? LocalProfile.ReadSaved(target) : null;
+        var nextMapping = profile.MappingsEndpoint?.Cache(target, profile.Root, profile.Game) ?? profile.Mappings;
         Directory.CreateDirectory(DirectoryPath);
         var temp = Path.Combine(DirectoryPath, Path.GetRandomFileName() + ".tmp");
         try
         {
-            File.WriteAllText(temp, data.ToJsonString());
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var stream = new FileStream(temp, options))
+                JsonSerializer.Serialize(stream, data);
             if (update)
                 File.Replace(temp, target, null);
             else
@@ -155,6 +192,8 @@ internal static class Profiles
         {
             File.Delete(temp);
         }
+        if (previous?.MappingsEndpoint != null && previous.Mappings != nextMapping)
+            File.Delete(previous.Mappings!);
         return Output.Json(new { name, profile.Game });
     }
 
@@ -166,7 +205,7 @@ internal static class Profiles
         Console.Error.WriteLine(JsonSerializer.Serialize(new
         {
             code = "io_error", message = "A configured input is unavailable.",
-            hint = "Check directory access, mapping data and key file format for inputs marked false.",
+            hint = "For cached mappings run profile update <name>. Check directory access, mapping data and key file format for inputs marked false.",
             root = report.Root, mappings = report.Mappings, keysFile = report.KeysFile
         }));
         return (int)Exit.Unavailable;
