@@ -16,17 +16,17 @@ internal static class Inspect
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
-        var command = new CliCommand("inspect", "List package exports or inspect one level of an object or standalone file (bnk, pck, txt, ini, csv, yaml, yml, xml, json, locres, locmeta, AssetRegistry.bin v6, BinaryConfig.ini).",
+        var command = new CliCommand("inspect", "List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, txt, ini, csv, yaml, yml, xml, json, locres, locmeta, AssetRegistry.bin v6, BinaryConfig.ini).",
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
                 items = new[] { new { id = "object ID (package rows)", slot = "integer", at = "selector (object or file rows)",
-                    name = "string|null", type = "string|null", count = "integer", value = "scalar|null|reference|bank row (index,offset,bytes,folder)", truncated = "boolean" } },
-                next = "string|null", selected = new { at = "selector", value = "scalar|null|reference|bank row (index,offset,bytes,folder)", nextOffset = "integer|null (strings)" },
+                    name = "string|null", type = "string|null", count = "integer", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder or FMOD rate and channels)", truncated = "boolean" } },
+                next = "string|null", selected = new { at = "selector", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder or FMOD rate and channels)", nextOffset = "integer|null (strings)" },
                 partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
             })
         {
-            Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise banks read up to 64 MiB. Standalone documents read up to 8 MiB.",
+            Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
                 "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
             Recovery = "Search again after data changes. Check mappings and payloads if decoding fails."
@@ -88,7 +88,7 @@ internal static class Inspect
                 if (result!.Error == "invalid_cursor") return Paging.InvalidCursor();
                 if (result.Error == "not_found" && info.Partial) return Partial();
                 if (!id.IsPackage && result.Error is ("unsupported" or "decode_failed"))
-                    return Output.Error(Exit.Unavailable, result.Error, "Cannot read this mounted document.",
+                    return Output.Error(Exit.Unavailable, result.Error, "Cannot read this mounted file.",
                         "Check the file format, encoding and size. Use raw export to preserve original bytes.");
                 if (result.Error is "mapping_required" or "decode_failed")
                     return Output.Error(Exit.Unavailable, result.Error, "Cannot decode this selection.",
