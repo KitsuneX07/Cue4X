@@ -74,12 +74,7 @@ public static class AssetExport
                         bytes = Decode(plan.Package, plan.Slot, options, false);
                     else
                     {
-                        if (plan.Package.HasFlags(EPackageFlags.PKG_UnversionedProperties) && plan.Package.Mappings == null)
-                            return new Artifact(plan.Id, false, Code: "mapping_required");
-                        var obj = plan.Package.GetExport(plan.Slot);
-                        if (obj == null) return new Artifact(plan.Id, false, Code: "decode_failed");
-                        if (obj is not USoundWave wave || wave.ExportType != "SoundWave")
-                            return new Artifact(plan.Id, false, Code: "unsupported");
+                        var wave = Sound(plan.Package, plan.Slot) ?? throw new SelectionError("unsupported");
                         bytes = AudioExport.Extract(wave, format);
                     }
                 }
@@ -102,6 +97,15 @@ public static class AssetExport
             }
             catch (Exception) { return new Artifact(plan.Id, false, Code: "io_error"); }
         }
+    }
+
+    internal static USoundWave? Sound(IPackage package, int slot)
+    {
+        if (package.HasFlags(EPackageFlags.PKG_UnversionedProperties) && package.Mappings == null)
+            throw new SelectionError("mapping_required");
+        var obj = package.GetExport(slot);
+        if (obj == null) throw new SelectionError("decode_failed");
+        return obj is USoundWave { ExportType: "SoundWave" } wave ? wave : null;
     }
 
     internal static byte[] Decode(IPackage package, int slot, ExportOptions options, bool bounded)
