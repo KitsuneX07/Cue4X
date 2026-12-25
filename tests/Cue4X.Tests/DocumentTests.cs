@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Xunit;
 
@@ -16,6 +17,10 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             var schema = await Success("schema", command);
             Assert.Contains("BinaryConfig.ini", schema);
             Assert.Contains("locmeta", schema);
+            if (command != "inspect") continue;
+            Assert.Contains("lua, luac", help);
+            Assert.Contains("lua, luac", schema);
+            Assert.Contains("compiled Lua bytecode", schema);
         }
     }
 
@@ -128,6 +133,96 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             File.WriteAllText(Path.Combine(root.FullName, "Changed.ini"), "new");
             await Check(4, "stale_id", "inspect", options);
             await Check(4, "stale_id", "export", options, "--format", "json", "--output", "retry");
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PlainLuaAndTextVariants(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6)
+            {
+                var response = JsonLine(result.Stdout);
+                return response.TryGetProperty("selected", out var selected) ? selected : response.GetProperty("items");
+            }
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "documents/Pages.pak"), Path.Combine(root.FullName, "Pages.pak"));
+            var files = (await Check(0, null, "search", "--kind", "file", "--limit", "100")).EnumerateArray()
+                .ToDictionary(item => Path.GetFileName(item.GetProperty("path").GetString()!), item => item.GetProperty("id").GetString()!);
+
+            var lua = new string('界', 254) + "\r\n🚀tail\nreturn 1\n";
+            var preview = await Check(0, null, "inspect", files["Script.lua"]);
+            Assert.Equal(new string('界', 254) + "\r\n", preview.GetProperty("value").GetString());
+            Assert.Equal(256, preview.GetProperty("nextOffset").GetInt32());
+            var boundary = await Check(0, null, "inspect", files["Script.lua"], "--offset", "254", "--length", "4");
+            Assert.Equal("\r\n🚀t", boundary.GetProperty("value").GetString());
+            Assert.Equal(258, boundary.GetProperty("nextOffset").GetInt32());
+            var tail = await Check(0, null, "inspect", files["Script.lua"], "--offset", "256", "--length", "4096");
+            Assert.Equal("🚀tail\nreturn 1\n", tail.GetProperty("value").GetString());
+            Assert.Equal(JsonValueKind.Null, tail.GetProperty("nextOffset").ValueKind);
+
+            var notes = await Check(0, null, "inspect", files["Notes.txt"]);
+            Assert.Equal("first\r\n界面🚀\nlast", notes.GetProperty("value").GetString());
+            Assert.Equal(JsonValueKind.Null, notes.GetProperty("nextOffset").ValueKind);
+            var notesSlice = await Check(0, null, "inspect", files["Notes.txt"], "--offset", "5", "--length", "6");
+            Assert.Equal("\r\n界面🚀\n", notesSlice.GetProperty("value").GetString());
+            Assert.Equal(11, notesSlice.GetProperty("nextOffset").GetInt32());
+            var yml = await Check(0, null, "inspect", files["Settings.yml"]);
+            Assert.Equal("mode: \"中文\"\r\nrocket: 🚀\n", yml.GetProperty("value").GetString());
+            Assert.Equal(JsonValueKind.Null, yml.GetProperty("nextOffset").ValueKind);
+
+            foreach (var name in new[] { "Compiled.lua", "Compiled.luac" })
+            {
+                await Check(5, "unsupported", "inspect", files[name]);
+                await Check(5, "unsupported", "export", files[name], "--format", "json", "--output", "out");
+            }
+            await Check(5, "decode_failed", "inspect", files["Binary.lua"]);
+            foreach (var name in new[] { "Script.lua", "Notes.txt", "Settings.yml", "Binary.lua" })
+                await Check(5, "unsupported", "export", files[name], "--format", "json", "--output", "out");
+
+            (string Name, byte[] Bytes)[] expected =
+            [
+                ("Script.lua", Encoding.UTF8.GetBytes(lua)),
+                ("Notes.txt", [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("first\r\n界面🚀\nlast")]),
+                ("Settings.yml", Encoding.UTF8.GetBytes("mode: \"中文\"\r\nrocket: 🚀\n")),
+                ("Compiled.lua", [0x1B, (byte)'L', (byte)'u', (byte)'a', 0x54, 0x00, 0x19, 0x93, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01, 0x02, 0xFF]),
+                ("Compiled.luac", [0x1B, (byte)'L', (byte)'u', (byte)'a', 0x53, 0x00, 0x19, 0x93, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02]),
+                ("Binary.lua", [0xFF, 0x00, 0xFE]),
+            ];
+            string[] rawArgs = ["export", .. expected.Select(item => files[item.Name]), "--format", "raw", "--output", "original"];
+            var raw = await Check(0, null, rawArgs);
+            var receipts = raw.EnumerateArray().ToDictionary(item => Path.GetFileName(item.GetProperty("path").GetString()!), item => item);
+            foreach (var (name, bytes) in expected)
+            {
+                var receipt = receipts[name];
+                Assert.Equal(files[name], receipt.GetProperty("id").GetString());
+                Assert.True(receipt.GetProperty("written").GetBoolean());
+                Assert.Equal(bytes.LongLength, receipt.GetProperty("bytes").GetInt64());
+                Assert.Equal(bytes, File.ReadAllBytes(receipt.GetProperty("path").GetString()!));
+            }
         }
         finally
         {
