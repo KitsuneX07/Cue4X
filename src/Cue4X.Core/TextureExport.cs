@@ -44,21 +44,8 @@ public static class TextureExport
         Artifact WriteOne((string Id, IPackage Package, int Slot, string Path) plan)
         {
             byte[] bytes;
-            try
-            {
-                if (plan.Package.HasFlags(EPackageFlags.PKG_UnversionedProperties) && plan.Package.Mappings == null)
-                    return new Artifact(plan.Id, false, Code: "mapping_required");
-                var obj = plan.Package.GetExport(plan.Slot);
-                if (obj == null) return new Artifact(plan.Id, false, Code: "decode_failed");
-                if (obj is not UTexture2D texture || texture.ExportType != "Texture2D")
-                    return new Artifact(plan.Id, false, Code: "unsupported");
-                var image = texture.DecodeMip(texture.GetFirstMipIndex(), options);
-                if (image == null) return new Artifact(plan.Id, false, Code: "decode_failed");
-                bytes = image.Encode(options, out var extension);
-                if (extension.TrimStart('.') != "png" || bytes.Length == 0)
-                    return new Artifact(plan.Id, false, Code: "decode_failed");
-            }
-            catch (Exception) { return new Artifact(plan.Id, false, Code: "decode_failed"); }
+            try { bytes = Decode(plan.Package, plan.Slot, options, false); }
+            catch (SelectionError error) { return new Artifact(plan.Id, false, Code: error.Code); }
 
             try
             {
@@ -76,7 +63,36 @@ public static class TextureExport
         }
     }
 
-    private static void Publish(string directory, string destination, byte[] bytes, bool overwrite)
+    internal static byte[] Decode(IPackage package, int slot, ExportOptions options, bool bounded)
+    {
+        try
+        {
+            if (package.HasFlags(EPackageFlags.PKG_UnversionedProperties) && package.Mappings == null)
+                throw new SelectionError("mapping_required");
+            var obj = package.GetExport(slot);
+            if (obj == null) throw new SelectionError("decode_failed");
+            if (obj is not UTexture2D texture || texture.ExportType != "Texture2D")
+                throw new SelectionError("unsupported");
+            var level = texture.GetFirstMipIndex();
+            if (bounded)
+            {
+                var mip = texture.PlatformData.Mips[level];
+                if (mip.SizeX <= 0 || mip.SizeY <= 0 || (long)mip.SizeX * mip.SizeY > 16777216 ||
+                    mip.SizeX > 8192 || mip.SizeY > 8192 || mip.SizeZ != 1)
+                    throw new SelectionError("decode_failed");
+            }
+            var image = texture.DecodeMip(level, options);
+            if (image == null) throw new SelectionError("decode_failed");
+            var bytes = image.Encode(options, out var extension);
+            if (extension.TrimStart('.') != "png" || bytes.Length == 0)
+                throw new SelectionError("decode_failed");
+            return bytes;
+        }
+        catch (SelectionError) { throw; }
+        catch (Exception) { throw new SelectionError("decode_failed"); }
+    }
+
+    internal static void Publish(string directory, string destination, byte[] bytes, bool overwrite)
     {
         var temp = Path.Combine(directory, Path.GetRandomFileName());
         var ownsTemp = false;
@@ -109,7 +125,7 @@ public static class TextureExport
         catch (DirectoryNotFoundException) { return false; }
     }
 
-    private static void CheckDirectory(string directory, string root)
+    internal static void CheckDirectory(string directory, string root)
     {
         for (var current = new DirectoryInfo(directory); current != null; current = current.Parent)
             if (current.FullName.Equals(Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase) ||

@@ -115,7 +115,7 @@ internal static class Search
             var settings = Profiles.Read(selection);
             try
             {
-                var (info, result, _, _) = Daemon.Query(selection, settings, p.GetValue(independent),
+                var (info, result, _, _, _) = Daemon.Query(selection, settings, p.GetValue(independent),
                     filter with { Offset = offset, Version = version }, cancellation);
                 var paging = new Paging("search", info.Version, key);
                 if (paging.Validate(size, token, out _) is int failure) return failure;

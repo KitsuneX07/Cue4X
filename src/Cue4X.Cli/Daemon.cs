@@ -23,9 +23,9 @@ internal static class Daemon
         Encoding.UTF8.GetBytes($"{WindowsIdentity.GetCurrent().User}|{Session}|{AssemblyFile.ToUpperInvariant()}|{Environment.ProcessPath}")));
 
     private sealed record Request(Guid Build, string Action, string? Profile = null, bool Saved = false,
-        Search.Filter? Filter = null, Inspect.Query? Inspection = null, string[]? Fields = null, string? Id = null, Export.Query? Export = null);
+        Search.Filter? Filter = null, Inspect.Query? Inspection = null, string[]? Fields = null, string? Id = null, Export.Query? Export = null, Preview.Query? Preview = null);
     private sealed record Reply(bool Running, int Opens = 0, int Hits = 0, MountInfo? Info = null,
-        bool Mismatch = false, Search.Page? Page = null, bool TimedOut = false, Inspect.Page? Inspection = null, JobQueue.Response? Jobs = null, Export.Result? Export = null);
+        bool Mismatch = false, Search.Page? Page = null, bool TimedOut = false, Inspect.Page? Inspection = null, JobQueue.Response? Jobs = null, Export.Result? Export = null, Preview.Result? Preview = null);
 
     public static Command Create()
     {
@@ -82,18 +82,18 @@ internal static class Daemon
         return reply.Jobs ?? throw new Unavailable();
     }
 
-    public static (MountInfo Info, Search.Page? Page, Inspect.Page? Inspection, Export.Result? Export) Query(string selection, LocalProfile settings,
-        bool independent, Search.Filter? filter, CancellationToken cancellation, Inspect.Query? inspection = null, Export.Query? export = null)
+    public static (MountInfo Info, Search.Page? Page, Inspect.Page? Inspection, Export.Result? Export, Preview.Result? Preview) Query(string selection, LocalProfile settings,
+        bool independent, Search.Filter? filter, CancellationToken cancellation, Inspect.Query? inspection = null, Export.Query? export = null, Preview.Query? preview = null)
     {
         if (independent || !Supported)
         {
             using var session = new MountSession();
-            return session.Use(settings, (mount, index) => (mount.Info, filter?.Find(mount.Info, index), inspection?.Read(mount, index), export?.Run(settings, mount, index)), cancellation);
+            return session.Use(settings, (mount, index) => (mount.Info, filter?.Find(mount.Info, index), inspection?.Read(mount, index), export?.Run(settings, mount, index), preview?.Run(settings, mount, index)), cancellation);
         }
 
         var file = Profiles.Location(selection);
         var saved = !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
-        var request = new Request(Build, export != null ? "export" : inspection != null ? "inspect" : filter == null ? "info" : "search", file, saved, filter, inspection, Export: export);
+        var request = new Request(Build, preview != null ? "preview" : export != null ? "export" : inspection != null ? "inspect" : filter == null ? "info" : "search", file, saved, filter, inspection, Export: export, Preview: preview);
         Reply reply;
         try
         {
@@ -105,7 +105,7 @@ internal static class Daemon
         }
         if (reply.TimedOut)
             throw new RegexMatchTimeoutException();
-        return (reply.Info ?? throw new InvalidDataException(), reply.Page, reply.Inspection, reply.Export);
+        return (reply.Info ?? throw new InvalidDataException(), reply.Page, reply.Inspection, reply.Export, reply.Preview);
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -324,17 +324,19 @@ internal static class Daemon
         Search.Page? page = null;
         Inspect.Page? inspection = null;
         Export.Result? export = null;
-        if (request.Action is "info" or "search" or "inspect" or "export")
+        Preview.Result? preview = null;
+        if (request.Action is "preview" or "info" or "search" or "inspect" or "export")
         {
             try
             {
                 var profile = ReadProfile(request);
                 if ((request.Action == "search") != (request.Filter != null) ||
+                    (request.Action == "preview") != (request.Preview != null) ||
                     (request.Action == "export") != (request.Export != null) ||
                     (request.Action == "inspect") != (request.Inspection != null))
                     throw new InvalidDataException();
-                (info, page, inspection, export) = mounts.Use(profile, (mount, index) =>
-                    (mount.Info, request.Filter?.Find(mount.Info, index), request.Inspection?.Read(mount, index), request.Export?.Run(profile, mount, index)));
+                (info, page, inspection, export, preview) = mounts.Use(profile, (mount, index) =>
+                    (mount.Info, request.Filter?.Find(mount.Info, index), request.Inspection?.Read(mount, index), request.Export?.Run(profile, mount, index), request.Preview?.Run(profile, mount, index)));
             }
             catch (RegexMatchTimeoutException)
             {
@@ -344,6 +346,6 @@ internal static class Daemon
         }
         else if (request.Action != "status")
             throw new InvalidDataException();
-        return new Reply(true, mounts.Opens, mounts.Hits, info, Page: page, Inspection: inspection, Export: export);
+        return new Reply(true, mounts.Opens, mounts.Hits, info, Page: page, Inspection: inspection, Export: export, Preview: preview);
     }
 }
