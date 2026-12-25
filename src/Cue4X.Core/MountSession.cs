@@ -4,11 +4,12 @@ namespace Cue4X.Core;
 public sealed class MountSession : IDisposable
 {
     private GameMount? current;
+    private ResourceIndex? index;
     private (string Token, string? Mapping) identity;
     public int Opens { get; private set; }
     public int Hits { get; private set; }
 
-    public T Use<T>(LocalProfile profile, Func<GameMount, T> query, CancellationToken cancellation = default)
+    public T Use<T>(LocalProfile profile, Func<GameMount, Func<ResourceIndex>, T> query, CancellationToken cancellation = default)
     {
         try
         {
@@ -24,7 +25,7 @@ public sealed class MountSession : IDisposable
             else
                 Hits++;
 
-            var result = query(current);
+            var result = query(current, () => index ??= new ResourceIndex(current));
             if (current.Info.Partial || profile.KeysFile != null)
                 Dispose();
             return result;
@@ -39,6 +40,7 @@ public sealed class MountSession : IDisposable
     public void Dispose()
     {
         var previous = current;
+        index = null;
         current = null;
         previous?.Dispose();
     }

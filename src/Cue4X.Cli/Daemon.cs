@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Cue4X.Core;
 using Microsoft.Win32.SafeHandles;
 
@@ -21,8 +22,10 @@ internal static class Daemon
     private static readonly string Name = !OperatingSystem.IsWindows() ? "" : "Cue4X-" + Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes($"{WindowsIdentity.GetCurrent().User}|{Session}|{AssemblyFile.ToUpperInvariant()}|{Environment.ProcessPath}")));
 
-    private sealed record Request(Guid Build, string Action, string? Profile = null, bool Saved = false);
-    private sealed record Reply(bool Running, int Opens = 0, int Hits = 0, MountInfo? Info = null, bool Mismatch = false);
+    private sealed record Request(Guid Build, string Action, string? Profile = null, bool Saved = false,
+        Search.Filter? Filter = null);
+    private sealed record Reply(bool Running, int Opens = 0, int Hits = 0, MountInfo? Info = null,
+        bool Mismatch = false, Search.Page? Page = null, bool TimedOut = false);
 
     public static Command Create()
     {
@@ -65,18 +68,30 @@ internal static class Daemon
         }
     }
 
-    public static MountInfo Info(string file, bool saved, CancellationToken cancellation)
+    public static (MountInfo Info, Search.Page? Page) Query(string selection, LocalProfile settings,
+        bool independent, Search.Filter? filter, CancellationToken cancellation)
     {
+        if (independent || !Supported)
+        {
+            using var session = new MountSession();
+            return session.Use(settings, (mount, index) => (mount.Info, filter?.Find(mount.Info, index)), cancellation);
+        }
+
+        var file = Profiles.Location(selection);
+        var saved = !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+        var request = new Request(Build, filter == null ? "info" : "search", file, saved, filter);
         Reply reply;
         try
         {
-            reply = Exchange(new Request(Build, "info", file, saved), true, cancellation);
+            reply = Exchange(request, true, cancellation);
         }
         catch (Exception)
         {
             throw new Unavailable();
         }
-        return reply.Info ?? throw new InvalidDataException();
+        if (reply.TimedOut)
+            throw new RegexMatchTimeoutException();
+        return (reply.Info ?? throw new InvalidDataException(), reply.Page);
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -196,6 +211,13 @@ internal static class Daemon
         var count = 0;
         do
         {
+            if (count == buffer.Length)
+            {
+                // A result can contain 101 full paths, including JSON escapes.
+                if (typeof(T) != typeof(Reply) || count >= 32 * 1024 * 1024)
+                    throw new InvalidDataException();
+                Array.Resize(ref buffer, count * 2);
+            }
             var n = pipe.ReadAsync(buffer.AsMemory(count), cancellation).AsTask().GetAwaiter().GetResult();
             if (n == 0)
                 throw new InvalidDataException();
@@ -235,7 +257,7 @@ internal static class Daemon
                 pipe.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(Build), timeout.Token).AsTask().GetAwaiter().GetResult();
                 var request = Read<Request>(pipe, timeout.Token);
                 var reply = Handle(request, mounts);
-                if (request.Action == "info" && !reply.Mismatch)
+                if (request.Action is ("info" or "search") && !reply.Mismatch)
                     idle.Restart();
                 using var write = new CancellationTokenSource(TimeSpan.FromSeconds(3));
                 pipe.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(reply), write.Token).AsTask().GetAwaiter().GetResult();
@@ -258,7 +280,8 @@ internal static class Daemon
             return new Reply(true, Mismatch: true);
 
         MountInfo? info = null;
-        if (request.Action == "info")
+        Search.Page? page = null;
+        if (request.Action is "info" or "search")
         {
             try
             {
@@ -267,12 +290,19 @@ internal static class Daemon
                     file.AsSpan(2).Contains(':') || LocalProfile.Resolve(file, AppContext.BaseDirectory, "file") != file)
                     throw new InvalidDataException();
                 var profile = request.Saved ? Profiles.ReadSavedLocation(file) : LocalProfile.Read(file);
-                info = mounts.Use(profile, mount => mount.Info);
+                if ((request.Action == "search") != (request.Filter != null))
+                    throw new InvalidDataException();
+                (info, page) = mounts.Use(profile, (mount, index) =>
+                    (mount.Info, request.Filter?.Find(mount.Info, index)));
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return new Reply(true, TimedOut: true);
             }
             catch (Exception) { mounts.Dispose(); }
         }
         else if (request.Action != "status")
             throw new InvalidDataException();
-        return new Reply(true, mounts.Opens, mounts.Hits, info);
+        return new Reply(true, mounts.Opens, mounts.Hits, info, Page: page);
     }
 }

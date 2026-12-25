@@ -28,8 +28,10 @@ public partial class CliTests
             }
 
             var first = await Page("--limit", "1");
+            Assert.Equal(first.GetRawText(), (await Page("--no-daemon", "--limit", "1")).GetRawText());
             var token = first.GetProperty("next").GetString()!;
             var second = await Page("--limit", "1", "--cursor", token);
+            Assert.Equal(second.GetRawText(), (await Page("--no-daemon", "--limit", "1", "--cursor", token)).GetRawText());
             Assert.Equal(JsonValueKind.Null, second.GetProperty("next").ValueKind);
             Assert.Equal("Fixture/Content/Badge.uasset", first.GetProperty("items")[0].GetProperty("path").GetString());
             Assert.Equal("Fixture/Content/Shield.uasset", second.GetProperty("items")[0].GetProperty("path").GetString());
@@ -44,6 +46,7 @@ public partial class CliTests
 
             File.WriteAllText(Path.Combine(root.FullName, "Note.ini"), "{}");
             var stale = await Run(["search", "--cursor", token], profile: profile);
+            Assert.Equal(await Run(["search", "--no-daemon", "--cursor", token], profile: profile), stale);
             Assert.Equal(4, stale.Exit);
             Assert.Empty(stale.Stdout);
             Assert.Equal("stale_cursor", JsonLine(stale.Stderr).GetProperty("code").GetString());

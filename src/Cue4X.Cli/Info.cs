@@ -44,13 +44,7 @@ internal static class Info
         MountInfo result;
         try
         {
-            if (!independent && Daemon.Supported)
-                result = Daemon.Info(Profiles.Location(selection), !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), cancellation);
-            else
-            {
-                using var mount = GameMount.Open(settings, cancellation);
-                result = mount.Info;
-            }
+            result = Daemon.Query(selection, settings, independent, null, cancellation).Info;
         }
         catch (Daemon.Unavailable)
         {
