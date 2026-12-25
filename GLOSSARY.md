@@ -5,8 +5,18 @@ An agent explores a game's resources to find a particular object, understand it,
 ## Language
 
 **Game profile**:
-The choice of game data and the settings needed to interpret it.
+A saved choice of game data, **Parser preset** and settings for one installation or build. Several profiles can use the same preset.
 _Avoid_: Project, session
+
+**Parser preset**:
+A set of parsing defaults for an Unreal Engine version or a particular game. A game-specific preset can account for differences from the game's base engine version.
+_Avoid_: Game profile, installed game
+
+**Version override**:
+A game-specific adjustment to a **Parser preset**, such as a custom serialization version or a rule for interpreting a map's keys and values.
+
+**Type mapping**:
+Information that identifies property names and types when a **Package** omits them. The correct mapping can depend on the game build.
 
 **Mount**:
 The set of resources made available from a **Game profile**. Some archives may be unavailable even when others open successfully.
