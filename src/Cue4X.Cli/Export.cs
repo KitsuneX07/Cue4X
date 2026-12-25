@@ -85,7 +85,7 @@ internal static class Export
         return command;
     }
 
-    private static Exit Class(string code) => code switch
+    internal static Exit Class(string code) => code switch
     {
         "invalid_argument" => Exit.InvalidRequest,
         "not_found" => Exit.NotFound,

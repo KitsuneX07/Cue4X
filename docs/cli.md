@@ -84,6 +84,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `inspect <package-id>` | List export slots in ascending order with name and type when known. Prefer export metadata. Keep unknown types explicit as `null`. |
 | `inspect <object-id> [--at selector]` | Decode the selected object as needed. List one level of properties or elements, or return a selected scalar. Do not follow references automatically. |
 | `refs <package-id>` | Find incoming package imports recorded in mounted IoStore headers. Always return `scope:"iostore-imports"` and coverage counts. |
+| `preview <object-id>... [--size N]` | One Texture2D at first available mip or fit within N pixels without enlargement (64–512). For 2–16 IDs, render a numbered row-major sheet (default 256 per cell). |
 | `export <object-id>... --format png --output DIR [--overwrite]` | Decode selected textures and write one PNG per object. Accept 1–20 IDs in input order. Other formats require explicit support in the command schema. |
 
 **Inspection.** A child row carries an `at` selector, a name or index, a type and a scalar value, reference, or child count when known. Selectors are slash-separated zero-based child ordinals in serialized order, e.g. `/3/0`. They are relative to the object root, independent of pagination and projection. Preserve repeated property names and distinguish a missing child from a null value. Represent maps as ordered key/value entries. If order cannot be reproduced, report the limitation instead of issuing unstable selectors.
@@ -117,7 +118,7 @@ Coverage counts sources. Each mounted archive and each indexed loose file contri
 
 ## Mount lifetime
 
-For `info`, `search`, `inspect`, `refs` and `export`, select a [saved profile or explicit JSON file](game-profiles.md#reuse-a-profile) with `--profile <name-or-file>` or `CUE4X_PROFILE`. Resolve relative output paths against the caller's working directory. Treat the game data root as read-only, even with `--overwrite`.
+For `info`, `search`, `inspect`, `refs`, `preview` and `export`, select a [saved profile or explicit JSON file](game-profiles.md#reuse-a-profile) with `--profile <name-or-file>` or `CUE4X_PROFILE`. Resolve relative output paths against the caller's working directory. Treat the game data root as read-only, even with `--overwrite`.
 
 1. Validate arguments before accessing game data. Acquire one exclusive provider lease per invocation, enumerate archives and loose files under the configured root, load local or cached inputs, and mount available archives.
 2. Derive a repeatable version token from the resolved root, parser preset, platform, effective overrides, reader version, mapping identity, sorted source inventory and mount outcomes. Include relative paths, sizes, modification times and precedence of data files including payloads. Ignore the profile name, enumeration order, process IDs and secret values. Treat a detected change as `stale_id` or `stale_cursor` before reading a slot or writing output.
@@ -165,6 +166,23 @@ For example, `search Shield --fields type` exits 2 with empty stdout and this di
 
 - On failure without results, leave stdout empty. Include the offending field and a concrete recovery hint when known. A stale ID requires rediscovery. A stale cursor requires restarting the query.
 - When only part of the mount is available, return useful discovery results with `partial:true`, `coverage` counts (`scanned`, `skipped`) and exit 6, even for an empty page. With no usable mount, fail with exit 5. Never turn incomplete coverage into a definitive absence.
+
+### Preview
+
+With PowerShell and a configured profile, choose cell 2 after reading the PNG at `$sheet.path`:
+
+```powershell
+$package = (cue4x search Shield | ConvertFrom-Json).items[0].id
+$ids = (cue4x inspect $package | ConvertFrom-Json).items.id
+cue4x preview $ids[0]
+cue4x preview $ids[0] --size 128
+$sheet = cue4x preview $ids[0] $ids[1] | ConvertFrom-Json
+cue4x export $sheet.items[1].id --format png --output ./out
+```
+
+Choose a package with two textures. Each item reports number, id and original width and height or a failure code. The page reports PNG width, height, bytes and path. Limit each first available mip to 16,777,216 pixels and 8192 per side. The previews directory beside profiles holds up to 256 MiB.
+
+Validate all IDs before publishing. Malformed, stale or missing selections fail the request. Preserve one-based numbers even on decode failures (empty cells). Mixed results return partial (6). Total failure emits diagnostics only. Read the absolute PNG path promptly. Each call creates a fresh per-user cache entry, eligible for removal after one day or under quota pressure. Pass the chosen item's original id to export.
 
 ### Export and retries
 

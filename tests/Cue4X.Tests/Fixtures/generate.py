@@ -12,10 +12,10 @@ def string(value):
     return ints(len(value) + 1) + value.encode('ascii') + b'\0'
 
 
-def package(asset, colors):
+def package(asset, colors, width=1, height=1, kind='Texture2D'):
     fmt = 'PF_B8G8R8A8'
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
-             'Class', 'Texture2D', asset, 'Score', 'IntProperty', fmt]
+             'Class', kind, asset, 'Score', 'IntProperty', fmt]
 
     if 50 in colors:
         names.extend(['Sibling', 'ObjectProperty'])
@@ -26,7 +26,7 @@ def package(asset, colors):
     # FName entries include space for the two optional hashes.
     table = b''.join(string(key) + ints(0) for key in names)
     imports = name(names[1]) + name('Package') + ints(0) + name(names[3])
-    imports += name(names[1]) + name('Class') + ints(-1) + name('Texture2D')
+    imports += name(names[1]) + name('Class') + ints(-1) + name(kind)
     import_offset = 256 + len(table)
     export_offset = import_offset + len(imports)
     header_size = export_offset + 104 * len(colors)
@@ -48,10 +48,11 @@ def package(asset, colors):
         # End tags, absent object GUID, two strip flags and cooked marker.
         obj += name('None') + ints(0) + bytes([1, 0, 1, 0]) + ints(1)
         obj += name(fmt)
-        platform = ints(1, 1, 1) + string(fmt) + ints(0, 1)
+        length = width * height * 4
+        platform = ints(width, height, 1) + string(fmt) + ints(0, 1)
         # One inline cooked mip, then the virtual texture flag.
-        platform += ints(1, 64, 4, 4) + pack('<q', 0) + bytes([3, 2, red, 255])
-        platform += ints(1, 1, 1, 0)
+        platform += ints(1, 64, length, length) + pack('<q', 0) + bytes([3, 2, red, 255]) * (width * height)
+        platform += ints(width, height, 1, 0)
         obj += pack('<q', offset + len(obj) + 8 + len(platform)) + platform + name('None')
         exports += ints(-2, 0, 0, 0) + name(asset) + ints(3)
         exports += pack('<qq', len(obj), offset) + bytes(40) + ints(-1, 0, 0, 0, 0)
@@ -69,8 +70,10 @@ def pak(filename, files):
         index += string(path) + pack('<q', len(data)) + metadata
         data += bytes(8) + metadata + content
     footer = pack('<IIqq', 0x5A6F12E1, 3, len(data), len(index)) + sha1(index).digest()
-    Path(__file__).with_name(filename).write_bytes(data + index + footer)
+    (Path(__file__).parent / filename).write_bytes(data + index + footer)
 
 
 pak('Base.pak', package('Shield', [10, 20]) | package('Badge', [30]))
 pak('Base_1_P.pak', package('Shield', [40, 50]))
+Path(__file__).with_name('preview').mkdir(exist_ok=True)
+pak('preview/Preview.pak', package('Banner', [90], 128, 64) | package('Other', [60], kind='Object'))

@@ -55,7 +55,7 @@ internal static class Refs
                     return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile or set CUE4X_PROFILE.");
                 var settings = Profiles.Read(selection);
                 var query = new Inspect.Query(id.ToString(), [], position, size, projection, null, null, Incoming: true);
-                var (info, _, result, _) = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, query);
+                var (info, _, result, _, _) = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, query);
                 if (new Paging("refs", info.Version, key).Validate(size, token, out _) is int invalid) return invalid;
                 if (result!.Error == "invalid_cursor") return Paging.InvalidCursor();
                 if (result.Error == "not_found" && info.Partial) return Partial();

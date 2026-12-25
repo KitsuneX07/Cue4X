@@ -63,7 +63,7 @@ internal static class Profiles
         return command;
     }
 
-    private static string DirectoryPath
+    internal static string DirectoryPath
     {
         get
         {
