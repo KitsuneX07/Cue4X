@@ -5,6 +5,7 @@ using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.UE4.Assets.Exports.Sound;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Objects.Engine;
 using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse_Conversion.Options;
 using CUE4Parse_Conversion.Textures;
@@ -119,7 +120,7 @@ public static class AssetExport
                     else if (mesh || format is "psa" or "ueanim")
                     {
                         var obj = Inspection.Decode(plan.Package, plan.Slot);
-                        if (format == "usda" && obj is CUE4Parse.UE4.Objects.Engine.UWorld or CUE4Parse.UE4.Objects.Engine.UBlueprintGeneratedClass)
+                        if (format == "usda" && obj is UWorld or UBlueprintGeneratedClass)
                         {
                             if (lod != null) throw new SelectionError("invalid_argument");
                             return SceneExport.Write(obj, plan.Id, new ObjectDependency(mount, index), profile,

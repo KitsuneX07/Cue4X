@@ -243,6 +243,8 @@ Select the exact World or BlueprintGeneratedClass export slot with inspect. Run 
 
 Only the persistent level is selected. Streaming levels and partition cells are never traversed. Null actor slots, WorldSettings and LevelScriptActor are skipped. Other actors must be StaticMeshActor with one unattached StaticMeshComponent root. BlueprintGeneratedClass uses the serialized class default object's static mesh root only. Construction scripts, template graphs, attachments, landscape, splines, instancers and skinned actors are unsupported. Scene export uses the highest conventional geometry without material overrides, textures or game logic. Missing or ambiguous mesh dependencies fail the scene before publication. Empty scenes are unsupported.
 
+The pinned scene DTO can follow parent classes and construction nodes. Supporting those paths requires a cooked template graph with inherited overrides and independent hierarchy checks. Landscape needs heightfield and hole data, splines need deformed geometry, and material bindings need a closed set of USD shaders and textures. The triangle fixtures exercise none of those paths. Supply representative cooked fixtures and verify composed geometry and resolved bindings before extending the scope.
+
 ### Mesh selection
 
 Use an exact StaticMesh or SkeletalMesh object ID from inspect. `cue4x export "$mesh" --format glb --output ./out` writes the highest available conventional LOD as `NAME.glb`. The same default applies to these mesh writers.

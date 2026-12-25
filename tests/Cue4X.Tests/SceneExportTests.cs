@@ -62,6 +62,9 @@ public partial class CliTests
             Assert.Equal("output_exists", mixed[0].GetProperty("code").GetString());
             Assert.True(mixed[1].GetProperty("written").GetBoolean());
             await Check(4, "output_exists", ["export", world, ..options]);
+            File.Delete(path);
+            await Check(4, "output_exists", ["export", world, ..options]);
+            Assert.False(File.Exists(path));
             await Check(0, null, ["export", world, ..options, "--overwrite"]);
         }
         finally { directory.Delete(true); }

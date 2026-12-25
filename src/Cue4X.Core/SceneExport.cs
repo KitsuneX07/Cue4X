@@ -39,7 +39,9 @@ internal static class SceneExport
             if (blueprint.SimpleConstructionScript is { IsNull: false } ||
                 blueprint.InheritableComponentHandler is { IsNull: false } || blueprint.ComponentTemplates.Length != 0)
                 throw new SelectionError("unsupported");
-            AddActor(Local<UObject>(blueprint.ClassDefaultObject), blueprint.ClassDefaultObject);
+            var defaults = Local<UObject>(blueprint.ClassDefaultObject);
+            if (!defaults.Flags.HasFlag(EObjectFlags.RF_ClassDefaultObject)) throw new SelectionError("unsupported");
+            AddActor(defaults, blueprint.ClassDefaultObject);
         }
         if (meshes.Count == 0) throw new SelectionError("unsupported");
         return RawExport.Publish(id, outputs.ToArray(), directory, profile.Root, overwrite, token);
@@ -73,6 +75,8 @@ internal static class SceneExport
             var instance = UsdPrim.Def("Mesh", "Root");
             instance.SetReference(new UsdReferenceList([new UsdReference("./" + file)]));
             var transform = new FTransform(component.RelativeRotation, component.RelativeLocation, component.RelativeScale3D);
+            if (transform.Translation.ContainsNaN() || transform.Rotation.ContainsNaN() || transform.Scale3D.ContainsNaN())
+                throw new SelectionError("decode_failed");
             instance.Add(transform.ToTransformAttributes());
             var scope = UsdPrim.Def("Scope", $"Actor_{pointer.Index - 1}");
             scope.Add(instance);
