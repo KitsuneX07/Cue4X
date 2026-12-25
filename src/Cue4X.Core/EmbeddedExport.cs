@@ -31,7 +31,12 @@ internal static class EmbeddedExport
                         if (entry.Bytes == 0) continue;
                         total += entry.Bytes;
                         if (total > 64 * 1024 * 1024) throw new SelectionError("unsupported");
-                        var suffix = bank is FmodBank ? "pcm" : $"{entry.Id}.wem";
+                        var suffix = bank switch
+                        {
+                            AwbBank => $"{entry.Id}.adx",
+                            FmodBank => "pcm",
+                            _ => $"{entry.Id}.wem"
+                        };
                         var name = $"{selection.File.Name}.{i}.{suffix}";
                         Validate(name);
                         var path = Path.Combine(directory, name);
