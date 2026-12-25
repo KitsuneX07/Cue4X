@@ -1,0 +1,119 @@
+using CUE4Parse.UE4.Assets;
+using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse_Conversion.Options;
+using CUE4Parse_Conversion.Textures;
+
+namespace Cue4X.Core;
+
+internal static class TextureExport
+{
+    private sealed record Target(int Level, int? Slice, string Path);
+
+    public static Func<Artifact> Plan(string id, IPackage package, int slot, string path, string? mip,
+        HashSet<string> paths, ExportOptions options, string extension, string directory, string root,
+        bool overwrite, CancellationToken token)
+    {
+        Artifact Failed(string code) => new(id, false, Code: code);
+        UTexture texture;
+        int[] levels;
+        try
+        {
+            var obj = Inspection.Decode(package, slot);
+            if (obj is not UTexture source || source is not (UTexture2D or UTexture2DArray or UTextureCube)
+                || source.ExportType is not ("Texture2D" or "Texture2DArray" or "TextureCube")
+                || source.PlatformData.VTData != null)
+                return () => Failed("unsupported");
+            texture = source;
+            var count = texture.PlatformData.Mips.Length;
+            levels = mip switch
+            {
+                null => [texture.GetFirstMipIndex()],
+                "all" => Enumerable.Range(0, count).Where(i => texture.GetMip(i) != null).ToArray(),
+                _ => [int.Parse(mip, System.Globalization.CultureInfo.InvariantCulture)]
+            };
+            if (levels.Length == 0 || levels.Any(i => texture.GetMip(i) == null))
+                return () => Failed(mip is null or "all" ? "decode_failed" : "not_found");
+        }
+        catch (SelectionError error) { return () => Failed(error.Code); }
+        catch (Exception) { return () => Failed("decode_failed"); }
+
+        var targets = new List<Target>();
+        foreach (var level in levels)
+        {
+            var data = texture.PlatformData.Mips[level];
+            var layers = texture is UTexture2DArray ? data.SizeZ : 1;
+            if (layers < 1 || layers > 2048 || texture is UTexture2DArray && layers != texture.PlatformData.GetNumSlices()
+                || texture is UTexture2D && data.SizeZ != 1 || texture is UTextureCube &&
+                (texture.PlatformData.GetNumSlices() != 6 || data.SizeZ is not (1 or 6) || data.SizeX != data.SizeY))
+                return () => Failed("decode_failed");
+            for (var layer = 0; layer < layers; layer++)
+            {
+                int? slice = texture is UTexture2DArray ? layer : null;
+                var suffix = mip == null ? "" : $".mip{level}";
+                if (slice != null) suffix += $".slice{layer}";
+                if (texture is UTextureCube) suffix += ".panorama";
+                var destination = Path.Combine(directory, Path.GetFileNameWithoutExtension(path) + suffix + "." + extension);
+                if (Path.GetFileName(destination).Length > 255 || !paths.Add(destination) || AssetExport.Linked(destination))
+                    throw new SelectionError("invalid_argument");
+                targets.Add(new(level, slice, destination));
+            }
+        }
+        UTexture2DArray? array = texture as UTexture2DArray;
+        CTexture[]? slices = null;
+        var members = targets.Select(target => new RawExport.Output(target.Path, () => Encode(target),
+            target.Slice != null ? "slice" : texture is UTextureCube ? "panorama" : "mip",
+            target.Level, target.Slice)).ToArray();
+        return () => RawExport.Publish(id, members, directory, root, overwrite, token);
+
+        byte[] Encode(Target target)
+        {
+            try
+            {
+                var data = texture.PlatformData.Mips[target.Level];
+                var pixels = (long)data.SizeX * data.SizeY;
+                var count = array == null ? 1 : data.SizeZ;
+                if (data.SizeX <= 0 || data.SizeY <= 0 || pixels > 67108864 / count ||
+                    texture is UTextureCube && data.SizeX > 2048)
+                    throw new SelectionError("unsupported");
+
+                // Publication stages members in mip/slice order. Retain only the current level.
+                CTexture image;
+                if (array != null)
+                {
+                    var layer = target.Slice!.Value;
+                    if (layer == 0) slices = array.DecodeTextureArray(target.Level, options, token);
+                    if (slices == null || slices.Length != count) throw new SelectionError("decode_failed");
+                    image = slices[layer] ?? throw new SelectionError("decode_failed");
+                    if (layer == count - 1) slices = null;
+                }
+                else
+                {
+                    image = texture.DecodeMip(target.Level, options, cancellationToken: token)
+                        ?? throw new SelectionError("decode_failed");
+                }
+                if (texture is UTextureCube)
+                {
+                    // The projection reads the stacked faces through an unmanaged pointer.
+                    var stride = image.PixelFormat switch
+                    {
+                        EPixelFormat.PF_R8G8B8A8 or EPixelFormat.PF_B8G8R8A8 or EPixelFormat.PF_A8R8G8B8 => 4,
+                        EPixelFormat.PF_R8 => 1,
+                        EPixelFormat.PF_G16 => 2,
+                        EPixelFormat.PF_G16R16 => 4,
+                        _ => throw new SelectionError("unsupported")
+                    };
+                    if (image.Width != data.SizeX || image.Height != 6 * data.SizeY ||
+                        image.Data.LongLength < pixels * 6 * stride) throw new SelectionError("decode_failed");
+                    image = image.ToPanorama();
+                }
+                var bytes = image.Encode(options, out var ext);
+                if (ext.TrimStart('.') != extension || bytes.Length == 0) throw new SelectionError("decode_failed");
+                return bytes;
+            }
+            catch (SelectionError) { throw; }
+            catch (OperationCanceledException) { throw; }
+            catch (NotImplementedException) { throw new SelectionError("unsupported"); }
+            catch (Exception) { throw new SelectionError("decode_failed"); }
+        }
+    }
+}

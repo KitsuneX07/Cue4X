@@ -203,15 +203,21 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             # End tags, absent object GUID, two strip flags and cooked marker.
             obj += name('None') + ints(0) + bytes([1, 0, 1, 0]) + ints(1)
             obj += name(fmt)
-            length = width * height * 4
-            platform = ints(width, height, 1) + string(fmt) + ints(0, 1)
-            # One inline cooked mip, then the virtual texture flag.
-            pixels = bytes([3, 2, red, 255]) * (width * height)
-            if asset == 'Gradient':
-                pixels = bytes(c for y in range(height) for x in range(width)
-                               for c in (40, 20 + y * 8, red + x * 5, min(255, x * 12)))
-            platform += ints(1, 64, length, length) + pack('<q', 0) + pixels
-            platform += ints(width, height, 1, 0)
+            slices = {'TextureCube': 6, 'Texture2DArray': 2}.get(kind, 1)
+            levels = 2 if asset in ('Layers', 'Steps', 'Sky', 'Gap') else 1
+            platform = ints(width, height, slices) + string(fmt) + ints(0, levels)
+            for level in range(levels):
+                w, h = width >> level, height >> level
+                pixels = b''.join(bytes([3, 2, red + layer * 30 + level, 255]) * (w * h)
+                                  for layer in range(slices))
+                if asset == 'Gradient':
+                    pixels = bytes(c for y in range(height) for x in range(width)
+                                   for c in (40, 20 + y * 8, red + x * 5, min(255, x * 12)))
+                if asset == 'Gap' and level == 0:
+                    pixels = b''
+                platform += ints(1, 64, len(pixels), len(pixels)) + pack('<q', 0) + pixels
+                platform += ints(w, h, 1 if kind == 'TextureCube' else slices)
+            platform += ints(0)
             obj += pack('<q', offset + len(obj) + 8 + len(platform)) + platform + name('None')
         label = ['Base', 'Child', 'Broken', 'Cycle'][len(exports) // 104] if kind == 'MaterialInstanceConstant' else asset
         sequence = kind == 'Skeleton' and red
@@ -233,6 +239,11 @@ def pak(filename, files):
     footer = pack('<IIqq', 0x5A6F12E1, 3, len(data), len(index)) + sha1(index).digest()
     (Path(__file__).parent / filename).write_bytes(data + index + footer)
 
+
+Path(__file__).with_name('textures').mkdir(exist_ok=True)
+pak('textures/Levels.pak', package('Steps', [10], 16, 16) |
+    package('Layers', [20], 16, 16, 'Texture2DArray') |
+    package('Sky', [30], 16, 16, 'TextureCube') | package('Gap', [40], 16, 16))
 
 Path(__file__).with_name('embedded').mkdir(exist_ok=True)
 pak('embedded/Inside.pak', package('Toolbox', [3, 5, 0], kind='HoudiniAsset') |

@@ -11,13 +11,13 @@ using CUE4Parse_Conversion.Textures;
 
 namespace Cue4X.Core;
 
-public sealed record MemberReceipt(string Role, string Path, long Bytes, string? Owner = null, int? Index = null);
+public sealed record MemberReceipt(string Role, string Path, long Bytes, string? Owner = null, int? Index = null, int? Mip = null, int? Slice = null);
 public sealed record Artifact(string Id, bool Written, string? Path = null, long? Bytes = null, string? Code = null, MemberReceipt[]? Artifacts = null);
 
 public static class AssetExport
 {
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null)
+        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null)
     {
         var textureFormat = format switch
         {
@@ -28,6 +28,7 @@ public static class AssetExport
             "embedded" or "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "psa" or "ueanim" or "json" or "metadata" => (ETextureFormat?)null,
             _ => throw new SelectionError("invalid_argument")
         };
+        if (!ValidMip(format, mip)) throw new SelectionError("invalid_argument");
         var mesh = format is "glb" or "psk" or "pskx" or "uemodel" or "usda";
         if (lod != null && (!mesh || lod != "all" && !uint.TryParse(lod, System.Globalization.NumberStyles.None, null, out _)))
             throw new SelectionError("invalid_argument");
@@ -84,12 +85,18 @@ public static class AssetExport
             }
             if (string.IsNullOrWhiteSpace(name) || Unsafe(name)) throw new SelectionError("invalid_argument");
             var path = Path.Combine(directory, name + "." + extension);
-            if (name.Length + extension.Length > 254 || !paths.Add(path) || Linked(path)) throw new SelectionError("invalid_argument");
+            if (!textureFormat.HasValue && (name.Length + extension.Length > 254 || !paths.Add(path) || Linked(path))) throw new SelectionError("invalid_argument");
             plans.Add((id, package, slot, selection.File, path));
         }
 
         var options = new ExportOptions(texturePlatform: profile.Versions.Platform,
             textureFormat: textureFormat ?? ETextureFormat.Png, textureQuality: quality ?? 100, exportHdrTexturesAsHdr: false);
+        if (textureFormat.HasValue)
+        {
+            var images = plans.Select(plan => TextureExport.Plan(plan.Id, plan.Package!, plan.Slot, plan.Path,
+                mip, paths, options, extension, directory, profile.Root, overwrite, token)).ToArray();
+            return images.Select(write => write()).ToArray();
+        }
         return plans.Select(WriteOne).ToArray();
 
         Artifact WriteOne((string Id, IPackage? Package, int Slot, GameFile File, string Path) plan)
@@ -114,9 +121,7 @@ public static class AssetExport
                 }
                 else
                 {
-                    if (textureFormat.HasValue)
-                        bytes = Decode(plan.Package, plan.Slot, options, false, extension);
-                    else if (mesh || format is "psa" or "ueanim")
+                    if (mesh || format is "psa" or "ueanim")
                     {
                         var obj = Inspection.Decode(plan.Package, plan.Slot);
                         if (format is "psa" or "ueanim" || obj.ExportType == "Skeleton" && format is "pskx" or "uemodel")
@@ -159,6 +164,10 @@ public static class AssetExport
             catch (Exception) { return new Artifact(plan.Id, false, Code: "io_error"); }
         }
     }
+
+    public static bool ValidMip(string format, string? mip) =>
+        mip == null || format is ("png" or "jpeg" or "webp" or "tga") &&
+        (mip == "all" || int.TryParse(mip, System.Globalization.NumberStyles.None, null, out _));
 
     internal static USoundWave? Sound(IPackage package, int slot)
     {
