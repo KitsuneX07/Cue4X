@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class AuthorizedTests(CliHost host) : CliTestBase(host)
 {
     private sealed class TestOrigins(HttpMessageHandler tls, HttpClient mapping) : DelegatingHandler(tls)
     {
@@ -68,7 +68,7 @@ public partial class CliTests
                 ServerCertificateCustomValidationCallback = (_, cert, _, errors) =>
                     errors == SslPolicyErrors.RemoteCertificateChainErrors && cert?.Thumbprint == certificate.Thumbprint
             };
-            using var mappings = new MappingServer();
+            using var mappings = new MappingTests.MappingServer();
             using var download = new HttpClient(mappings);
             using var client = new HttpClient(new TestOrigins(tlsHandler, download));
             async Task<string[]> Refresh(string value)

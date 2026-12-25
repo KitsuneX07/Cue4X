@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class VersionTests(CliHost host) : CliTestBase(host)
 {
     [Theory]
     [InlineData(true)]

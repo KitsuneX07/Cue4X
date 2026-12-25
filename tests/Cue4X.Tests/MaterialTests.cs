@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class MaterialTests(CliHost host) : CliTestBase(host)
 {
     [Theory]
     [InlineData(true)]

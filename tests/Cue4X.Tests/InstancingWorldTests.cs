@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class InstancingWorldTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
     public void InstanceHierarchy()

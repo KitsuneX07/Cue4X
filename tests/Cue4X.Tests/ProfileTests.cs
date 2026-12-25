@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class ProfileTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
     public async Task CheckResolvesFilesBesideProfileAndKeepsSecretsPrivate()

@@ -7,7 +7,7 @@ using Installer = Cue4X.Cli.Decoder;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class DecoderTests(CliHost host) : CliTestBase(host)
 {
     [Theory]
     [InlineData(true)]

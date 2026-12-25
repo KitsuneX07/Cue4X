@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class MotionTests(CliHost host) : CliTestBase(host)
 {
     // Only for the pinned tagged, uncompressed fixture. Reuse the Skeleton tag for a
     // true BoolProperty and borrow three name bytes from unused curve metadata.
@@ -290,7 +290,11 @@ public partial class CliTests
                 }
             }
         }
-        finally { directory.Delete(true); }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
     }
 
     private static void VerifyMotion(byte[] data, string format, string asset, string clip, int offsetX = 0)

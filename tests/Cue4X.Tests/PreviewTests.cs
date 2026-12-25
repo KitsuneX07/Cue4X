@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class PreviewTests(CliHost host) : CliTestBase(host)
 {
     [Theory]
     [InlineData("UE5_8")]

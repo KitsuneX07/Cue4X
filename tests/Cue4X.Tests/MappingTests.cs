@@ -4,9 +4,9 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class MappingTests(CliHost host) : CliTestBase(host)
 {
-    private sealed class MappingServer : HttpMessageHandler
+    internal sealed class MappingServer : HttpMessageHandler
     {
         public byte[] Data = [0xc4, 0x30, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, ..new byte[12]];
 

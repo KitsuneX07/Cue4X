@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class ExportTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
     public async Task TextureExportDiscovery()
@@ -289,10 +289,7 @@ public partial class CliTests
             directory.Delete(true);
         }
     }
-}
 
-public partial class CliTests
-{
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -542,7 +539,7 @@ public partial class CliTests
         {
             var profile = Path.Combine(directory.FullName, "demo.json");
             File.WriteAllText(profile, """{"game":"GAME_UE5_0","root":"data"}""");
-            WriteStore(directory.CreateSubdirectory("data"), "Base", 100, ["Target"], optionalSegment: true);
+            RefsTests.WriteStore(directory.CreateSubdirectory("data"), "Base", 100, ["Target"], optionalSegment: true);
             var search = await Run(["search", "Target", "--no-daemon"], directory.FullName, profile: profile);
             Assert.True(search.Exit == 0, search.Stderr);
             var id = Assert.Single(JsonLine(search.Stdout).GetProperty("items").EnumerateArray()).GetProperty("id").GetString()!;
