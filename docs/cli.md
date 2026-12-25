@@ -81,6 +81,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `profile update <name> [--from FILE]` | Replace settings from a file or, when omitted, refresh configured remote inputs. |
 | `info` | Mount and report version, mounted and unavailable archive counts, mapping availability and bounded diagnostics. Successful mounting alone says nothing about property decoding. |
 | `search [text] [--under prefix]` | Filter visible package paths by literal substring and optional directory prefix at a segment boundary, both ordinal case-insensitive. Omit text to browse. Read only the index unless --scan is explicit. |
+| `inspect <file-id> [--at selector]` | Slice mounted text or page through JSON and localization documents. |
 | `inspect <package-id>` | List export slots in ascending order with name and type when known. Prefer export metadata. Keep unknown types explicit as `null`. |
 | `inspect <object-id> [--at selector]` | Decode the selected object as needed. List one level of properties or elements, or return a selected scalar. Do not follow references automatically. |
 | `refs <package-id>` | Find incoming package imports recorded in mounted IoStore headers. Always return `scope:"iostore-imports"` and coverage counts. |
@@ -88,7 +89,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `preview <object-id>... [--size N]` | One Texture2D at first available mip or fit within N pixels without enlargement (64–512). For 2–16 IDs, render a numbered row-major sheet (default 256 per cell). |
 | `export <id>... --format embedded --output DIR [--overwrite]` | Extract original object payloads from one exact slot or every applicable slot of a package. |
 | `export <id>... --format metadata --output DIR [--overwrite]` | Write a legacy package summary and ordered import and export maps. |
-| `export <id>... --format json --output DIR [--overwrite]` | Write all package exports or one exact object slot per document. |
+| `export <id>... --format json --output DIR [--overwrite]` | Write all package exports, one exact object slot, or one parsed standalone JSON or localization document per explicit ID. |
 | `export <id>... --format png\|jpeg\|webp\|tga\|audio\|wav\|glb\|psk\|usda\|pskx\|uemodel\|psa\|ueanim\|material\|material-png [--quality N] [--lod INDEX\|all] [--mip INDEX\|all] --output DIR [--overwrite]` | Write one primary per ID in input order (1–20). Image formats accept Texture2D, Texture2DArray and TextureCube object IDs. Material formats accept MaterialInstanceConstant object IDs. PSKX and UEMODEL accept Skeleton object IDs. PSA and UEANIM accept AnimSequence object IDs. GLB, USDA and UEMODEL accept StaticMesh and SkeletalMesh object IDs. ActorX uses PSKX for static meshes and PSK for skinned meshes. Audio accepts SoundWave object IDs and standalone track file IDs. |
 
 **Inspection.** A child row carries an `at` selector, a name or index, a type and a scalar value, reference, or child count when known. Selectors are slash-separated zero-based child ordinals in serialized order, e.g. `/3/0`. They are relative to the object root, independent of pagination and projection. Preserve repeated property names and distinguish a missing child from a null value. Represent maps as ordered key/value entries. If order cannot be reproduced, report the limitation instead of issuing unstable selectors.
@@ -201,6 +202,16 @@ cue4x preview $sound
 ```
 
 The Audio.pak fixture yields 200 and 800 frames respectively. Preview accepts one non-streaming single-format SoundWave or standalone WAV/Ogg file with PCM16 WAV or Ogg Vorbis payload, up to 64 MiB. Omit `--size`. The default is 5000 milliseconds, maximum 30000. Round down to complete frames at the source rate, rejecting a limit below one frame. Short tracks end without padding. Read the top-level `id`, `sampleRateHz`, `channels`, clip `frames`, actual `durationMs`, `bytes` and absolute `path`. Each request writes a fresh PCM16 WAV under the shared PNG preview quota and expiry policy. The CLI never starts playback. Use export for a durable copy.
+
+### Standalone documents
+
+Use a current file ID from the selected mount. With the generated Pages.pak mounted, run `cue4x search Guide --kind file` and copy the ID into `guide`. Run `cue4x inspect "$guide" --offset 300 --length 2` to read 🚀e. Continue at nextOffset (302) with the same ID. TXT, INI, CSV, YAML, YML and XML are inert text. The reader decodes strict UTF-8 or BOM-marked UTF-16 and never resolves entities or follows links. Preserve exact bytes with `cue4x export "$guide" --format raw --output ./original`.
+
+Run `cue4x search Options --kind file`, set `options` to its file ID and run `cue4x inspect "$options" --limit 1`. Follow next for more children. Use `cue4x inspect "$options" --at /1` to list the array containing null, 42 and true. Selectors use zero-based ordinals in document order, including repeated names. Omit --at for a root scalar (empty at). Field names preview up to 256 Unicode scalars. Use `cue4x export "$options" --format json --output ./out` to read full keys and values from the receipt path. JSON keeps the original root type. Folder JSON batches select packages. Use explicit IDs or --ids-file for documents.
+
+For `cue4x search Words --kind file`, use the returned ID in `cue4x inspect "$words"` and `cue4x export "$words" --format json --output ./out`. Standard LOCRES gives an array of namespaces with entries containing key, sourceStringHash and translation. LOCMETA gives nativeCulture, nativeLocRes, compiledCultures and isUGC. Pages.pak exercises version 3 LOCRES and version 2 LOCMETA with the pinned readers. Game-specific layouts remain unverified.
+
+The decoded mounted input limit is 8 MiB per file. JSON permits 64 nested levels and inspection supports numeric tokens up to 256 characters. Localization counts are bounded at 100,000 per collection and repeated string table references have an 8 MiB combined storage budget. Unsupported formats and size limits return unsupported. Malformed data returns decode_failed. Use raw for original text or opaque bytes.
 
 ### Export and retries
 
