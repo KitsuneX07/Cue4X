@@ -165,7 +165,7 @@ public partial class CliTests
         return stdout;
     }
 
-    private static async Task<(int Exit, string Stdout, string Stderr)> Run(string[] args, string? directory = null, string? config = null, string? profile = null, string? decoder = null)
+    private static async Task<(int Exit, string Stdout, string Stderr)> Run(string[] args, string? directory = null, string? config = null, string? profile = null, string? decoder = null, string? radaDecoder = null)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -175,6 +175,7 @@ public partial class CliTests
             CreateNoWindow = true
         };
         start.WorkingDirectory = directory ?? Environment.CurrentDirectory;
+        if (radaDecoder != null) start.Environment["CUE4X_RADADEC"] = radaDecoder;
         if (decoder != null) start.Environment["CUE4X_VGMSTREAM"] = decoder;
         start.Environment["CUE4X_PROFILE"] = profile;
         start.Environment["CUE4X_CONFIG_HOME"] = config ?? Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
