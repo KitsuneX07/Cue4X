@@ -85,6 +85,13 @@ public sealed class PlainTextTests(CliHost host) : CliTestBase(host)
         Assert.Equal("unsupported", Assert.Throws<SelectionError>(() =>
             Standalone.Open(new MemoryFile("Fixture/Content/Compiled.luac", bytecode))).Code);
         Assert.Equal("text", Standalone.Open(new MemoryFile("Fixture/Content/Bytes.md", bytecode)).Type);
+        var preview = Standalone.Open(new MemoryFile("Fixture/Content/Compiled.luac", bytecode), input =>
+        {
+            Assert.Equal(bytecode, input);
+            return "return 42";
+        });
+        Assert.Equal("text", preview.Type);
+        Assert.Equal("return 42", preview.Value);
 
         Assert.Equal("object", Standalone.Open(new MemoryFile("Fixture/Content/Data.json", "{\"a\":1}"u8.ToArray())).Type);
         Assert.Equal("text", Standalone.Open(new MemoryFile("Fixture/Content/Data.json5", "{ // note\n a: 1 }"u8.ToArray())).Type);

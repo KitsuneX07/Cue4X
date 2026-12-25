@@ -30,6 +30,8 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             Assert.Contains("lua, luac", help);
             Assert.Contains("lua, luac", schema);
             Assert.Contains("compiled Lua bytecode", schema);
+            Assert.Contains("CUE4X_UNLUAC", schema);
+            Assert.Contains("CUE4X_UNLUAC", help);
         }
     }
 

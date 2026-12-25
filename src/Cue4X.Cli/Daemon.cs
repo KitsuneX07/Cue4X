@@ -88,7 +88,7 @@ internal static class Daemon
         if (independent || !Supported)
         {
             using var session = new MountSession();
-            return session.Use(settings, (mount, index) => (mount.Info, filter?.Find(mount, index, cancellation), inspection?.Read(mount, index), export?.Run(settings, mount, index, cancellation), preview?.Run(settings, mount, index)), cancellation);
+            return session.Use(settings, (mount, index) => (mount.Info, filter?.Find(mount, index, cancellation), inspection?.Read(mount, index, cancellation), export?.Run(settings, mount, index, cancellation), preview?.Run(settings, mount, index)), cancellation);
         }
 
         var file = Profiles.Location(selection);
@@ -272,7 +272,15 @@ internal static class Daemon
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
                 pipe.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(Build), timeout.Token).AsTask().GetAwaiter().GetResult();
                 var request = Read<Request>(pipe, timeout.Token);
-                var reply = Handle(request, mounts, jobs, background);
+                var cancellation = CancellationToken.None;
+                if (request.Inspection != null)
+                {
+                    var disconnected = new CancellationTokenSource();
+                    cancellation = disconnected.Token;
+                    peer.Exited += (_, _) => disconnected.Cancel();
+                    peer.EnableRaisingEvents = true;
+                }
+                var reply = Handle(request, mounts, jobs, background, cancellation);
                 if (!reply.Mismatch && request.Action is not ("status" or "stop"))
                     idle.Restart();
                 using var write = new CancellationTokenSource(TimeSpan.FromSeconds(3));
@@ -294,7 +302,7 @@ internal static class Daemon
         return request.Saved ? Profiles.ReadSavedLocation(file) : LocalProfile.Read(file);
     }
 
-    private static Reply Handle(Request request, MountSession mounts, JobQueue jobs, MountSession background)
+    private static Reply Handle(Request request, MountSession mounts, JobQueue jobs, MountSession background, CancellationToken cancellation)
     {
         if (request.Action == "stop")
         {
@@ -358,7 +366,7 @@ internal static class Daemon
                     (request.Action == "inspect") != (request.Inspection != null))
                     throw new InvalidDataException();
                 (info, page, inspection, export, preview) = mounts.Use(profile, (mount, index) =>
-                    (mount.Info, request.Filter?.Find(mount, index), request.Inspection?.Read(mount, index), request.Export?.Run(profile, mount, index), request.Preview?.Run(profile, mount, index)));
+                    (mount.Info, request.Filter?.Find(mount, index), request.Inspection?.Read(mount, index, cancellation), request.Export?.Run(profile, mount, index), request.Preview?.Run(profile, mount, index)));
             }
             catch (RegexMatchTimeoutException)
             {

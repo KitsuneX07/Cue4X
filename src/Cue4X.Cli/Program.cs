@@ -15,6 +15,7 @@ catch (Exception)
 
 static int Run(string[] args)
 {
+    if (args is ["--decode-lua"]) return LuaDecoder.Worker();
     if (args is ["--serve-local"] && Daemon.Supported)
         return Daemon.Serve();
 
