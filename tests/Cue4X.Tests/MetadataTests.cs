@@ -16,6 +16,65 @@ public partial class CliTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task IoStoreMetadata(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE5_8","root":"data"}""");
+            foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", "IoStore")))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+
+            async Task<JsonElement> Check(int exit, string? code, params string[] args)
+            {
+                var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+                Assert.True(result.Exit == exit, result.Stderr + result.Stdout);
+                if (code == null) Assert.Empty(result.Stderr);
+                else
+                {
+                    Assert.Empty(result.Stdout);
+                    Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+                    return default;
+                }
+                return JsonLine(result.Stdout).GetProperty("items");
+            }
+
+            var package = (await Check(0, null, "search", "BP_Components"))[0].GetProperty("id").GetString()!;
+            string[] options = ["--format", "metadata", "--output", "meta"];
+            var item = (await Check(0, null, ["export", package, ..options]))[0];
+            var document = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(item.GetProperty("path").GetString()!));
+            Assert.Equal(package, document.GetProperty("id").GetString());
+            Assert.Equal("ioStore", document.GetProperty("format").GetString());
+            Assert.Equal(17, document.GetProperty("summary").GetProperty("importCount").GetInt32());
+            Assert.Equal(9, document.GetProperty("summary").GetProperty("exportCount").GetInt32());
+            var imports = document.GetProperty("imports");
+            Assert.Equal(17, imports.GetArrayLength());
+            var external = imports[15].GetProperty("reference");
+            Assert.Equal("PackageImport", external.GetProperty("kind").GetString());
+            Assert.Equal("8000000000000000", external.GetProperty("raw").GetString());
+            Assert.Equal("E8C99A2A08319253", external.GetProperty("publicExportHash").GetString());
+            Assert.Equal(JsonValueKind.Null, external.GetProperty("name").ValueKind);
+            var exports = document.GetProperty("exports");
+            Assert.Equal(9, exports.GetArrayLength());
+            Assert.Equal("BlueprintGeneratedClass", exports[0].GetProperty("class").GetProperty("name").GetString());
+            Assert.Equal("Null", exports[0].GetProperty("outer").GetProperty("kind").GetString());
+            Assert.Equal("BP_Components_C", exports[1].GetProperty("class").GetProperty("name").GetString());
+            Assert.Equal(7, exports[4].GetProperty("outer").GetProperty("slot").GetInt32());
+            await Check(4, "output_exists", ["export", package, ..options]);
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task PackageMetadataAndMappedProperties(bool independent)
     {
         var directory = Directory.CreateTempSubdirectory();
