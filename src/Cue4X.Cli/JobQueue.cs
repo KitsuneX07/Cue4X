@@ -7,7 +7,8 @@ internal sealed class JobQueue : IDisposable
 {
     internal sealed class SearchFailure(string code) : Exception { public string Code => code; }
     internal sealed record Status(string Id, string State, int Succeeded, int Failed, string? Error, int PackagesRead = 0);
-    internal sealed record Result(MountInfo Info, Search.Page Page, string[] Fields, string Key, int Offset, int Size);
+    internal sealed record Result(MountInfo? Info = null, Search.Page? Page = null, string[]? Fields = null,
+        string? Key = null, int Offset = 0, int Size = 0, Versions.Receipt? Snapshot = null, Versions.Page? Diff = null);
     internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null);
 
     private sealed class Job

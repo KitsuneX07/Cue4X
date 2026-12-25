@@ -22,26 +22,35 @@ internal sealed class Paging(string command, string version, string text)
         return (limit, cursor);
     }
 
-    public int? Validate(int limit, string? cursor, out int offset)
+    public string? Parse(int limit, string? cursor, out int offset)
     {
         offset = 0;
         if (limit is < 1 or > 100)
-            return Output.Error(Exit.InvalidRequest, "invalid_argument", "--limit is out of range.",
-                "Choose a page size between 1 and 100.", "--limit");
+            return "invalid_argument";
 
         if (cursor is not null)
         {
             var parts = cursor.Split('.');
             if (parts.Length != 3 || !int.TryParse(parts[1], out offset) || offset <= 0 ||
                 cursor != Cursor(parts[0], text, offset))
-                return InvalidCursor();
+                return "invalid_cursor";
             if (parts[0] != version)
-                return Output.Error(Exit.Conflict, "stale_cursor", "The inventory changed.",
-                    "Restart the query without --cursor.", "--cursor");
+                return "stale_cursor";
         }
 
         return null;
     }
+
+    public int? Validate(int limit, string? cursor, out int offset) =>
+        Parse(limit, cursor, out offset) switch
+        {
+            "invalid_argument" => Output.Error(Exit.InvalidRequest, "invalid_argument", "--limit is out of range.",
+                "Choose a page size between 1 and 100.", "--limit"),
+            "invalid_cursor" => InvalidCursor(),
+            "stale_cursor" => Output.Error(Exit.Conflict, "stale_cursor", "The inventory changed.",
+                "Restart the query without --cursor.", "--cursor"),
+            _ => null
+        };
 
     public string? Next(bool more, int position) => more ? Cursor(version, text, position) : null;
 

@@ -55,7 +55,7 @@ public sealed class ResourceIndex
         entries.Add(file.Path, new ResourceEntry(id, file));
     }
 
-    private static long Order(GameFile file) => file is VfsEntry entry ? entry.Vfs.ReadOrder : 0;
+    internal static long Order(GameFile file) => file is VfsEntry entry ? entry.Vfs.ReadOrder : 0;
 
     public void ValidateCursorVersion(string version)
     {

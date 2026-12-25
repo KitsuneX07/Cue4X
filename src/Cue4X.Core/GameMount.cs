@@ -25,6 +25,9 @@ public sealed class GameMount : IDisposable
     private readonly List<FArchive> streams = [];
     public MountInfo Info { get; private set; } = null!;
 
+    internal string[] ArchiveNames { get; private set; } = [];
+    internal string Scope { get; private set; } = "";
+
     private GameMount(LocalProfile profile)
     {
         Provider = new DefaultFileProvider(profile.Root, SearchOption.AllDirectories, profile.Versions);
@@ -36,7 +39,7 @@ public sealed class GameMount : IDisposable
         return Open(snapshot, cancellation);
     }
 
-    internal sealed record Snapshot(LocalProfile Profile, byte[]? Mapping, IncrementalHash Hash,
+    internal sealed record Snapshot(LocalProfile Profile, string Scope, byte[]? Mapping, IncrementalHash Hash,
         string Prefix, List<(FileInfo File, string Extension, bool Archive)> Sources) : IDisposable
     {
         public string Token => Convert.ToHexString(Hash.GetCurrentHash());
@@ -67,13 +70,14 @@ public sealed class GameMount : IDisposable
 
         Include(new
         {
-            root = Path.TrimEndingDirectorySeparator(root.FullName),
-            reader = typeof(DefaultFileProvider).Assembly.ManifestModule.ModuleVersionId,
             versions.Game, versions.Platform,
             options = versions.Options.OrderBy(x => x.Key, StringComparer.Ordinal),
             maps = versions.MapStructTypes.OrderBy(x => x.Key, StringComparer.Ordinal),
             custom = versions.CustomVersions?.Versions.Select(x => new { key = x.Key.ToString(), x.Version })
         });
+        var scope = Convert.ToHexString(hash.GetCurrentHash());
+        Include(Path.TrimEndingDirectorySeparator(root.FullName));
+        Include(typeof(DefaultFileProvider).Assembly.ManifestModule.ModuleVersionId);
         var mapping = profile.Mappings == null ? null : File.ReadAllBytes(profile.Mappings);
         if (mapping != null)
             Include(SHA256.HashData(mapping));
@@ -107,11 +111,14 @@ public sealed class GameMount : IDisposable
             Include(new { path = Path.GetRelativePath(root.FullName, file.FullName), file.Length, file.LastWriteTimeUtc });
             sources.Add((file, ext, archive));
         }
-        return new Snapshot(profile, mapping, hash.Clone(), prefix, sources);
+        return new Snapshot(profile, scope, mapping, hash.Clone(), prefix, sources);
     }
 
     private MountInfo Initialize(Snapshot snapshot, CancellationToken cancellation)
     {
+        Scope = snapshot.Scope;
+        ArchiveNames = snapshot.Sources.Where(source => source.Archive || source.Extension == "UCAS")
+            .Select(source => source.File.Name).ToArray();
         var profile = snapshot.Profile;
         var root = new DirectoryInfo(profile.Root);
         var hash = snapshot.Hash;
