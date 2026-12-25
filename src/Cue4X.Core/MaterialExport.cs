@@ -5,6 +5,7 @@ using CUE4Parse.UE4.Assets.Exports.Material.Parameters;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse_Conversion.Options;
+using CUE4Parse_Conversion.Writers.USD;
 
 namespace Cue4X.Core;
 
@@ -36,7 +37,7 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
         return plans.Select(plan => WriteOne(plan.id, plan.package, plan.slot, plan.path)).ToArray();
     }
 
-    private Artifact WriteOne(string id, IPackage package, int slot, string path)
+    internal Artifact WriteOne(string id, IPackage package, int slot, string path)
     {
         var receipts = new List<MemberReceipt>();
         try
@@ -47,6 +48,7 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
             var parameters = new Dictionary<string, Parameter>(StringComparer.OrdinalIgnoreCase);
             var references = new Dictionary<string, (FPackageIndex Pointer, string Source)>(StringComparer.OrdinalIgnoreCase);
             var textures = new Dictionary<string, (IPackage Package, int Slot, string? File)>();
+            var usd = path.EndsWith(".usda", StringComparison.Ordinal);
             var source = id;
             while (true)
             {
@@ -54,7 +56,19 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
                 if (chain.Count >= 32 || chain.Contains(source)) throw new SelectionError("decode_failed");
                 chain.Add(source);
                 var obj = Inspection.Decode(package, slot);
-                if (obj is UMaterial { ExportType: "Material" } && chain.Count > 1) break;
+                if (obj is UMaterial { ExportType: "Material" } material && (usd || chain.Count > 1))
+                {
+                    if (usd)
+                    {
+                        foreach (var pointer in material.ReferencedTextures.OfType<FPackageIndex>().Where(p => !p.IsNull))
+                        {
+                            var name = $"Reference{references.Count}";
+                            references.Add("reference:" + name, (pointer, source));
+                            parameters.Add("reference:" + name, new Parameter("reference", name, source, null));
+                        }
+                    }
+                    break;
+                }
                 if (obj is not UMaterialInstanceConstant { ExportType: "MaterialInstanceConstant" } instance)
                     throw new SelectionError("unsupported");
                 var local = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -98,7 +112,9 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
                 textures.TryAdd(target, (owner, position, file));
                 parameters[key] = parameters[key] with { Value = target, File = file };
             }
-            var json = JsonSerializer.SerializeToUtf8Bytes(new { id, chain, parameters = parameters.Values },
+            var primary = usd
+                ? Preview(Path.GetFileNameWithoutExtension(path), parameters)
+                : JsonSerializer.SerializeToUtf8Bytes(new { id, chain, parameters = parameters.Values },
                 JsonSerializerOptions.Web);
             Directory.CreateDirectory(directory);
             void Check(string destination)
@@ -128,9 +144,9 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
                 receipts.Add(receipt);
             }
             Check(path);
-            AssetExport.Publish(directory, path, json, overwrite, token);
-            return new Artifact(id, true, path, json.LongLength,
-                Artifacts: [new("primary", path, json.LongLength), .. receipts]);
+            AssetExport.Publish(directory, path, primary, overwrite, token);
+            return new Artifact(id, true, path, primary.LongLength,
+                Artifacts: [new("primary", path, primary.LongLength), .. receipts]);
         }
         catch (Exception error)
         {
@@ -144,5 +160,59 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
             };
             return new Artifact(id, false, Code: code, Artifacts: receipts.Count == 0 ? null : receipts.ToArray());
         }
+    }
+
+    private static byte[] Preview(string name, Dictionary<string, Parameter> parameters)
+    {
+        var material = UsdPrim.Def("Material", name);
+        var shader = UsdPrim.Def("Shader", "PBRShader");
+        material.Add(shader);
+        material.Add(new UsdAttribute("token", "outputs:surface.connect",
+            UsdValue.Path($"/{material.Name}/PBRShader.outputs:surface")));
+        shader.Add(UsdAttribute.Uniform("token", "info:id", UsdValue.Token("UsdPreviewSurface")));
+        shader.Add(new UsdAttribute("token", "outputs:surface", UsdValue.Declared));
+
+        // Preserve unclassified inputs without guessing sampler channels from filenames.
+        var index = 0;
+        foreach (var parameter in parameters.Values)
+        {
+            var input = $"inputs:ue:{parameter.Kind}:p{index++}";
+            material.Add(new UsdAttribute("string", input + ":name", UsdValue.String(parameter.Name)));
+            var attribute = parameter.Value switch
+            {
+                float scalar => new UsdAttribute("float", input, scalar),
+                bool flag => new UsdAttribute("bool", input, flag),
+                float[] color => new UsdAttribute("float4", input, UsdValue.Tuple(color[0], color[1], color[2], color[3])),
+                _ => new UsdAttribute("asset", input, UsdValue.AssetPath(parameter.File!))
+            };
+            material.Add(attribute);
+        }
+
+        shader.Add(new UsdAttribute("float", "inputs:roughness", Scalar("Roughness", 1)));
+        shader.Add(new UsdAttribute("float", "inputs:metallic", Scalar("Metallic", 0)));
+        shader.Add(new UsdAttribute("float", "inputs:opacity", Scalar("Opacity", 1)));
+
+        float Scalar(string key, float fallback) => parameters.GetValueOrDefault("scalar:" + key)?.Value is float value
+            ? Math.Clamp(value, 0f, 1f) : fallback;
+
+        if (parameters.GetValueOrDefault("vector:BaseColor")?.Value is float[] rgb)
+            shader.Add(new UsdAttribute("color3f", "inputs:diffuseColor", UsdValue.Tuple(rgb[0], rgb[1], rgb[2])));
+        if (parameters.GetValueOrDefault("texture:BaseColor")?.File is { } file)
+        {
+            var reader = UsdPrim.Def("Shader", "Primvar");
+            reader.Add(UsdAttribute.Uniform("token", "info:id", UsdValue.Token("UsdPrimvarReader_float2")));
+            reader.Add(new UsdAttribute("token", "inputs:varname", UsdValue.Token("st")));
+            reader.Add(new UsdAttribute("float2", "outputs:result", UsdValue.Declared));
+            var diffuse = UsdPrim.Def("Shader", "Diffuse");
+            diffuse.Add(UsdAttribute.Uniform("token", "info:id", UsdValue.Token("UsdUVTexture")));
+            diffuse.Add(new UsdAttribute("asset", "inputs:file", UsdValue.AssetPath(file)));
+            diffuse.Add(new UsdAttribute("float2", "inputs:st.connect", UsdValue.Path($"/{material.Name}/Primvar.outputs:result")));
+            diffuse.Add(UsdAttribute.Uniform("token", "inputs:sourceColorSpace", UsdValue.Token("sRGB")));
+            diffuse.Add(new UsdAttribute("float3", "outputs:rgb", UsdValue.Declared));
+            shader.Add(new UsdAttribute("color3f", "inputs:diffuseColor.connect",
+                UsdValue.Path($"/{material.Name}/Diffuse.outputs:rgb")));
+            material.Add(reader, diffuse);
+        }
+        return new UsdStage(material).SerializeToBinary();
     }
 }

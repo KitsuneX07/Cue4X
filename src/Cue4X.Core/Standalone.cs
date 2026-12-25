@@ -18,10 +18,20 @@ internal static class Standalone
         file.Extension.Equals("ini", StringComparison.OrdinalIgnoreCase) &&
         file.Name.Contains("BinaryConfig", StringComparison.OrdinalIgnoreCase);
 
+    private static bool Lua(GameFile file) =>
+        file.Extension.ToLowerInvariant() is "lua" or "luac";
+
+    private static bool LuaBytecode(ReadOnlySpan<byte> data) =>
+        data.StartsWith("\x1bLua"u8) || data.StartsWith("\x1bLJ"u8);
+
     public static Inspection Open(GameFile file)
     {
-        if (!BinaryConfig(file) && file.Extension.ToLowerInvariant() is "txt" or "ini" or "csv" or "yaml" or "yml" or "xml")
-            return new("", null, "text", Text(Read(file)));
+        if (!BinaryConfig(file) && file.Extension.ToLowerInvariant() is "txt" or "ini" or "csv" or "yaml" or "yml" or "xml" or "lua" or "luac")
+        {
+            var data = Read(file);
+            if (Lua(file) && LuaBytecode(data)) throw new SelectionError("unsupported");
+            return new("", null, "text", Text(data));
+        }
         using var document = Parse(file);
         return Describe(document.RootElement.Clone(), "", null);
     }
