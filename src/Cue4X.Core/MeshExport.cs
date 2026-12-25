@@ -1,3 +1,5 @@
+using CUE4Parse.UE4.Assets.Exports.Actor;
+using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
@@ -29,6 +31,15 @@ internal static class MeshExport
     {
         var options = new ExportOptions(meshQuality: lod == null ? EMeshQuality.Highest : EMeshQuality.All,
             texturePlatform: platform, exportMaterials: false, exportMorphTargets: false, socketFormat: ESocketFormat.None);
+        if (obj is ALandscapeProxy or ULandscapeComponent)
+        {
+            using var terrain = obj is ALandscapeProxy actor
+                ? new LandscapeMeshDto(actor, options)
+                : new LandscapeMeshDto((ULandscapeComponent)obj, options);
+            if (terrain.LODs.Count != 1 || terrain.LODs[0].Vertices.Length == 0 || terrain.LODs[0].Indices.Length == 0)
+                throw new SelectionError("decode_failed");
+            return Export(terrain, writer => writer.BuildStaticMesh(obj.Name, obj.GetPathName(), options, terrain));
+        }
         if (obj is UStaticMesh { ExportType: "StaticMesh" } mesh)
         {
             using var dto = new StaticMeshDto(mesh, options);
@@ -56,7 +67,7 @@ internal static class MeshExport
             // The pinned ActorX writer switches large skinned levels to PSKX.
             if (format == "psk" && (obj is not USkeletalMesh || selected.Any(level => level.Vertices.Length > 65536)))
                 throw new SelectionError("unsupported");
-            if (format == "pskx" && obj is not UStaticMesh) throw new SelectionError("unsupported");
+            if (format == "pskx" && dto is not StaticMeshDto) throw new SelectionError("unsupported");
             var outputs = new List<RawExport.Output>();
             foreach (var level in selected)
             {
