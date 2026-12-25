@@ -23,7 +23,7 @@ internal static class Daemon
         Encoding.UTF8.GetBytes($"{WindowsIdentity.GetCurrent().User}|{Session}|{AssemblyFile.ToUpperInvariant()}|{Environment.ProcessPath}")));
 
     private sealed record Request(Guid Build, string Action, string? Profile = null, bool Saved = false,
-        Search.Filter? Filter = null, Inspect.Query? Inspection = null, string[]? Fields = null, string? Id = null, Export.Query? Export = null, Preview.Query? Preview = null);
+        Search.Filter? Filter = null, Inspect.Query? Inspection = null, string[]? Fields = null, string? Id = null, Export.Query? Export = null, Preview.Query? Preview = null, Versions.Query? Inventory = null);
     private sealed record Reply(bool Running, int Opens = 0, int Hits = 0, MountInfo? Info = null,
         bool Mismatch = false, Search.Page? Page = null, bool TimedOut = false, Inspect.Page? Inspection = null, JobQueue.Response? Jobs = null, Export.Result? Export = null, Preview.Result? Preview = null);
 
@@ -69,13 +69,13 @@ internal static class Daemon
     }
 
     public static JobQueue.Response Jobs(string action, CancellationToken token, string? id = null,
-        string? selection = null, Search.Filter? filter = null, string[]? fields = null)
+        string? selection = null, Search.Filter? filter = null, string[]? fields = null, Versions.Query? inventory = null)
     {
         if (!Supported) throw new Unavailable();
         var request = new Request(Build, action, selection == null ? null : Profiles.Location(selection),
-            selection != null && !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), filter, Fields: fields, Id: id);
+            selection != null && !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), filter, Fields: fields, Id: id, Inventory: inventory);
         Reply reply;
-        try { reply = Exchange(request, action == "submit", token); }
+        try { reply = Exchange(request, action is "submit" or "inventory", token); }
         catch (Exception) { throw new Unavailable(); }
         if (!reply.Running)
             return action == "list" ? new(Items: []) : new(Error: "not_found");
@@ -307,6 +307,17 @@ internal static class Daemon
 
         if (request.Action is "list" or "job-status" or "cancel" or "result")
             return new Reply(true, Jobs: jobs.Read(request.Action, request.Id));
+        if (request.Action is "submit" or "inventory" && request.Inventory is { } query)
+        {
+            if (request.Action == "submit")
+                return new Reply(true, Jobs: jobs.Submit((token, progress) =>
+                {
+                    var result = Versions.Execute(query, ReadProfile(request), background, token, progress);
+                    return result.Data ?? throw new JobQueue.SearchFailure(result.Error!);
+                }));
+            try { return new Reply(true, Jobs: Versions.Execute(query, ReadProfile(request), mounts, default, _ => { })); }
+            catch (Exception) { return new Reply(true, Jobs: new(Error: "mount_failed")); }
+        }
         if (request.Action == "submit" && request.Filter is { Offset: >= 0, Size: >= 1 and <= 100 } filter &&
             request.Fields is { Length: >= 1 } fields && fields.All(f => f is "id" or "path" or "kind"))
         {
