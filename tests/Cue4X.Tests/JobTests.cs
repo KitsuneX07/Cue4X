@@ -1,10 +1,146 @@
+using CUE4Parse.Compression;
+using CUE4Parse.FileProvider.Objects;
+using CUE4Parse.FileProvider.Vfs;
+using CUE4Parse.UE4.Assets.Objects;
+using CUE4Parse.UE4.Pak.Objects;
+using CUE4Parse.UE4.Versions;
+using CUE4Parse.UE4.VirtualFileSystem;
 using Cue4X.Cli;
+using Cue4X.Core;
 using Xunit;
 
 namespace Cue4X.Tests;
 
 public sealed class JobTests(CliHost host) : CliTestBase(host)
 {
+    [Fact]
+    public void BatchCancellationRetainsDependencyReceiptsAndStopsRemainingItems()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var root = directory.CreateSubdirectory("data");
+        var output = Path.Combine(directory.FullName, "out");
+        try
+        {
+            var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+            foreach (var file in new[] { "materials/Instances.pak", "materials/Swatch.pak", "meshes/Bound.pak" })
+                File.Copy(Path.Combine(fixtures, file), Path.Combine(root.FullName, Path.GetFileName(file)));
+            var settings = new LocalProfile(root.FullName, "GAME_UE4_27", new VersionContainer(EGame.GAME_UE4_27), null, null);
+            using var mount = GameMount.Open(settings);
+            var initial = new ResourceIndex(mount);
+            ResourceId Entry(string name, int slot) => initial.Entries.Single(entry =>
+                entry.Id.Path.EndsWith("/" + name + ".uasset", StringComparison.Ordinal)).Id.Object(slot);
+            var bound = Entry("Bound", 0).ToString();
+            var similar = Entry("Similar", 0);
+            var instances = Entry("Instances", 1);
+
+            // Existing files in the in-flight and not-started destinations must survive.
+            string Keep(ResourceId id)
+            {
+                var folder = Path.Combine(output, id.Path.Replace('/', Path.DirectorySeparatorChar), id.Slot!.Value.ToString());
+                Directory.CreateDirectory(folder);
+                var file = Path.Combine(folder, "keep.txt");
+                File.WriteAllText(file, "keep");
+                return file;
+            }
+            var existingInFlight = Keep(similar);
+            var existingNotStarted = Keep(instances);
+
+            using var queue = new JobQueue();
+            using var gate = new ManualResetEventSlim();
+            JobQueue.Status? job = null;
+            var original = mount.Provider.Files[similar.Path];
+            var hook = new CancelingFile(new HookVfs(mount.Provider.Versions,
+                (original as VfsEntry)?.Vfs.Name ?? "hook", 1000), original,
+                () => queue.Read("cancel", job!.Id));
+            mount.Provider.Files.AddFiles(new Dictionary<string, GameFile> { [similar.Path] = hook }, readOrder: 1000);
+            var index = new ResourceIndex(mount);
+            var query = new Export.Query([bound, similar.ToString(), instances.ToString()], output, false,
+                "usda", null, Batch: true, Lod: "all", Materials: true);
+            job = queue.Submit((token, progress) =>
+            {
+                gate.Wait(TimeSpan.FromSeconds(5));
+                var result = query.Run(settings, mount, () => index, token, progress);
+                if (result.Error != null) throw new JobQueue.SearchFailure(result.Error);
+                return new JobQueue.Result(Receipts: result.Items);
+            }).Job!;
+            gate.Set();
+            Assert.True(SpinWait.SpinUntil(() => queue.Read("status", job.Id).Job!.State is not ("queued" or "running"),
+                TimeSpan.FromSeconds(10)));
+
+            var status = queue.Read("status", job.Id).Job!;
+            Assert.Equal("canceled", status.State);
+            Assert.Equal(1, status.Succeeded);
+            Assert.Equal(1, status.Failed);
+            var result = queue.Read("result", job.Id);
+            Assert.Equal("job_canceled", result.Error);
+            var receipts = result.Data!.Receipts!;
+            Assert.Equal(2, receipts.Length);
+            Assert.Equal(bound, receipts[0].Id);
+            Assert.True(receipts[0].Written);
+            var members = receipts[0].Artifacts!;
+            Assert.Equal(4, members.Length);
+            Assert.Equal("primary", members[0].Role);
+            Assert.Equal(new[] { "lod", "material", "texture" }, members.Skip(1).Select(item => item.Role).OrderBy(item => item, StringComparer.Ordinal).ToArray());
+            foreach (var member in members)
+            {
+                Assert.StartsWith(output, member.Path);
+                var bytes = File.ReadAllBytes(member.Path);
+                Assert.Equal(member.Bytes, bytes.LongLength);
+                if (member.Role == "texture")
+                    Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, bytes[..4]);
+                else Assert.StartsWith("#usda 1.0", System.Text.Encoding.UTF8.GetString(bytes));
+            }
+            var material = members.Single(item => item.Role == "material");
+            var texture = members.Single(item => item.Role == "texture");
+            Assert.Contains("@" + Path.GetFileName(material.Path) + "@", File.ReadAllText(members[0].Path));
+            Assert.Contains("@" + Path.GetFileName(texture.Path) + "@", File.ReadAllText(material.Path));
+            Assert.Equal(similar.ToString(), receipts[1].Id);
+            Assert.False(receipts[1].Written);
+            Assert.Equal("canceled", receipts[1].Code);
+            Assert.Null(receipts[1].Artifacts);
+            Assert.DoesNotContain(receipts, receipt => receipt.Id == instances.ToString());
+            Assert.Equal([existingInFlight], Directory.GetFiles(Path.GetDirectoryName(existingInFlight)!));
+            Assert.Equal("keep", File.ReadAllText(existingInFlight));
+            Assert.Equal([existingNotStarted], Directory.GetFiles(Path.GetDirectoryName(existingNotStarted)!));
+            Assert.Equal("keep", File.ReadAllText(existingNotStarted));
+            Assert.Equal(members.Select(item => item.Path).Append(existingInFlight).Append(existingNotStarted)
+                .OrderBy(path => path, StringComparer.Ordinal).ToArray(),
+                Directory.GetFiles(output, "*", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.Ordinal).ToArray());
+        }
+        finally { directory.Delete(true); }
+    }
+
+    private sealed class HookVfs(VersionContainer versions, string name, long readOrder) : IVfsReader
+    {
+        public string Path => name;
+        public string Name => name;
+        public long ReadOrder => readOrder;
+        public IReadOnlyDictionary<string, GameFile> Files { get; } = new Dictionary<string, GameFile>();
+        public int FileCount => 0;
+        public string MountPoint => "/";
+        public bool HasDirectoryIndex => true;
+        public bool IsConcurrent { get; set; }
+        public VersionContainer Versions { get; set; } = versions;
+        public EGame Game { get; set; } = versions.Game;
+        public FPackageFileVersion Ver { get; set; } = versions.Ver;
+        public void Mount(StringComparer pathComparer) { }
+        public void MountTo(FileProviderDictionary files, StringComparer pathComparer, EventHandler<int>? vfsMounted = null) { }
+        public byte[] Extract(VfsEntry entry, FByteBulkDataHeader? header = null) => throw new NotSupportedException();
+        public void Dispose() { }
+    }
+
+    private sealed class CancelingFile(IVfsReader vfs, GameFile inner, Action canceled) : FPakEntry(vfs, inner.Path)
+    {
+        public override bool IsEncrypted => false;
+        public override CompressionMethod CompressionMethod => CompressionMethod.None;
+        public override byte[] Read(FByteBulkDataHeader? header = null)
+        {
+            var bytes = inner.Read(header);
+            canceled();
+            return bytes;
+        }
+    }
+
     [Fact]
     public async Task CanceledExportRetainsPublishedReceipts()
     {
