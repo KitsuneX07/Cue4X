@@ -44,7 +44,7 @@ internal static class Discovery
             }),
             options = task.Options.Select(o => new
             {
-                o.Name, o.Description, o.Required, type = o.ValueType == typeof(bool) ? "boolean" : o.ValueType == typeof(int) ? "integer" : "string",
+                o.Name, o.Description, o.Required, type = o.ValueType == typeof(bool) ? "boolean" : (o.ValueType == typeof(int) || o.ValueType == typeof(int?)) ? "integer" : "string",
                 @default = o.HasDefaultValue ? o.GetDefaultValue() : null
             }),
             fields = Array.Empty<string>(),
