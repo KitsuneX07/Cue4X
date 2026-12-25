@@ -1,5 +1,8 @@
 using System.Text.Json;
 using Cue4X.Core;
+using CUE4Parse.FileProvider;
+using CUE4Parse.UE4.Assets.Exports.Sound;
+using CUE4Parse.UE4.Versions;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using Xunit;
@@ -8,6 +11,48 @@ namespace Cue4X.Tests;
 
 public partial class CliTests
 {
+    [Theory]
+    [InlineData("UE5_8")]
+    [InlineData("UE6_0")]
+    public void StreamedWaveMatchesSourceThroughEndAndAcrossChunkBoundary(string version)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var root = directory.CreateSubdirectory("data");
+            var fixtures = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+                "../../../../../external/CUE4Parse/CUE4Parse.Tests/Fixtures", version));
+            var tagged = Path.Combine(fixtures, "IoStore", "Tagged");
+            foreach (var file in Directory.GetFiles(tagged, "global.u*").Concat(
+                Directory.GetFiles(Path.Combine(tagged, "Uncompressed"), "*.u*")))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+
+            using var provider = new DefaultFileProvider(root, SearchOption.TopDirectoryOnly,
+                new VersionContainer(Enum.Parse<EGame>("GAME_" + version)));
+            provider.Initialize();
+            provider.Mount();
+            var entry = provider.Files.Keys.Single(path => path.EndsWith("/SW_Streaming.uasset"));
+            var wave = Assert.IsType<USoundWave>(provider.LoadPackage(entry).GetExport(0));
+            var chunks = Assert.IsType<FStreamedAudioPlatformData>(wave.RunningPlatformData).Chunks;
+            var source = File.ReadAllBytes(Path.Combine(fixtures, "SourceAudio", "streaming.wav"));
+            var pcm = source.AsSpan(source.Length - 132300 * 2);
+            foreach (var format in new[] { "audio", "wav" })
+            {
+                var full = AudioExport.Extract(wave, format);
+                var offset = full.AsSpan().IndexOf("data"u8) + 8;
+                Assert.True(full.AsSpan(offset).SequenceEqual(pcm));
+            }
+            var clip = AudioExport.Extract(wave, "wav", 5999);
+            Assert.True(clip.AsSpan(44).SequenceEqual(pcm[..(132277 * 2)]));
+            Assert.True(chunks.Length > 1 && chunks[0].AudioDataSize < clip.Length);
+            chunks[^1] = null!;
+            Assert.Throws<InvalidDataException>(() => AudioExport.Extract(wave, "audio"));
+            chunks[^1] = chunks[0];
+            Assert.Throws<InvalidDataException>(() => AudioExport.Extract(wave, "wav", 1000));
+        }
+        finally { directory.Delete(true); }
+    }
+
     [Fact]
     public void PreviewRoundsDownToWholeStereoFrames()
     {

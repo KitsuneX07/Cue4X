@@ -14,7 +14,23 @@ internal static class AudioExport
 
     internal static byte[] Extract(USoundWave wave, string format, int? durationMs = null)
     {
-        if (wave.bStreaming || wave.CompressedFormatData?.Formats.Count > 1)
+        if (wave.bStreaming)
+        {
+            var platform = wave.RunningPlatformData ?? throw new InvalidDataException();
+            if (platform.NumChunks <= 0 || platform.Chunks.Length != platform.NumChunks)
+                throw new InvalidDataException();
+            if (platform.Chunks.Sum(chunk => (long?)chunk?.AudioDataSize) > int.MaxValue)
+                throw new InvalidDataException();
+            foreach (var chunk in platform.Chunks)
+            {
+                if (chunk == null || chunk.AudioDataSize <= 0 || chunk.AudioDataSize > chunk.DataSize ||
+                    chunk.BulkData.Data is not { } bytes || bytes.Length < chunk.AudioDataSize)
+                    throw new InvalidDataException();
+            }
+            if (!platform.Chunks[0].BulkData.Data.AsSpan().StartsWith("RIFF"u8))
+                throw new NotSupportedException();
+        }
+        else if (wave.CompressedFormatData?.Formats.Count > 1)
             throw new NotSupportedException();
         wave.Decode(false, out var codec, out var data);
         return Convert(data ?? throw new InvalidDataException(), format, durationMs, codec.Split('_')[0].ToLowerInvariant());
