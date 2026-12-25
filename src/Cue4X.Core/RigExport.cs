@@ -34,6 +34,7 @@ internal static class RigExport
         if (obj is USkeleton skeleton && format is "pskx" or "uemodel")
         {
             using var dto = new SkeletonDto(skeleton, options);
+            if (options.SocketFormat == ESocketFormat.Socket) MeshExport.ValidateSockets(dto, format);
             if (dto.Bones.Length == 0) throw new SelectionError("decode_failed");
             IMeshExportFormat writer = format == "pskx" ? new ActorXMeshFormat() : new UEFormatMeshFormat();
             return writer.BuildSkeleton(obj.Name, obj.GetPathName(), options, dto).Single().Data;

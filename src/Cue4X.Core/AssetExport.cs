@@ -19,7 +19,7 @@ public sealed record Artifact(string Id, bool Written, string? Path = null, long
 public static class AssetExport
 {
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null)
+        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false)
     {
         var textureFormat = format switch
         {
@@ -33,6 +33,7 @@ public static class AssetExport
         };
         if (!ValidMip(format, mip)) throw new SelectionError("invalid_argument");
         var mesh = format is "glb" or "psk" or "pskx" or "uemodel" or "usda";
+        if (sockets && format is not ("psk" or "pskx" or "uemodel" or "usda")) throw new SelectionError("invalid_argument");
         if (lod != null && (!mesh || lod != "all" && !uint.TryParse(lod, System.Globalization.NumberStyles.None, null, out _)))
             throw new SelectionError("invalid_argument");
         if (quality.HasValue && (format is not ("jpeg" or "webp") || quality is < 1 or > 100))
@@ -95,7 +96,9 @@ public static class AssetExport
             plans.Add((id, package, slot, selection.File, path));
         }
 
-        var options = new ExportOptions(texturePlatform: profile.Versions.Platform,
+        var socketFormat = sockets ? ESocketFormat.Socket : ESocketFormat.None;
+        var options = new ExportOptions(socketFormat: sockets ? ESocketFormat.Socket : ESocketFormat.Bone,
+            texturePlatform: profile.Versions.Platform,
             animatedTextureFormat: format == "gif" ? EAnimatedTextureFormat.Gif : EAnimatedTextureFormat.Auto,
             textureFormat: textureFormat ?? ETextureFormat.Png, textureQuality: quality ?? 100, exportHdrTexturesAsHdr: false);
         if (textureFormat.HasValue)
@@ -134,6 +137,8 @@ public static class AssetExport
                     if (mesh || format is "abc" or "psa" or "ueanim" or "uepose")
                     {
                         var obj = Inspection.Decode(plan.Package, plan.Slot);
+                        if (sockets && obj.ExportType is not ("StaticMesh" or "SkeletalMesh" or "Skeleton"))
+                            throw new SelectionError("invalid_argument");
                         if (format == "usda" && obj is UWorld or UBlueprintGeneratedClass)
                         {
                             if (lod != null) throw new SelectionError("invalid_argument");
@@ -154,7 +159,7 @@ public static class AssetExport
                             bytes = RigExport.Encode(obj, format, options);
                         }
                         else
-                            return MeshExport.Write(plan.Id, obj, profile.Versions.Platform, format, lod,
+                            return MeshExport.Write(plan.Id, obj, profile.Versions.Platform, format, lod, socketFormat,
                                 plan.Path, directory, profile.Root, overwrite, paths, token);
                     }
                     else

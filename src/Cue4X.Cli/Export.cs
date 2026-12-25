@@ -10,7 +10,7 @@ internal static class Export
     internal sealed record Result(Artifact[]? Items = null, string? Error = null);
 
     internal sealed record Query(string[] Ids, string Directory, bool Overwrite, string Format, int? Quality,
-        string? Folder = null, bool Batch = false, bool Flat = false, string? Lod = null, string? Mip = null)
+        string? Folder = null, bool Batch = false, bool Flat = false, string? Lod = null, string? Mip = null, bool Sockets = false)
     {
         public Result Run(LocalProfile profile, GameMount mount, Func<ResourceIndex> index,
             CancellationToken token = default, Action<int>? progress = null)
@@ -20,7 +20,7 @@ internal static class Export
                 if (mount.Info.Partial) return new(Error: "mount_failed");
                 if (!Path.IsPathFullyQualified(Directory)) return new(Error: "invalid_argument");
                 var resources = index();
-                if (!Batch) return new(AssetExport.Write(profile, mount, resources, Ids, Directory, Overwrite, Format, Quality, token, lod: Lod, mip: Mip));
+                if (!Batch) return new(AssetExport.Write(profile, mount, resources, Ids, Directory, Overwrite, Format, Quality, token, lod: Lod, mip: Mip, sockets: Sockets));
                 var values = Ids;
                 if (Folder != null)
                 {
@@ -50,7 +50,7 @@ internal static class Export
                         var destination = Flat ? Directory : Path.Combine(Directory, path).Replace('/', Path.DirectorySeparatorChar);
                         if (!Flat && resource.Slot is int slot)
                             destination = Path.Combine(destination, slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                        receipts.Add(AssetExport.Write(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, paths, Lod, Mip).Single());
+                        receipts.Add(AssetExport.Write(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, paths, Lod, Mip, Sockets).Single());
                     }
                     catch (SelectionError error) { receipts.Add(new(value, false, Code: error.Code)); }
                     catch (Exception) { receipts.Add(new(value, false, Code: "io_error")); }
@@ -71,6 +71,7 @@ internal static class Export
         var ids = new Argument<string[]>("id") { Arity = new ArgumentArity(0, 20), Description = "1–20 package or file IDs from search for raw, package IDs for metadata, package or object IDs for embedded or JSON, standalone document IDs for JSON, object IDs from inspect for meshes, textures or audio, or standalone audio or image file IDs from search." };
         var format = new Option<string>("--format") { Required = true, Description = "media (AFS2 AWB or ACB with embedded or directory-matched sibling AWB as plaintext ADX, plaintext FMOD BANK/FSB5 PCM16 as headerless .pcm or standalone Wwise BNK/PCK indexed bytes as .wem, no event resolution), embedded (original HDA, SWF, SvgAsset SVG or Wwise payloads from a package or object, no decoding), material (MaterialInstanceConstant global scalar/vector/texture overrides through instance parents), material-png (also referenced Texture2D PNGs), uepose (additive PoseAsset), abc (GroomAsset strands and guides), psa, ueanim or usda (AnimSequence, AnimMontage or AnimComposite, no --lod, with raw or UE-compressed tracks and Skeleton), pskx (Skeleton or StaticMesh), psk (SkeletalMesh up to 65536 vertices), uemodel (Skeleton or either mesh), usda (also World persistent level with StaticMeshActor roots or Landscape proxies or BlueprintGeneratedClass with static mesh default root, no --lod), glb or usda (StaticMesh or SkeletalMesh), Landscape proxies and LandscapeComponent (glb, usda, pskx or uemodel), metadata (legacy or IoStore package summary, imports and exports as JSON), json (package or object properties and tables, explicit standalone JSON, locres, locmeta, AssetRegistry.bin v6 or BinaryConfig.ini IDs), raw (mounted files with available package companions), png or webp for PaperSprite, animated png (APNG), webp or gif for PaperFlipbook, png, jpeg (.jpg, drops alpha), webp (100 lossless), tga (32-bit RLE) for PNG/JPG/JPEG/BMP/SVG file IDs (no --mip), Texture2D, Texture2DArray or TextureCube, audio (original .audio payload), wav (PCM16 WAV). Mono/stereo SoundWave or standalone tracks. PCM16 WAV, Ogg Vorbis, WEM, BINKA, OPUS, FLAC, AT9, XVAG via vgmstream, RADA via radadec and built-in HCA/ADX." };
         var mip = new Option<string>("--mip") { Description = "Texture2D, Texture2DArray (all slices), TextureCube (panorama). Stored mip index or all available levels in order, default first available. Virtual Texture2D and UDIM require modern single-layer complete tiles matching mip dimensions (no partial tails)." };
+        var sockets = new Option<bool>("--sockets") { Description = "Include available mesh sockets in PSK, PSKX, USDA or skinned UEModel, or Skeleton sockets in PSKX or UEModel." };
         var lod = new Option<string>("--lod") { Description = "Mesh source index (0-based) or all, default highest available. One file per LOD, no material dependencies." };
         var quality = new Option<int?>("--quality") { Description = "JPEG or WebP only, 1–100 (default 100). JPEG is lossy. WebP below 100 is lossy and preserves alpha." };
         var output = new Option<string>("--output") { Required = true, Description = "Destination directory relative to caller or absolute." };
@@ -95,6 +96,7 @@ internal static class Export
         command.Add(background);
         command.Add(ids);
         command.Add(format);
+        command.Add(sockets);
         command.Add(lod);
         command.Add(mip);
         command.Add(quality);
@@ -109,6 +111,9 @@ internal static class Export
             var mipSelection = p.GetValue(mip);
             if (!AssetExport.ValidMip(target!, mipSelection))
                 return Output.Invalid("Use --mip INDEX or all with png, jpeg, webp or tga.");
+            var includeSockets = p.GetValue(sockets);
+            if (includeSockets && target is not ("psk" or "pskx" or "uemodel" or "usda"))
+                return Output.Invalid("Use --sockets with psk, pskx, uemodel or usda.");
             var meshLod = p.GetValue(lod);
             if (meshLod != null && (target is not ("glb" or "psk" or "pskx" or "uemodel" or "usda") ||
                 meshLod != "all" && !uint.TryParse(meshLod, System.Globalization.NumberStyles.None, null, out _)))
@@ -161,7 +166,7 @@ internal static class Export
             var settings = Profiles.Read(selection);
             try
             {
-                var query = new Query(values, directory, p.GetValue(overwrite), target, level, scope, file != null || scope != null || p.GetValue(background), file == null && scope == null, meshLod, mipSelection);
+                var query = new Query(values, directory, p.GetValue(overwrite), target, level, scope, file != null || scope != null || p.GetValue(background), file == null && scope == null, meshLod, mipSelection, includeSockets);
                 if (p.GetValue(background))
                     return Jobs.Call(() => Daemon.Jobs("submit", cancellation, selection: selection, export: query));
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, export: query).Export!;

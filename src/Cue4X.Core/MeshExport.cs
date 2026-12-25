@@ -28,11 +28,31 @@ internal static class MeshExport
         return data;
     }
 
-    internal static Artifact Write(string id, UObject obj, ETexturePlatform platform, string format, string? lod,
+    internal static void ValidateSockets<T>(MeshDto<T> dto, string format) where T : struct, IMeshVertex
+    {
+        // The writers skip unresolved entries and merge mesh and skeleton lists verbatim.
+        if (dto.Sockets == null) return;
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var reference in dto.Sockets)
+        {
+            var (name, bone) = reference.Load() switch
+            {
+                UStaticMeshSocket socket when dto is StaticMeshDto => (socket.SocketName.Text, ""),
+                USkeletalMeshSocket socket when dto is SkeletonDto => (socket.SocketName.Text, socket.BoneName.Text),
+                _ => throw new SelectionError("decode_failed")
+            };
+            if (!names.Add(name)) throw new SelectionError("unsupported");
+            if (format is "psk" or "pskx" && (System.Text.Encoding.UTF8.GetByteCount(name) > 64 ||
+                System.Text.Encoding.UTF8.GetByteCount(bone) > 64))
+                throw new SelectionError("unsupported");
+        }
+    }
+
+    internal static Artifact Write(string id, UObject obj, ETexturePlatform platform, string format, string? lod, ESocketFormat socketFormat,
         string path, string directory, string root, bool overwrite, HashSet<string> paths, CancellationToken token)
     {
         var options = new ExportOptions(meshQuality: lod == null ? EMeshQuality.Highest : EMeshQuality.All,
-            texturePlatform: platform, exportMaterials: false, exportMorphTargets: false, socketFormat: ESocketFormat.None);
+            texturePlatform: platform, exportMaterials: false, exportMorphTargets: false, socketFormat: socketFormat);
         if (obj is ALandscapeProxy or ULandscapeComponent)
         {
             using var terrain = obj is ALandscapeProxy actor
@@ -44,11 +64,14 @@ internal static class MeshExport
         }
         if (obj is UStaticMesh { ExportType: "StaticMesh" } mesh)
         {
+            if (options.ExportSockets && format == "uemodel") throw new SelectionError("unsupported");
             using var dto = new StaticMeshDto(mesh, options);
             return Export(dto, writer => writer.BuildStaticMesh(mesh.Name, mesh.GetPathName(), options, dto));
         }
         if (obj is USkeletalMesh { ExportType: "SkeletalMesh" } rig)
         {
+            if (options.ExportSockets && !rig.Skeleton.IsNull && !rig.Skeleton.TryLoad<CUE4Parse.UE4.Assets.Exports.Animation.USkeleton>(out _))
+                throw new SelectionError("missing_skeleton");
             using var dto = new SkeletalMeshDto(rig, options);
             return Export(dto, writer => writer.BuildSkeletalMesh(rig.Name, rig.GetPathName(), options, dto));
         }
@@ -57,6 +80,7 @@ internal static class MeshExport
         Artifact Export<T>(MeshDto<T> dto, Func<IMeshExportFormat, IReadOnlyList<ExportFile>> build)
             where T : struct, IMeshVertex
         {
+            ValidateSockets(dto, format);
             if (dto.LODs.Count == 0) throw new SelectionError("decode_failed");
             if (dto.LODs.Any(level => level.IsNanite)) throw new SelectionError("unsupported");
             var selected = dto.LODs.ToArray();
