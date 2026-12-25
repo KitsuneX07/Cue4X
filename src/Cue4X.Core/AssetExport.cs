@@ -22,7 +22,7 @@ public static class AssetExport
     {
         var textureFormat = format switch
         {
-            "png" => ETextureFormat.Png,
+            "png" or "gif" => ETextureFormat.Png,
             "jpeg" => ETextureFormat.Jpeg,
             "webp" => ETextureFormat.Webp,
             "tga" => ETextureFormat.Tga,
@@ -91,6 +91,7 @@ public static class AssetExport
         }
 
         var options = new ExportOptions(texturePlatform: profile.Versions.Platform,
+            animatedTextureFormat: format == "gif" ? EAnimatedTextureFormat.Gif : EAnimatedTextureFormat.Auto,
             textureFormat: textureFormat ?? ETextureFormat.Png, textureQuality: quality ?? 100, exportHdrTexturesAsHdr: false);
         if (textureFormat.HasValue)
         {

@@ -1,3 +1,5 @@
+using CUE4Parse.UE4.Assets.Exports.Paper2D;
+using CUE4Parse_Conversion.Textures.Paper2D;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse_Conversion.Options;
@@ -19,7 +21,15 @@ internal static class TextureExport
         try
         {
             var obj = Inspection.Decode(package, slot);
-            if (obj is not UTexture source || source is not (UTexture2D or UTexture2DArray or UTextureCube)
+            if (obj is UPaperSprite or UPaperFlipbook)
+            {
+                if (mip != null || extension is not ("png" or "webp" or "gif") ||
+                    obj is UPaperSprite && extension == "gif") return () => Failed("unsupported");
+                if (!paths.Add(path) || AssetExport.Linked(path)) throw new SelectionError("invalid_argument");
+                return () => RawExport.Publish(id, [new RawExport.Output(path, () => Paper(obj))],
+                    directory, root, overwrite, token);
+            }
+            if (extension == "gif" || obj is not UTexture source || source is not (UTexture2D or UTexture2DArray or UTextureCube)
                 || source.ExportType is not ("Texture2D" or "Texture2DArray" or "TextureCube")
                 || source.PlatformData.VTData != null)
                 return () => Failed("unsupported");
@@ -64,6 +74,58 @@ internal static class TextureExport
             target.Slice != null ? "slice" : texture is UTextureCube ? "panorama" : "mip",
             target.Level, target.Slice)).ToArray();
         return () => RawExport.Publish(id, members, directory, root, overwrite, token);
+
+        byte[] Paper(CUE4Parse.UE4.Assets.Exports.UObject obj)
+        {
+            try
+            {
+                if (obj is UPaperSprite sprite)
+                {
+                    Validate(sprite);
+                    var image = sprite.Decode(options, cancellationToken: token) ?? throw new SelectionError("decode_failed");
+                    return image.Encode(options, out _);
+                }
+
+                var book = (UPaperFlipbook)obj;
+                var fps = book.FramesPerSecond;
+                if (!float.IsFinite(fps) || fps <= 0 || book.KeyFrames.Length < 2)
+                    throw new SelectionError("decode_failed");
+                var limit = extension switch { "gif" => 100, "webp" => 1000, _ => 65535 };
+                long ticks = 0;
+                foreach (var frame in book.KeyFrames)
+                {
+                    ticks += frame.FrameRun;
+                    var duration = frame.FrameRun / (double)fps;
+                    if (ticks > int.MaxValue || duration < 1d / limit ||
+                        duration > (extension == "gif" ? 655.35 : extension == "webp" ? 16777.215 : 65535))
+                        throw new SelectionError("decode_failed");
+                    Validate(frame.LoadSprite() ?? throw new SelectionError("decode_failed"));
+                }
+                var animation = book.Decode(options, cancellationToken: token);
+                if (animation == null || animation.Frames.Any(f => f.Texture == null) ||
+                    animation.Width <= 0 || animation.Height <= 0 ||
+                    (long)animation.Width * animation.Height > 67108864 / animation.Frames.Count)
+                    throw new SelectionError("decode_failed");
+                return animation.Encode(options, out _, token);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) { throw new SelectionError("decode_failed"); }
+        }
+
+        static void Validate(UPaperSprite sprite)
+        {
+            var sheet = sprite.BakedSourceTexture?.Load<UTexture2D>();
+            var uv = sprite.BakedSourceUV;
+            var size = sprite.BakedSourceDimension;
+            var width = sheet?.ImportedSize.X > 0 ? sheet.ImportedSize.X : sheet?.PlatformData.SizeX ?? 0;
+            var height = sheet?.ImportedSize.Y > 0 ? sheet.ImportedSize.Y : sheet?.PlatformData.SizeY ?? 0;
+            if (sheet == null || sheet.PlatformData.VTData != null ||
+                sheet.PlatformData.SizeX <= 0 || sheet.PlatformData.SizeY <= 0 ||
+                (long)sheet.PlatformData.SizeX * sheet.PlatformData.SizeY > 67108864 ||
+                !(uv.X >= 0 && uv.Y >= 0 && size.X >= 1 && size.Y >= 1 &&
+                uv.X + size.X <= width && uv.Y + size.Y <= height))
+                throw new SelectionError("decode_failed");
+        }
 
         byte[] Encode(Target target)
         {
