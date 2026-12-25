@@ -39,13 +39,14 @@ public sealed class ResourceSearch
         matches = regex.IsMatch;
     }
 
-    public IEnumerable<SearchRow> Find(ResourceIndex index)
+    public IEnumerable<SearchRow> Find(ResourceIndex index, CancellationToken cancellation = default)
     {
         var directories = new SortedSet<string>(StringComparer.Ordinal);
         if (kind is "directory" or "all" && extension == null)
         {
             foreach (var entry in index.Entries)
             {
+                cancellation.ThrowIfCancellationRequested();
                 var path = entry.Id.Path;
                 if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
                 for (var end = path.IndexOf('/', prefix.Length); end >= 0; end = path.IndexOf('/', end + 1))
@@ -60,6 +61,7 @@ public sealed class ResourceSearch
         var more = folders.MoveNext();
         foreach (var entry in index.Entries)
         {
+            cancellation.ThrowIfCancellationRequested();
             var id = entry.Id;
             while (more && string.CompareOrdinal(folders.Current, id.Path) <= 0)
             {

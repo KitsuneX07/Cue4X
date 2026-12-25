@@ -1,0 +1,152 @@
+using System.Text.Json;
+using Cue4X.Core;
+
+namespace Cue4X.Cli;
+
+internal sealed class JobQueue : IDisposable
+{
+    internal sealed class SearchFailure(string code) : Exception { public string Code => code; }
+    internal sealed record Status(string Id, string State, int Succeeded, int Failed, string? Error);
+    internal sealed record Result(MountInfo Info, Search.Page Page, string[] Fields, string Key, int Offset, int Size);
+    internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null);
+
+    private sealed class Job
+    {
+        public Status Status = new(Guid.NewGuid().ToString("N"), "queued", 0, 0, null);
+        public readonly CancellationTokenSource Stop = new();
+        public Result? Data;
+        public long Finished;
+    }
+
+    private readonly Queue<(Job Job, Func<CancellationToken, Result> Run)> pending = new();
+    private readonly List<Job> history = [];
+    private Job? running;
+    private Task worker = Task.CompletedTask;
+    private readonly Func<long> milliseconds;
+    private long lastFinish;
+
+    public JobQueue(Func<long>? clock = null)
+    {
+        milliseconds = clock ?? (() => Environment.TickCount64);
+        lastFinish = milliseconds();
+    }
+
+    public TimeSpan Idle(TimeSpan elapsed)
+    {
+        lock (pending)
+            return running != null ? TimeSpan.Zero :
+                TimeSpan.FromMilliseconds(Math.Min(elapsed.TotalMilliseconds, milliseconds() - lastFinish));
+    }
+
+    public Response Submit(Func<CancellationToken, Result> run)
+    {
+        lock (pending)
+        {
+            Trim();
+            if (pending.Count >= 8)
+                return new(Error: "queue_full");
+            var job = new Job();
+            history.Insert(0, job);
+            pending.Enqueue((job, run));
+            StartNext();
+            return new(job.Status);
+        }
+    }
+
+    private void StartNext()
+    {
+        if (running != null || !pending.TryDequeue(out var work)) return;
+        running = work.Job;
+        running.Status = running.Status with { State = "running" };
+        worker = Task.Run(() =>
+        {
+            Result? data = null;
+            string? error = null;
+            try
+            {
+                data = work.Run(work.Job.Stop.Token);
+                if (JsonSerializer.SerializeToUtf8Bytes(data).Length > 8 * 1024 * 1024)
+                    error = "result_too_large";
+            }
+            catch (SearchFailure failure) { error = failure.Code; }
+            catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { error = "invalid_argument"; }
+            catch (Exception) { error = "mount_failed"; }
+
+            lock (pending)
+            {
+                var job = work.Job;
+                if (job.Stop.IsCancellationRequested)
+                    Finish(job, "canceled");
+                else if (error != null)
+                    Finish(job, "failed", error);
+                else
+                {
+                    job.Data = data;
+                    Finish(job, "completed");
+                }
+                running = null;
+                StartNext();
+            }
+        });
+    }
+
+    private void Finish(Job job, string state, string? error = null)
+    {
+        job.Status = new(job.Status.Id, state, state == "completed" ? 1 : 0, error == null ? 0 : 1, error);
+        job.Stop.Dispose();
+        job.Finished = lastFinish = milliseconds();
+        Trim();
+    }
+
+    private void Trim()
+    {
+        var finished = history.Where(j => j.Status.State is "completed" or "failed" or "canceled")
+            .OrderByDescending(j => j.Finished).ToArray();
+        foreach (var job in finished.Where((j, i) => i >= 16 || milliseconds() - j.Finished >= TimeSpan.FromMinutes(5).TotalMilliseconds))
+            history.Remove(job);
+    }
+
+    public Response Read(string action, string? id)
+    {
+        lock (pending)
+        {
+            Trim();
+            if (action == "list") return new(Items: history.Select(j => j.Status).ToArray());
+            var job = history.Find(j => j.Status.Id == id);
+            if (job == null) return new(Error: "not_found");
+            if (action == "cancel")
+            {
+                if (job == running)
+                    job.Stop.Cancel();
+                else if (job.Status.State == "queued")
+                {
+                    foreach (var item in pending.ToArray())
+                    {
+                        pending.Dequeue();
+                        if (item.Job != job) pending.Enqueue(item);
+                    }
+                    Finish(job, "canceled");
+                }
+            }
+            if (action != "result") return new(job.Status);
+            return new(Data: job.Data, Error: job.Status.State switch
+            {
+                "completed" => null,
+                "failed" => job.Status.Error,
+                "canceled" => "job_canceled",
+                _ => "job_pending"
+            });
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (pending)
+        {
+            foreach (var item in pending) item.Job.Stop.Dispose();
+            pending.Clear();
+            running?.Stop.Cancel();
+        }
+        worker.GetAwaiter().GetResult();
+    }
+}

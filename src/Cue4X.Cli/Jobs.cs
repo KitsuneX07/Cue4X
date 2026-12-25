@@ -1,0 +1,98 @@
+using System.CommandLine;
+
+namespace Cue4X.Cli;
+
+internal static class Jobs
+{
+    internal static readonly object Shape = new
+    {
+        id = "string", state = "queued|running|completed|failed|canceled",
+        succeeded = "integer (pages)", failed = "integer (attempts)", error = "string|null"
+    };
+
+    public static Command Create()
+    {
+        var group = new Command("jobs", "Manage daemon search pages.");
+        foreach (var action in new[] { "list", "status", "cancel", "result" })
+        {
+            var id = new Argument<string>("id") { Description = "Job ID from search --async." };
+            var (limit, cursor) = Paging.Options();
+            var command = new CliCommand(action, action switch
+            {
+                "list" => "List retained searches newest first.",
+                "status" => "Read state and page counts.",
+                "cancel" => "Request cancellation and check status until terminal.",
+                _ => "Read a snapshot. Use resultNext here and next with search."
+            }, $"cue4x jobs {action}" + (action == "list" ? "" : " <id>"), action switch
+            {
+                "list" => new { items = new[] { Shape } },
+                "result" => new
+                {
+                    items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory" } },
+                    next = "string|null", resultNext = "string|null",
+                    partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", conflicts = "integer" }
+                },
+                _ => Shape
+            })
+            {
+                Cost = "Reads daemon memory. Jobs expire after five minutes or daemon exit.",
+                Recovery = "Poll pending work. Resubmit missing jobs. Check profile settings for mount failures.",
+                Errors = ["invalid_argument", "daemon_unavailable", "not_found", "job_pending", "job_canceled",
+                    "invalid_cursor", "stale_cursor", "mount_failed", "result_too_large", "partial", "ambiguous_source", "internal"]
+            };
+            if (action != "list") command.Add(id);
+            if (action == "result")
+            {
+                cursor.Description = "Continue within this job using resultNext.";
+                command.Add(limit);
+                command.Add(cursor);
+            }
+            command.SetAction((p, token) =>
+            {
+                var key = action == "list" ? null : p.GetValue(id);
+                var snapshot = new Paging("jobs result", key ?? "", "");
+                var size = action == "result" ? p.GetValue(limit) : 20;
+                var offset = 0;
+                if (action == "result" && snapshot.Validate(size, p.GetValue(cursor), out offset) is int error)
+                    return Task.FromResult(error);
+                return Task.FromResult(Call(() => Daemon.Jobs(action == "status" ? "job-status" : action, token, key),
+                    snapshot, offset, size));
+            });
+            group.Add(command);
+        }
+        return group;
+    }
+
+    internal static int Call(Func<JobQueue.Response> invoke, Paging? snapshot = null, int start = 0, int count = 100)
+    {
+        JobQueue.Response response;
+        try { response = invoke(); }
+        catch (Daemon.Unavailable) { return Daemon.Error(); }
+        if (response.Items != null) return Output.Json(new { response.Items });
+        if (response.Job != null) return Output.Json(response.Job);
+        if (response.Data is { } data)
+        {
+            if (start > 0 && start >= Math.Min(data.Size, data.Page.Rows.Length)) return Paging.InvalidCursor();
+            return Search.Write(data.Info, data.Page, data.Fields, new Paging("search", data.Info.Version, data.Key),
+                data.Offset, data.Size, snapshot, start, count);
+        }
+        var code = response.Error!;
+        var exit = code switch
+        {
+            "not_found" => Exit.NotFound,
+            "job_pending" or "job_canceled" or "stale_cursor" => Exit.Conflict,
+            "invalid_cursor" or "invalid_argument" => Exit.InvalidRequest,
+            _ => Exit.Unavailable
+        };
+        return Output.Error(exit, code, "Search job unavailable.", code switch
+        {
+            "job_pending" => "Poll jobs status and retry after completion.",
+            "queue_full" => "Wait for a free slot and retry.",
+            "result_too_large" => "Reduce --limit and resubmit.",
+            "mount_failed" => "Run profile check and resubmit.",
+            "invalid_cursor" or "stale_cursor" => "Restart search without --cursor.",
+            "invalid_argument" => "Simplify the expression and resubmit.",
+            _ => "Submit a new search with --async."
+        });
+    }
+}
