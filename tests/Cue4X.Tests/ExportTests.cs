@@ -147,6 +147,90 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
         }
     }
 
+    [Fact]
+    public void FolderObjectsLimit()
+    {
+        Assert.Equal(100, Cli.Export.Bounded(Enumerable.Range(0, 100)).Length);
+        var error = Assert.Throws<Core.SelectionError>(() => Cli.Export.Bounded(Enumerable.Range(0, 101)));
+        Assert.Equal("invalid_argument", error.Code);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FolderObjects(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Base.pak"), Path.Combine(root.FullName, "Base.pak"));
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Audio.pak"), Path.Combine(root.FullName, "Audio.pak"));
+            var package = (await Check(0, null, "search", "Shield"))[0].GetProperty("id").GetString()!;
+            var folder = package.Split(':')[1] + ":Fixture/Content";
+            var shield = await Check(0, null, "inspect", package);
+            string[] images = ["export", "--folder", folder, "--format", "png", "--output", "images"];
+            await Check(4, "stale_id", "export", "--folder", new string('0', 64) + folder[64..], "--format", "png", "--output", "images");
+            await Check(3, "not_found", "export", "--folder", folder[..^1], "--format", "png", "--output", "images");
+            Assert.False(Directory.Exists(Path.Combine(directory.FullName, "images")));
+            var rows = await Check(0, null, images);
+            Assert.Equal(3, rows.GetArrayLength());
+            for (var i = 0; i < 2; i++)
+            {
+                Assert.Equal(shield[i].GetProperty("id").GetString(), rows[i + 1].GetProperty("id").GetString());
+                var path = rows[i + 1].GetProperty("path").GetString()!;
+                Assert.Equal(i.ToString(), Path.GetFileName(Path.GetDirectoryName(path)));
+                using var image = Image.Load<Rgba32>(path);
+                Assert.Equal(10 + i * 10, image[0, 0].R);
+            }
+            File.Delete(rows[0].GetProperty("path").GetString()!);
+            JsonElement retry;
+            if (independent) retry = await Check(6, "partial", images);
+            else
+            {
+                var submitted = await Run([.. images, "--async"], directory.FullName, config, profile);
+                Assert.Equal(0, submitted.Exit);
+                Assert.Empty(submitted.Stderr);
+                var job = JsonLine(submitted.Stdout).GetProperty("id").GetString()!;
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                while (true)
+                {
+                    var status = await Run(["jobs", "status", job], directory.FullName, config, profile);
+                    var state = JsonLine(status.Stdout).GetProperty("state").GetString();
+                    if (state == "completed") break;
+                    Assert.True(state is "queued" or "running", status.Stdout);
+                    await Task.Delay(50, timeout.Token);
+                }
+                retry = await Check(6, "partial", "jobs", "result", job);
+            }
+            Assert.True(retry[0].GetProperty("written").GetBoolean());
+            Assert.Equal("output_exists", retry[1].GetProperty("code").GetString());
+            var audio = await Check(0, null, "export", "--folder", folder, "--format", "wav", "--output", "tracks");
+            Assert.Equal(1, audio.GetArrayLength());
+            Assert.True(File.ReadAllBytes(audio[0].GetProperty("path").GetString()!).AsSpan().StartsWith("RIFF"u8));
+            await Check(3, "not_found", "export", "--folder", folder, "--format", "glb", "--output", "empty");
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
