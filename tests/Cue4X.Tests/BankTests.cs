@@ -31,9 +31,34 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
     }
 
     // Two synthetic 48 kHz mono blocks with different predictors and nonzero alignment fill.
-    private static byte[] Blocks(bool ima)
+    private static void WriteStereoBlocks(byte[] block, bool ima, int value)
     {
-        var size = ima ? 36 : 140;
+        for (var frame = 0; frame < 2; frame++)
+        {
+            var level = value + 2 * frame;
+            if (ima)
+            {
+                // Two predictor headers, then alternating four-byte channel groups.
+                block[frame * 72] = (byte)level;
+                block[frame * 72 + 4] = (byte)(level + 10);
+                for (var group = 0; group < 8; group++)
+                {
+                    Array.Fill(block, (byte)0x11, frame * 72 + 8 + group * 8, 4);
+                    Array.Fill(block, (byte)0x99, frame * 72 + 12 + group * 8, 4);
+                }
+            }
+            else
+            {
+                // Whole channel blocks alternate. Zero coefficients and shifts give signed unit scale.
+                Array.Fill(block, (byte)(level * 17), frame * 280 + 12, 128);
+                Array.Fill(block, (byte)((16 - level) * 17), frame * 280 + 152, 128);
+            }
+        }
+    }
+
+    private static byte[] Blocks(bool ima, bool stereo = false)
+    {
+        var size = (ima ? 36 : 140) * (stereo ? 4 : 1);
         var stride = (size + 31) & ~31;
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
@@ -45,18 +70,44 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
         writer.Write(stride + size);
         writer.Write(ima ? 7 : 16);
         writer.Write(new byte[32]);
-        var header = (ima ? 64UL : 256UL) << 34 | 18;
+        var header = (ima ? 64UL : 256UL) * (stereo ? 2UL : 1UL) << 34 | (stereo ? 50UL : 18UL);
         writer.Write(header);
         writer.Write(header | (ulong)stride << 2);
         foreach (var value in new byte[] { 1, 2 })
         {
             var block = new byte[size];
-            if (ima) block[0] = value;
+            if (stereo) WriteStereoBlocks(block, ima, value);
+            else if (ima) block[0] = value;
             else Array.Fill(block, (byte)(value * 17), 12, 128);
             writer.Write(block);
             if (value == 1) writer.Write(Enumerable.Repeat((byte)255, stride - size).ToArray());
         }
         return stream.ToArray();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StereoCompressedBlocks(bool ima)
+    {
+        var bank = new FmodBank(Blocks(ima, stereo: true));
+        var bytes = bank.Read(bank.Entries[1]);
+        using var reader = new WaveFileReader(new MemoryStream(bytes));
+        Assert.Equal(48000, reader.WaveFormat.SampleRate);
+        Assert.Equal(2, reader.WaveFormat.Channels);
+        Assert.Equal(16, reader.WaveFormat.BitsPerSample);
+        var frames = ima ? 64 : 256;
+        Assert.Equal(2L * frames, reader.SampleCount);
+        foreach (var level in new[] { 2, 4 })
+        {
+            for (var i = 0; i < frames; i++)
+            {
+                // IMA index zero stays at step 7. Codes 1 and 9 move by +1 and -1 after the predictor.
+                var left = ima ? level + i : level;
+                var right = ima ? level + 10 - i : -level;
+                Assert.Equal(new[] { left / 32768f, right / 32768f }, reader.ReadNextSampleFrame());
+            }
+        }
     }
 
     private static void Wave(byte[] bytes, int count, int value)
