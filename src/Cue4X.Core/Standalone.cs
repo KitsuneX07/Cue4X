@@ -165,6 +165,18 @@ internal static class Standalone
                 throw new InvalidDataException();
             return JsonDocument.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(cache));
         }
+        if (extension == "bin" && file.Name.Contains("GlobalShaderCache", StringComparison.OrdinalIgnoreCase))
+        {
+            using var reader = OpenBinary(file);
+            var declaredResourceCount = ReadCount(reader);
+            // Each FGlobalShaderMap includes at least frozen size, two patch counts,
+            // three pointer-table counts, the shared-code flag and an 8-byte or longer hash.
+            const int minimumResourceBytes = 7 * sizeof(int) + 8;
+            var remaining = reader.Length - reader.Position;
+            if (declaredResourceCount == 0 ? remaining != 0 : remaining < (long)declaredResourceCount * minimumResourceBytes)
+                throw new InvalidDataException();
+            return JsonSerializer.SerializeToDocument(new { headerOnly = true, declaredResourceCount });
+        }
         if (extension == "bin" && file.Name.Contains("GameFeatureVersePaths", StringComparison.OrdinalIgnoreCase))
             return VersePathLookup(file);
         if (extension is not ("json" or "locres" or "locmeta")) throw new SelectionError("unsupported");

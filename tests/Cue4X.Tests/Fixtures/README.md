@@ -103,6 +103,9 @@ text, JSON5, Verse, USDA, UPROJECT, UPLUGIN, Python, HTML, CSS, CS, SQL and TSV
 sources, a NUL byte counterexample and invalid UTF-8. They are inert data only and
 are never executed.
 
+documents/Globals.pak contains a synthetic UE4.27 global cache with one empty shader map
+and a shared resource hash, an empty cache, malformed headers and filename controls.
+
 documents/Shaders.pak contains synthetic shader metadata documents only. ShaderTypes.stinfo
 has three groups with two, one and zero 64-bit hashes. PakArchive.ushaderbytecode is a
 version 2 archive with 20-byte hashes for UE4.27 and pre-5.8 presets, two shader map and
@@ -112,7 +115,7 @@ StoreArchive.ushaderbytecode is version 1 IoStore metadata with 20-byte hashes f
 through UE5.7. StoreArchive8.ushadercode is version 1 IoStore metadata with 8-byte hashes
 for UE5.8 and newer, one chunk ID, two packed shader entries and one shader group entry.
 The other entries are empty, truncated, trailing-byte, negative or oversized count,
-unsupported-version and non-target GlobalShaderCache .bin inputs. Pipeline caches use
+unsupported-version and shader type data mislabeled as GlobalShaderCache .bin. Pipeline caches use
 synthetic PIPECACH headers, TOC metadata and Compute, Graphics or RayTracing descriptors
 without shader code: Compute24 (format 24), Graphics28 (format 28, shared GUID),
 EmptyCache (format 28, no entries), RayTrace28, Old19 and Future29. Shader.upipelinecache
