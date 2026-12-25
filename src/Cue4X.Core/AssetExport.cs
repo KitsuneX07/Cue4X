@@ -19,8 +19,10 @@ public sealed record Artifact(string Id, bool Written, string? Path = null, long
 public static class AssetExport
 {
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null)
+        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null, bool morphs = false)
     {
+        if (morphs && (nanite != null || format is not ("glb" or "psk" or "uemodel" or "usda")))
+            throw new SelectionError("invalid_argument");
         if (nanite != null && (format is not ("glb" or "pskx" or "uemodel" or "usda") ||
             nanite is not ("none" or "only" or "first" or "last") || nanite == "only" && lod != null))
             throw new SelectionError("invalid_argument");
@@ -28,14 +30,14 @@ public static class AssetExport
         try
         {
             mount.Provider.ReadNaniteData = nanite is "only" or "first" or "last";
-            return Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite);
+            return Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs);
         }
         finally { mount.Provider.ReadNaniteData = previous; }
     }
 
     private static Artifact[] Export(LocalProfile profile, GameMount mount, ResourceIndex index,
         string[] ids, string directory, bool overwrite, string format, int? quality, CancellationToken token,
-        HashSet<string>? destinations, string? lod, string? mip, bool sockets, string? nanite)
+        HashSet<string>? destinations, string? lod, string? mip, bool sockets, string? nanite, bool morphs)
     {
         var textureFormat = format switch
         {
@@ -153,6 +155,7 @@ public static class AssetExport
                     if (mesh || format is "abc" or "psa" or "ueanim" or "uepose")
                     {
                         var obj = Inspection.Decode(plan.Package, plan.Slot);
+                        if (morphs && obj.ExportType != "SkeletalMesh") throw new SelectionError("invalid_argument");
                         if (nanite != null && obj.ExportType != "StaticMesh") throw new SelectionError("invalid_argument");
                         if (sockets && obj.ExportType is not ("StaticMesh" or "SkeletalMesh" or "Skeleton"))
                             throw new SelectionError("invalid_argument");
@@ -176,7 +179,7 @@ public static class AssetExport
                             bytes = RigExport.Encode(obj, format, options);
                         }
                         else
-                            return MeshExport.Write(plan.Id, obj, profile.Versions.Platform, format, lod, socketFormat, nanite,
+                            return MeshExport.Write(plan.Id, obj, profile.Versions.Platform, format, lod, socketFormat, nanite, morphs,
                                 plan.Path, directory, profile.Root, overwrite, paths, token);
                     }
                     else

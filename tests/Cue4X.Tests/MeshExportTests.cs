@@ -13,6 +13,8 @@ public partial class CliTests
         Assert.Contains("--nanite", help);
         Assert.Contains("--nanite", schema.ToString());
         Assert.Contains("--lod", help);
+        Assert.Contains("--morph-targets", help);
+        Assert.Contains("--morph-targets", schema.ToString());
         Assert.Contains("--sockets", help);
         Assert.Contains("--sockets", schema.ToString());
         Assert.Contains("LandscapeComponent", help);
