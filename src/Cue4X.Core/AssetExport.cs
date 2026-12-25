@@ -25,7 +25,7 @@ public static class AssetExport
             "jpeg" => ETextureFormat.Jpeg,
             "webp" => ETextureFormat.Webp,
             "tga" => ETextureFormat.Tga,
-            "raw" or "audio" or "wav" or "json" or "metadata" => (ETextureFormat?)null,
+            "raw" or "audio" or "wav" or "glb" or "json" or "metadata" => (ETextureFormat?)null,
             _ => throw new SelectionError("invalid_argument")
         };
         if (quality.HasValue && (format is not ("jpeg" or "webp") || quality is < 1 or > 100))
@@ -71,7 +71,7 @@ public static class AssetExport
             }
             else
             {
-                if (textureFormat.HasValue || selection.File.IsUePackage) throw new SelectionError("invalid_argument");
+                if (format == "glb" || textureFormat.HasValue || selection.File.IsUePackage) throw new SelectionError("invalid_argument");
                 name = selection.File.NameWithoutExtension;
             }
             if (string.IsNullOrWhiteSpace(name) || Unsafe(name)) throw new SelectionError("invalid_argument");
@@ -108,6 +108,8 @@ public static class AssetExport
                 {
                     if (textureFormat.HasValue)
                         bytes = Decode(plan.Package, plan.Slot, options, false, extension);
+                    else if (format == "glb")
+                        bytes = MeshExport.Encode(Inspection.Decode(plan.Package, plan.Slot), profile.Versions.Platform);
                     else
                     {
                         var wave = Sound(plan.Package, plan.Slot) ?? throw new SelectionError("unsupported");
