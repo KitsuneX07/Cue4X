@@ -11,6 +11,25 @@ namespace Cue4X.Tests;
 
 public sealed class LandscapeWorldTests(CliHost host) : CliTestBase(host)
 {
+    [Fact]
+    public void LandscapeLayers()
+    {
+        byte[] pixels = [11, 12, 13, 14, 21, 22, 23, 24, 31, 32, 33, 34, 41, 42, 43, 44];
+        var left = new LandscapeImages.Tile(-1, 2, 1, 1, 2, 0, pixels,
+            new() { ["A/Grass"] = (pixels, 0), ["B/Grass"] = (pixels, 3) });
+        byte[] next = [21, 22, 23, 24, 51, 52, 53, 54, 41, 42, 43, 44, 61, 62, 63, 64];
+        var right = left with { X = 0, Data = next, Layers = new() { ["A/Grass"] = (next, 0), ["B/Grass"] = (next, 3) } };
+        using var red = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.L8>(LandscapeImages.Encode([right, left], "A/Grass"));
+        Assert.Equal((3, 2), (red.Width, red.Height));
+        Assert.Equal(23, red[1, 0].PackedValue);
+        Assert.Equal(63, red[2, 1].PackedValue);
+        using var alpha = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.L8>(LandscapeImages.Encode([left, right], "B/Grass"));
+        Assert.Equal(34, alpha[0, 1].PackedValue);
+        next[2]++;
+        Assert.Throws<SelectionError>(() => LandscapeImages.Encode([left, right], "A/Grass"));
+        Assert.Throws<SelectionError>(() => LandscapeImages.Encode([left, left], null));
+    }
+
     [Theory]
     [InlineData("UE5_8", true)]
     [InlineData("UE6_0", false)]
@@ -68,6 +87,22 @@ public sealed class LandscapeWorldTests(CliHost host) : CliTestBase(host)
             Assert.StartsWith("[0, 65, 1, 0, 64, 65,", indices[indices.IndexOf('[', indices.IndexOf('='))..]);
             Assert.Equal(63 * 63 * 6, indices.Split(',').Length);
             var proxy = (await Check("export", Id("Landscape"), "--format", "usda", "--output", "proxy"))[0];
+            var height = (await Check("export", Id("Landscape"), "--format", "heightmap", "--output", "terrain"))[0];
+            var png = File.ReadAllBytes(height.GetProperty("path").GetString()!);
+            Assert.Equal(16, png[24]);
+            Assert.Equal(0, png[25]);
+            using var decoded = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.L16>(png);
+            Assert.Equal((64, 64), (decoded.Width, decoded.Height));
+            Assert.Equal(38528, decoded[0, 0].PackedValue);
+            Assert.Equal(40260, decoded[1, 0].PackedValue);
+            var componentHeight = (await Check("export", Id("LandscapeComponent"), "--format", "heightmap", "--output", "terrain"))[0];
+            Assert.Equal(png, File.ReadAllBytes(componentHeight.GetProperty("path").GetString()!));
+            var missing = await Run(independent
+                ? ["export", Id("LandscapeComponent"), "--format", "weightmap", "--output", "terrain", "--no-daemon"]
+                : ["export", Id("LandscapeComponent"), "--format", "weightmap", "--output", "terrain"], directory.FullName, config, profile);
+            Assert.Equal(5, missing.Exit);
+            Assert.Empty(missing.Stdout);
+            Assert.Equal("unsupported", JsonLine(missing.Stderr).GetProperty("code").GetString());
             var standalone = File.ReadAllLines(proxy.GetProperty("path").GetString()!);
             Assert.Contains(points, standalone);
             Assert.Contains(indices, standalone);
