@@ -10,7 +10,10 @@ public partial class CliTests
     {
         foreach (var command in new[] { "inspect", "export" })
         {
-            Assert.Contains("locres", await Success("help", command));
+            var help = await Success("help", command);
+            Assert.Contains("locres", help);
+            Assert.Contains("AssetRegistry.bin", help);
+            Assert.Contains("BinaryConfig.ini", await Success("schema", command));
             Assert.Contains("locmeta", await Success("schema", command));
         }
     }
@@ -52,6 +55,26 @@ public partial class CliTests
                 (await Check(0, null, "search", term, "--kind", "file"))[0].GetProperty("id").GetString()!;
             async Task<JsonElement> Save(string id) =>
                 Read((await Check(0, null, "export", id, "--format", "json", "--output", "out"))[0]);
+
+            var registry = await Find("SampleAssetRegistry.bin");
+            await Check(0, null, "inspect", registry, "--at", "/1/0/4");
+            var state = await Save(registry);
+            Assert.Equal("/Game/Star", state.GetProperty("assets")[0].GetProperty("packageName").GetString());
+            Assert.Equal("Blue", state.GetProperty("assets")[0].GetProperty("tags").GetProperty("Color").GetString());
+            Assert.Equal(0, state.GetProperty("dependencies")[0].GetProperty("packages")[0].GetInt32());
+            var binary = await Find("SampleBinaryConfig.ini");
+            await Check(0, null, "inspect", binary);
+            var branches = (await Save(binary)).GetProperty("KnownFiles").GetProperty("Branches");
+            var section = branches[0].GetProperty("InMemoryFile").GetProperty("ConfigFileMap").GetProperty("Display");
+            Assert.Equal("Night", section.GetProperty("ConfigSectionMap").GetProperty("Mode")[0].GetProperty("SavedValue").GetString());
+            foreach (var term in new[] { "Other.bin", "FutureAssetRegistry", "ShortAssetRegistry", "BrokenBinaryConfig" })
+            {
+                var bad = await Find(term);
+                var error = term is "Other.bin" or "FutureAssetRegistry" ? "unsupported" : "decode_failed";
+                await Check(5, error, "inspect", bad);
+                await Check(0, null, "export", bad, "--format", "raw", "--output", "original");
+                await Check(5, error, "export", bad, "--format", "json", "--output", "out");
+            }
 
             var text = await Find("Guide");
             var preview = await Check(0, null, "inspect", text);
