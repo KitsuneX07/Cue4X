@@ -18,6 +18,10 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
              'Class', kind, asset, 'Score', 'IntProperty', fmt]
 
+    if kind == 'WwiseAssetLibrary':
+        names.extend(['PackagingStrategy', 'ByteProperty', 'EWwisePackagingStrategy', 'EWwisePackagingStrategy::BulkData', 'PathName', 'NameProperty', 'Tone.wem', '../Escape.wem'])
+    if kind == 'SwfMovie':
+        names.extend(['RawData', 'ArrayProperty', 'ByteProperty'])
     if kind == 'Skeleton':
         names.extend(['root', 'tip', 'AnimSequence', 'Move', 'Missing', 'NoCodec', 'ObjectProperty', 'NumFrames', 'SequenceLength', 'FloatProperty'])
     if kind == 'SkeletalMesh':
@@ -71,7 +75,27 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     for red in colors:
         offset = header_size + len(payload)
         obj = b''
-        if kind == 'MaterialInstanceConstant':
+        if kind == 'WwiseAssetLibrary':
+            def entry(path):
+                strategy = name('PackagingStrategy') + name('ByteProperty') + ints(8, 0) + name('EWwisePackagingStrategy') + bytes(1) + name('EWwisePackagingStrategy::BulkData')
+                return strategy + name('PathName') + name('NameProperty') + ints(8, 0) + bytes(1) + name(path) + name('None')
+
+            bank = b'BKHD' + ints(16, 72, 101, 0, 0)
+            media = b'RIFF' + ints(4) + b'WAVE'
+            obj = name('None') + ints(0) + name('None') + ints(3)
+            obj += entry('Tone.wem') + entry('Tone.wem') + entry('../Escape.wem' if red == 1 else 'Tone.wem')
+            for data in [bank, media, b'' if red == 2 else media + b'JUNK' + ints(0)]:
+                obj += ints(64, len(data), len(data)) + bytes(8) + data
+        elif kind == 'HoudiniAsset':
+            obj = name('None') + ints(0, 1, red) + bytes([red]) * red + ints(0) + string('../ignored.hda')
+        elif kind == 'AkMediaAssetData':
+            obj = name('None') + ints(0, 3)
+            for prefetch, data in [(1, b'skip'), (0, b'abc'), (0, b'\0xyz')]:
+                obj += ints(prefetch, 64, len(data), len(data)) + bytes(8) + data
+        elif kind == 'SwfMovie':
+            obj = name('RawData') + name('ArrayProperty') + ints(4 + red, 0) + name('ByteProperty')
+            obj += bytes(1) + ints(red) + bytes([red]) * red + name('None') + ints(0)
+        elif kind == 'MaterialInstanceConstant':
             def prop(key, tag, data, extra=b''):
                 return name(key) + name(tag) + ints(len(data), 0) + extra + bytes(1) + data
 
@@ -209,6 +233,13 @@ def pak(filename, files):
     footer = pack('<IIqq', 0x5A6F12E1, 3, len(data), len(index)) + sha1(index).digest()
     (Path(__file__).parent / filename).write_bytes(data + index + footer)
 
+
+Path(__file__).with_name('embedded').mkdir(exist_ok=True)
+pak('embedded/Inside.pak', package('Toolbox', [3, 5, 0], kind='HoudiniAsset') |
+    package('Movie', [7], kind='SwfMovie') | package('Chunks', [1], kind='AkMediaAssetData') |
+    package('Library', [0], kind='WwiseAssetLibrary') | package('Unsafe', [1], kind='WwiseAssetLibrary') |
+    package('Broken', [2], kind='WwiseAssetLibrary') |
+    package('Empty', [0], kind='HoudiniAsset') | package('Other', [1], kind='Object'))
 
 Path(__file__).with_name('meshes').mkdir(exist_ok=True)
 pak('meshes/Motion.pak', package('Bones', [0, 1, 2, 3], kind='Skeleton'))

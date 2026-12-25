@@ -11,7 +11,7 @@ using CUE4Parse_Conversion.Textures;
 
 namespace Cue4X.Core;
 
-public sealed record MemberReceipt(string Role, string Path, long Bytes);
+public sealed record MemberReceipt(string Role, string Path, long Bytes, string? Owner = null, int? Index = null);
 public sealed record Artifact(string Id, bool Written, string? Path = null, long? Bytes = null, string? Code = null, MemberReceipt[]? Artifacts = null);
 
 public static class AssetExport
@@ -25,7 +25,7 @@ public static class AssetExport
             "jpeg" => ETextureFormat.Jpeg,
             "webp" => ETextureFormat.Webp,
             "tga" => ETextureFormat.Tga,
-            "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "psa" or "ueanim" or "json" or "metadata" => (ETextureFormat?)null,
+            "embedded" or "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "psa" or "ueanim" or "json" or "metadata" => (ETextureFormat?)null,
             _ => throw new SelectionError("invalid_argument")
         };
         var mesh = format is "glb" or "psk" or "pskx" or "uemodel" or "usda";
@@ -50,6 +50,8 @@ public static class AssetExport
         if (format is "material" or "material-png")
             return new MaterialExport(mount, index, profile, directory, overwrite, paths, token, format == "material-png")
                 .Write(ids);
+        if (format == "embedded")
+            return EmbeddedExport.Write(mount, index, ids, directory, profile.Root, overwrite, paths, token);
         if (format == "raw")
             return RawExport.Write(mount.Provider, index, ids, directory, profile.Root, overwrite, paths, token);
         var plans = new List<(string Id, IPackage? Package, int Slot, GameFile File, string Path)>();

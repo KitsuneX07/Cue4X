@@ -55,3 +55,8 @@ and self-referencing parents. Regenerate with generate.py.
 a one-second AnimSequence with three raw frames. The tip moves from 100 to
 105 to 110 cm on X. Slots 2 and 3 omit the skeleton reference and animation
 data respectively for dependency checks.
+
+`embedded/Inside.pak` contains synthetic UE4.27 slots with byte patterns for HDA and SWF,
+inline Wwise bank and RIFF records, prefetch and media chunks, empty and unreadable data
+and a traversal name. Regenerate with `python tests/Cue4X.Tests/Fixtures/generate.py`.
+Only compare exported bytes. These fixtures are not intended for playback or execution.
