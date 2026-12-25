@@ -25,7 +25,7 @@ public static class AssetExport
             "jpeg" => ETextureFormat.Jpeg,
             "webp" => ETextureFormat.Webp,
             "tga" => ETextureFormat.Tga,
-            "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "json" or "metadata" => (ETextureFormat?)null,
+            "material" or "material-png" or "raw" or "audio" or "wav" or "pskx" or "uemodel" or "psa" or "ueanim" or "glb" or "json" or "metadata" => (ETextureFormat?)null,
             _ => throw new SelectionError("invalid_argument")
         };
         if (quality.HasValue && (format is not ("jpeg" or "webp") || quality is < 1 or > 100))
@@ -74,7 +74,7 @@ public static class AssetExport
             }
             else
             {
-                if (format == "glb" || textureFormat.HasValue || selection.File.IsUePackage) throw new SelectionError("invalid_argument");
+                if (format is "pskx" or "uemodel" or "psa" or "ueanim" or "glb" || textureFormat.HasValue || selection.File.IsUePackage) throw new SelectionError("invalid_argument");
                 name = selection.File.NameWithoutExtension;
             }
             if (string.IsNullOrWhiteSpace(name) || Unsafe(name)) throw new SelectionError("invalid_argument");
@@ -111,6 +111,8 @@ public static class AssetExport
                 {
                     if (textureFormat.HasValue)
                         bytes = Decode(plan.Package, plan.Slot, options, false, extension);
+                    else if (format is "pskx" or "uemodel" or "psa" or "ueanim")
+                        bytes = RigExport.Encode(Inspection.Decode(plan.Package, plan.Slot), format, options);
                     else if (format == "glb")
                         bytes = MeshExport.Encode(Inspection.Decode(plan.Package, plan.Slot), profile.Versions.Platform);
                     else
