@@ -1,0 +1,105 @@
+using CUE4Parse.UE4.IO;
+using CUE4Parse.FileProvider;
+using CUE4Parse.FileProvider.Objects;
+using CUE4Parse.UE4.IO.Objects;
+
+namespace Cue4X.Core;
+
+internal static class RawExport
+{
+    private sealed record Member(GameFile File, string Path);
+
+    private static IEnumerable<GameFile> Members(IFileProvider provider, GameFile file)
+    {
+        yield return file;
+        if (!file.IsUePackage) yield break;
+        provider.Files.FindPayloads(file, out var exports, out var bulk, out var optional, true);
+        if (exports != null) yield return exports;
+        foreach (var payload in bulk.Concat(optional).OrderBy(item => item.Path, StringComparer.Ordinal))
+            yield return payload;
+    }
+
+    internal static Artifact[] Write(IFileProvider provider, ResourceIndex index, string[] ids,
+        string directory, string root, bool overwrite, HashSet<string> paths)
+    {
+        var plans = new List<(string Id, Member[] Members)>();
+        foreach (var id in ids)
+        {
+            var selection = index.Resolve(id);
+            if (selection.Slot != null || selection.File.IsUePackagePayload ||
+                selection.File is FIoStoreEntry { IsOptionalSegmentPackage: true } or FIoStoreEntry { IsOptionalPackage: true })
+                throw new SelectionError("invalid_argument");
+            var members = new List<Member>();
+            var files = Members(provider, selection.File);
+            if (selection.File is FIoStoreEntry entry && entry.IsUePackage &&
+                provider.Files.TryGetOptionalSegmentPackage(entry.ChunkId.AsPackageId(), out var segment) &&
+                segment is FIoStoreEntry)
+                files = files.Concat(Members(provider, segment));
+            foreach (var file in files)
+            {
+                var name = file.Name;
+                if (string.IsNullOrWhiteSpace(name) || AssetExport.Unsafe(name, 255) || name.Contains('~') ||
+                    name.Contains('\\') || name.Contains(':'))
+                    throw new SelectionError("invalid_argument");
+                var path = Path.Combine(directory, name);
+                if (!paths.Add(path) || AssetExport.Linked(path)) throw new SelectionError("invalid_argument");
+                members.Add(new Member(file, path));
+            }
+            plans.Add((id, members.ToArray()));
+        }
+        return plans.Select(plan => Publish(plan.Id, plan.Members, directory, root, overwrite)).ToArray();
+    }
+
+    private static Artifact Publish(string id, Member[] members, string directory, string root, bool overwrite)
+    {
+        var published = new List<MemberReceipt>();
+        var staged = new List<string>();
+        try
+        {
+            Directory.CreateDirectory(directory);
+            AssetExport.CheckDirectory(directory, root);
+            foreach (var member in members)
+            {
+                if (Directory.Exists(member.Path)) throw new IOException();
+                if (!overwrite && File.Exists(member.Path)) throw new SelectionError("output_exists");
+            }
+            foreach (var member in members)
+            {
+                var temp = Path.Combine(directory, Path.GetRandomFileName());
+                using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                staged.Add(temp);
+                stream.Write(member.File.Read());
+            }
+            // Publish the primary last so a failed companion never commits a new primary.
+            foreach (var i in Enumerable.Range(1, members.Length - 1).Append(0))
+            {
+                var path = members[i].Path;
+                AssetExport.CheckDirectory(directory, root);
+                if (AssetExport.Linked(path)) throw new IOException();
+                var size = new FileInfo(staged[i]).Length;
+                try { File.Move(staged[i], path, overwrite); }
+                catch (IOException) when (!overwrite && File.Exists(path)) { throw new SelectionError("output_exists"); }
+                staged[i] = "";
+                published.Add(new MemberReceipt(i == 0 ? "primary" : "companion", path, size));
+            }
+            var primary = published[^1];
+            return new Artifact(id, true, primary.Path, primary.Bytes,
+                Artifacts: published.Count == 1 ? null : [primary, .. published.SkipLast(1)]);
+        }
+        catch (Exception error)
+        {
+            return new Artifact(id, false, Code: error is SelectionError failure ? failure.Code : "io_error",
+                Artifacts: published.Count == 0 ? null : published.ToArray());
+        }
+        finally
+        {
+            foreach (var path in staged)
+            {
+                if (path.Length == 0) continue;
+                try { File.Delete(path); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+}

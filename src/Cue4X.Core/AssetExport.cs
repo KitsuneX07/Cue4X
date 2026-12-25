@@ -10,14 +10,15 @@ using CUE4Parse_Conversion.Textures;
 
 namespace Cue4X.Core;
 
-public sealed record Artifact(string Id, bool Written, string? Path = null, long? Bytes = null, string? Code = null);
+public sealed record MemberReceipt(string Role, string Path, long Bytes);
+public sealed record Artifact(string Id, bool Written, string? Path = null, long? Bytes = null, string? Code = null, MemberReceipt[]? Artifacts = null);
 
 public static class AssetExport
 {
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
         string[] ids, string directory, bool overwrite, string format)
     {
-        if (format is not ("png" or "audio" or "wav")) throw new SelectionError("invalid_argument");
+        if (format is not ("raw" or "png" or "audio" or "wav")) throw new SelectionError("invalid_argument");
         if (mount.Info.Partial) throw new SelectionError("mount_failed");
         if (ids.Length is < 1 or > 20 || !Path.IsPathFullyQualified(directory) ||
             LocalProfile.Resolve(directory, Environment.CurrentDirectory, "output") != directory)
@@ -26,6 +27,8 @@ public static class AssetExport
         for (var source = new DirectoryInfo(profile.Root); source != null; source = source.Parent)
             if (Linked(source.FullName) || source.Name.Contains('~')) throw new SelectionError("invalid_argument");
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (format == "raw")
+            return RawExport.Write(mount.Provider, index, ids, directory, profile.Root, overwrite, paths);
         var plans = new List<(string Id, IPackage? Package, int Slot, GameFile File, string Path)>();
         foreach (var id in ids)
         {
@@ -150,13 +153,13 @@ public static class AssetExport
         }
     }
 
-    private static bool Unsafe(string name) =>
-        name.Length > 251 || name.EndsWith('.') || name.EndsWith(' ') ||
+    internal static bool Unsafe(string name, int maxLength = 251) =>
+        name.Length > maxLength || name.EndsWith('.') || name.EndsWith(' ') ||
         name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
         Regex.IsMatch(name.Split('.')[0].TrimEnd().ToUpperInvariant(),
             "^(CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|(?:COM|LPT)[0-9¹²³])$");
 
-    private static bool Linked(string path)
+    internal static bool Linked(string path)
     {
         try { return File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint); }
         catch (FileNotFoundException) { return false; }

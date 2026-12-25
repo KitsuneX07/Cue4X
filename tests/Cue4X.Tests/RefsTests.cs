@@ -64,7 +64,7 @@ public partial class CliTests
     }
 
     // UE5.0 directory and package store. Dummy export chunks deliberately carry no properties.
-    private static void WriteStore(DirectoryInfo root, string name, ulong container, string[] packages, bool indexed = true)
+    private static void WriteStore(DirectoryInfo root, string name, ulong container, string[] packages, bool indexed = true, bool optionalSegment = false)
     {
         static void Text(BinaryWriter writer, string value)
         {
@@ -73,6 +73,7 @@ public partial class CliTests
         }
 
         var count = packages.Length;
+        var fileCount = count + (optionalSegment ? 1 : 0);
         using var directory = new MemoryStream();
         using var index = new BinaryWriter(directory);
         Text(index, "../../../Fixture/Content/");
@@ -81,15 +82,16 @@ public partial class CliTests
         index.Write(-1);
         index.Write(-1);
         index.Write(0);
-        index.Write(count);
-        for (var i = 0; i < count; i++)
+        index.Write(fileCount);
+        for (var i = 0; i < fileCount; i++)
         {
             index.Write(i);
-            index.Write(i + 1 < count ? i + 1 : -1);
+            index.Write(i + 1 < fileCount ? i + 1 : -1);
             index.Write(i + 1);
         }
-        index.Write(count);
+        index.Write(fileCount);
         foreach (var package in packages) Text(index, package + ".uasset");
+        if (optionalSegment) Text(index, packages[0] + ".o.uasset");
 
         using var data = File.Create(Path.Combine(root.FullName, name + ".ucas"));
         using var header = new BinaryWriter(data);
@@ -114,26 +116,33 @@ public partial class CliTests
         }
         header.Write(0L);
         var length = (int)data.Length;
+        if (optionalSegment)
+        {
+            header.Write((byte)'P');
+            header.Write((byte)'O');
+        }
         data.SetLength(4096);
 
         using var toc = new BinaryWriter(File.Create(Path.Combine(root.FullName, name + ".utoc")));
         toc.Write("-==--==--==--==-"u8);
         toc.Write(3);
-        foreach (var number in new[] { 144, count + 1, 1, 12, 0, 32, 4096, (int)directory.Length, 1 }) toc.Write(number);
+        foreach (var number in new[] { 144, fileCount + 1, 1, 12, 0, 32, 4096, (int)directory.Length, 1 }) toc.Write(number);
         toc.Write(container);
         toc.Write(new byte[16]);
         toc.Write(8);
         toc.Write(0);
         toc.Write(ulong.MaxValue);
         toc.Write(new byte[48]);
-        for (var i = 0; i <= count; i++)
+        for (var i = 0; i <= fileCount; i++)
         {
-            toc.Write(container + (ulong)i);
-            toc.Write(i == 0 ? 6 << 24 : 1 << 24);
+            var segment = optionalSegment && i == fileCount;
+            toc.Write(container + (segment ? 1UL : (ulong)i));
+            toc.Write(i == 0 ? 6 << 24 : (1 << 24) | (segment ? 1 << 8 : 0));
         }
-        for (var i = 0; i <= count; i++)
+        for (var i = 0; i <= fileCount; i++)
         {
-            toc.Write(new byte[5]);
+            var offset = optionalSegment && i > 0 ? length + (i == fileCount ? 1 : 0) : 0;
+            toc.Write(BitConverter.GetBytes(offset).Reverse().Prepend((byte)0).ToArray());
             toc.Write(BitConverter.GetBytes(i == 0 ? length : 1).Reverse().Prepend((byte)0).ToArray());
         }
         toc.Write(4096UL << 40);
