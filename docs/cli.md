@@ -81,7 +81,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `profile update <name> [--from FILE]` | Replace settings from a file or, when omitted, refresh configured remote inputs. On Windows, `keysEndpoint` shares the `keysFile` availability flag and change label. |
 | `info` | Mount and report version, mounted and unavailable archive counts, mapping availability and bounded diagnostics. A unique metadata-only IoStore global archive counts as mounted when its script metadata loads even without a directory index. Successful mounting alone says nothing about property decoding. |
 | `search [text] [--under prefix]` | Filter visible package paths by literal substring and optional directory prefix at a segment boundary, both ordinal case-insensitive. Omit text to browse. Read only the index unless --scan is explicit. |
-| `inspect <file-id> [--at selector]` | Slice mounted text or page through JSON and localization documents. |
+| `inspect <file-id> [--at selector]` | Slice mounted text (including plain Lua source) or page through JSON and localization documents. |
 | `inspect <package-id>` | List export slots in ascending order with name and type when known. Prefer export metadata. Keep unknown types explicit as `null`. |
 | `inspect <object-id> [--at selector]` | Decode the selected object as needed. List one level of properties or elements, or return a selected scalar. Do not follow references automatically. |
 | `refs <package-id>` | Find incoming package imports recorded in mounted IoStore headers. Always return `scope:"iostore-imports"` and coverage counts. |
@@ -206,7 +206,7 @@ The Audio.pak fixture yields 200 and 800 frames respectively. Preview accepts on
 
 ### Standalone documents
 
-Use a current file ID from the selected mount. With the generated Pages.pak mounted, run `cue4x search Guide --kind file` and copy the ID into `guide`. Run `cue4x inspect "$guide" --offset 300 --length 2` to read 🚀e. Continue at nextOffset (302) with the same ID. TXT, INI, CSV, YAML, YML and XML are inert text. The reader decodes strict UTF-8 or BOM-marked UTF-16 and never resolves entities or follows links. Preserve exact bytes with `cue4x export "$guide" --format raw --output ./original`.
+Use a current file ID from the selected mount. With the generated Pages.pak mounted, run `cue4x search Guide --kind file` and copy the ID into `guide`. Run `cue4x inspect "$guide" --offset 300 --length 2` to read 🚀e. Continue at nextOffset (302) with the same ID. TXT, INI, CSV, YAML, YML, XML and plain Lua source (.lua or .luac) are inert text. The reader decodes strict UTF-8 or BOM-marked UTF-16, never resolves entities or follows links, and never executes Lua. Compiled Lua bytecode returns unsupported and non-text input returns decode_failed. Preserve exact original bytes with `cue4x export "$guide" --format raw --output ./original`.
 
 Run `cue4x search Options --kind file`, set `options` to its file ID and run `cue4x inspect "$options" --limit 1`. Follow next for more children. Use `cue4x inspect "$options" --at /1` to list the array containing null, 42 and true. Selectors use zero-based ordinals in document order, including repeated names. Omit --at for a root scalar (empty at). Field names preview up to 256 Unicode scalars. Use `cue4x export "$options" --format json --output ./out` to read full keys and values from the receipt path. JSON keeps the original root type. Folder JSON batches select packages. Use explicit IDs or --ids-file for documents.
 

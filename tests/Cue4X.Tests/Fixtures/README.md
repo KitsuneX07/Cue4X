@@ -77,5 +77,7 @@ extensionless `Blob` binary entry (bytes 0-255). Raw export copies these bytes
 verbatim; the font entries are not valid fonts and are not parsed or previewed.
 
 documents/Pages.pak contains original UTF-8 and UTF-16 documents, malformed inputs,
-a version 3 LOCRES with one Menu/Play entry and a version 2 LOCMETA with two cultures.
-The generator writes placeholder key hashes and a UTF-16 translation.
+TXT and YML text, plain Lua source with Unicode and mixed newlines, compiled Lua
+bytecode and non-UTF-8 Lua counterexamples, a version 3 LOCRES with one Menu/Play
+entry and a version 2 LOCMETA with two cultures. The generator writes placeholder
+key hashes and a UTF-16 translation.
