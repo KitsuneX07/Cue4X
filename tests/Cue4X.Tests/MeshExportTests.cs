@@ -10,6 +10,8 @@ public partial class CliTests
     {
         var schema = JsonLine(await Success("schema", "export"));
         var help = await Success("help", "export");
+        Assert.Contains("--nanite", help);
+        Assert.Contains("--nanite", schema.ToString());
         Assert.Contains("--lod", help);
         Assert.Contains("--sockets", help);
         Assert.Contains("--sockets", schema.ToString());
@@ -22,6 +24,76 @@ public partial class CliTests
         {
             Assert.Contains(format, schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
             Assert.Contains(format, help);
+        }
+    }
+
+    [Theory]
+    [InlineData("UE5_8", true)]
+    [InlineData("UE6_0", false)]
+    public async Task NaniteGeometry(string version, bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        var fixture = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+            "../../../../../external/CUE4Parse/CUE4Parse.Tests/Fixtures", version, "IoStore/Tagged"));
+
+        async Task<JsonElement> Read(params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.Equal(0, result.Exit);
+            Assert.Empty(result.Stderr);
+            return JsonLine(result.Stdout).GetProperty("items");
+        }
+
+        static void Geometry(JsonElement item, int triangles, int vertices)
+        {
+            using var reader = new BinaryReader(File.OpenRead(item.GetProperty("path").GetString()!));
+            Assert.Equal(0x46546C67u, reader.ReadUInt32());
+            reader.BaseStream.Position = 12;
+            var length = reader.ReadInt32();
+            Assert.Equal(0x4E4F534Au, reader.ReadUInt32());
+            using var json = JsonDocument.Parse(reader.ReadBytes(length));
+            var glb = json.RootElement;
+            var primitive = Assert.Single(Assert.Single(glb.GetProperty("meshes").EnumerateArray()).GetProperty("primitives").EnumerateArray());
+            var accessors = glb.GetProperty("accessors");
+            Assert.Equal(0, primitive.GetProperty("material").GetInt32());
+            Assert.Equal(triangles * 3, accessors[primitive.GetProperty("indices").GetInt32()].GetProperty("count").GetInt32());
+            Assert.Equal(vertices, accessors[primitive.GetProperty("attributes").GetProperty("POSITION").GetInt32()].GetProperty("count").GetInt32());
+        }
+
+        try
+        {
+            File.WriteAllText(profile, JsonSerializer.Serialize(new { game = "GAME_" + version, root = "data" }));
+            foreach (var file in Directory.GetFiles(fixture, "global.*").Concat(Directory.GetFiles(Path.Combine(fixture, "Uncompressed"))))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+            var package = (await Read("search", "SM_Nanite"))[0].GetProperty("id").GetString()!;
+            var mesh = (await Read("inspect", package)).EnumerateArray().Single(row => row.GetProperty("type").GetString() == "StaticMesh")
+                .GetProperty("id").GetString()!;
+            string[] args = ["export", mesh, "--format", "glb", "--output", "out", "--overwrite"];
+            Geometry((await Read(args))[0], 2042, 1083);
+            var first = (await Read([.. args, "--nanite", "first", "--lod", "all"]))[0].GetProperty("artifacts");
+            Assert.Equal(2, first.GetArrayLength());
+            Geometry(first[0], 2048, 1089);
+            Geometry(first[1], 2042, 1083);
+            Geometry((await Read([.. args, "--nanite", "none"]))[0], 2042, 1083);
+            var last = (await Read([.. args, "--nanite", "last", "--lod", "0"]))[0].GetProperty("artifacts");
+            Assert.Equal(2, last.GetArrayLength());
+            Assert.Equal("nanite", last[1].GetProperty("role").GetString());
+            Geometry(last[0], 2042, 1083);
+            Geometry(last[1], 2048, 1089);
+            Geometry((await Read([.. args, "--nanite", "only"]))[0], 2048, 1089);
+            string[] missing = [.. args, "--nanite", "first", "--lod", "99"];
+            var failure = await Run(independent ? [.. missing, "--no-daemon"] : missing, directory.FullName, config, profile);
+            Assert.Equal(3, failure.Exit);
+            Assert.Empty(failure.Stdout);
+            Assert.Equal("not_found", JsonLine(failure.Stderr).GetProperty("code").GetString());
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
         }
     }
 
@@ -62,6 +134,9 @@ public partial class CliTests
             string[] options = ["--format", "glb", "--output", "out"];
             var rows = await Check(0, null, ["export", mesh, ..options]);
             VerifyTriangle(rows[0], skinned: false);
+            await Check(5, "unsupported", ["export", mesh, ..options, "--nanite", "only"]);
+            await Check(2, "invalid_argument", ["export", mesh, ..options, "--nanite", "only", "--lod", "all"]);
+            await Check(2, "invalid_argument", ["export", rig, ..options, "--nanite", "last"]);
             await Check(2, "invalid_argument", ["export", mesh, ..options, "--sockets"]);
             await Check(5, "unsupported", "export", mesh, "--format", "uemodel", "--sockets", "--output", "static");
             var empty = await Check(0, null, "export", mesh, "--format", "pskx", "--sockets", "--output", "empty");
