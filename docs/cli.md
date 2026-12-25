@@ -39,13 +39,16 @@ Treat IDs as opaque and pass them back verbatim as one argument. [Why the mount 
 | Target | Representation | Resolution |
 | --- | --- | --- |
 | Package | `pkg:<version>:<path>` | Exact visible provider path with forward slashes, original case and extension. |
+| Standalone file | `file:<version>:<path>` | Exact visible non-package entry excluding package payloads. |
 | Object | `obj:<version>:<path>#<slot>` | Zero-based decimal export slot in that package. |
 | Property or collection element | Object ID plus `--at <selector>` | Follow the selector returned by object inspection within that object. |
 | Reference | Target ID when resolvable | Otherwise return the original reference text and an unresolved reason. |
 
 Escape literal `%`, `#`, `:` and control bytes in the path with UTF-8 percent encoding. Decode once. Resolve paths only against the mounted index. Never interpret an ID as a host file path. Use the package stem for discovery when starting from a display name or a `/Game` alias. Exact commands require returned IDs.
 
-Enumerate visible [package entries](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/FileProvider/Objects/GameFile.cs#L14-L27) only. Keep maps and assets with the same stem distinct. Group duplicate paths using the provider's comparer and respect [archive read order](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/FileProvider/Vfs/FileProviderDictionary.cs#L201-L234). Expose the effective entry once. If two distinct sources tie for highest precedence, report `ambiguous_source` with their names and withhold that ID. Never break ties by mount timing.
+Use 64 uppercase hexadecimal digits for the mount version and ASCII decimal slots through Int32.MaxValue without leading zeros. Use uppercase escapes only for reserved characters and controls. Reject rooted paths, backslashes, empty or dot segments and drive prefixes. Malformed selections yield `invalid_argument`. A well-formed missing entry, wrong case or kind, or absent slot yields `not_found` in a complete mount. A valid cursor with a different mount version yields `stale_cursor`, malformed versions yield `invalid_cursor`.
+
+Enumerate visible [provider entries](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/FileProvider/Objects/GameFile.cs#L14-L27). Keep maps and assets with the same stem distinct. Exclude all provider package payload extensions even without a visible owner. Group duplicate paths using the provider's comparer and respect [archive read order](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/FileProvider/Vfs/FileProviderDictionary.cs#L201-L234). Expose the effective entry once. If two distinct sources tie for highest precedence, report `ambiguous_source` with their names and withhold that ID. Never break ties by mount timing.
 
 ## Commands and cost
 
