@@ -40,6 +40,7 @@ public partial class CliTests
             var first = await Check(0, null, "snapshot", "before.json");
             var saved = File.ReadAllText(Path.Combine(directory.FullName, "before.json"));
             Assert.DoesNotContain(directory.FullName, saved);
+            Assert.DoesNotContain("GAME_UE4_27", saved);
             await Check(4, "output_exists", "snapshot", "before.json");
             await Check(2, "invalid_argument", "snapshot", "data/bad.json");
             Assert.False(File.Exists(Path.Combine(root.FullName, "bad.json")));
@@ -63,14 +64,20 @@ public partial class CliTests
             await Check(0, null, "snapshot", "after.json");
             if (!independent)
             {
-                var submission = await Check(0, null, "diff", "before.json", "--async");
-                var id = submission.GetProperty("id").GetString()!;
-                var status = submission;
-                for (var attempt = 0; attempt < 30 && status.GetProperty("state").GetString() is "queued" or "running"; attempt++)
-                    status = await Check(0, null, "jobs", "status", id);
-                Assert.Equal("completed", status.GetProperty("state").GetString());
-                Assert.True(status.GetProperty("packagesRead").GetInt32() > 0);
-                var result = await Check(0, null, "jobs", "result", id);
+                async Task<JsonElement> Background(params string[] args)
+                {
+                    var submission = await Check(0, null, [.. args, "--async"]);
+                    var id = submission.GetProperty("id").GetString()!;
+                    var status = submission;
+                    for (var attempt = 0; attempt < 30 && status.GetProperty("state").GetString() is "queued" or "running"; attempt++)
+                        status = await Check(0, null, "jobs", "status", id);
+                    Assert.Equal("completed", status.GetProperty("state").GetString());
+                    Assert.True(status.GetProperty("packagesRead").GetInt32() > 0);
+                    return await Check(0, null, "jobs", "result", id);
+                }
+                var receipt = await Background("snapshot", "queued.json");
+                Assert.Equal(first.GetProperty("resources").GetInt32(), receipt.GetProperty("resources").GetInt32());
+                var result = await Background("diff", "before.json");
                 Assert.Equal(3, result.GetProperty("items").GetArrayLength());
             }
             File.WriteAllText(sidecar, "alt");

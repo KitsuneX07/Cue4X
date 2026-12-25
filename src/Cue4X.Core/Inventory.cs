@@ -57,19 +57,18 @@ public sealed record Inventory(int Format, string Scope, string[] Sources, strin
     {
         CheckOutput(file, root);
         var temporary = Path.Combine(Path.GetDirectoryName(file)!, Path.GetRandomFileName());
-        using var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
-            JsonSerializer.Serialize(output, this);
-            output.Close();
+            using (output) JsonSerializer.Serialize(output, this);
             token.ThrowIfCancellationRequested();
             CheckOutput(file, root);
             File.Move(temporary, file);
         }
-        finally
+        catch
         {
-            output.Dispose();
-            if (File.Exists(temporary)) File.Delete(temporary);
+            File.Delete(temporary);
+            throw;
         }
     }
 
@@ -85,7 +84,12 @@ public sealed record Inventory(int Format, string Scope, string[] Sources, strin
         {
             BinaryPrimitives.WriteInt64LittleEndian(length, data.LongLength);
             hash.AppendData(length);
-            hash.AppendData(data);
+            const int block = 1024 * 1024;
+            for (long start = 0; start < data.LongLength; start += block)
+            {
+                token.ThrowIfCancellationRequested();
+                hash.AppendData(data, (int)start, (int)Math.Min(block, data.LongLength - start));
+            }
         }
 
         foreach (var entry in index.Entries)
@@ -94,6 +98,9 @@ public sealed record Inventory(int Format, string Scope, string[] Sources, strin
             foreach (var member in RawExport.Members(mount.Provider, entry.File))
             {
                 token.ThrowIfCancellationRequested();
+                if (member.IsUePackagePayload && mount.Provider.Files.TryGetValues(member.Path, out var candidates) &&
+                    candidates.Any(other => other != member && ResourceIndex.Order(other) == ResourceIndex.Order(member)))
+                    throw new SelectionError("ambiguous_source");
                 Include(Encoding.UTF8.GetBytes(member.Path));
                 var bytes = member.Read();
                 if (bytes.LongLength != member.Size) throw new SelectionError("io_error");

@@ -29,9 +29,10 @@ internal static class Versions
             session.Dispose();
             return session.Use(profile, (mount, index) =>
             {
-                var inventory = Inventory.Capture(mount, index(), token, progress);
+                var resources = index();
+                var inventory = Inventory.Capture(mount, resources, token, progress);
                 if (before != null)
-                    return new JobQueue.Result(Diff: Compare(before, inventory, index(), token));
+                    return new JobQueue.Result(Diff: Compare(before, inventory, resources, token));
                 inventory.Save(File, profile.Root, token);
                 return new JobQueue.Result(Snapshot: new(inventory.Format, inventory.Version, inventory.Checksum, inventory.Entries.Length));
             }, token);
@@ -103,7 +104,10 @@ internal static class Versions
             try
             {
                 if (target != null)
-                    return Output.Json(query.Compare(Inventory.Load(query.File), Inventory.Load(LocalProfile.Resolve(target, Environment.CurrentDirectory, "to")), null, token));
+                {
+                    var later = LocalProfile.Resolve(target, Environment.CurrentDirectory, "to");
+                    return Output.Json(query.Compare(Inventory.Load(query.File), Inventory.Load(later), null, token));
+                }
                 var selection = p.GetValue(profile) ?? Environment.GetEnvironmentVariable("CUE4X_PROFILE");
                 if (string.IsNullOrWhiteSpace(selection))
                     return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile.");
