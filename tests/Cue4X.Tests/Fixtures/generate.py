@@ -768,6 +768,134 @@ graphics28 = pipeline_cache(28, [{
 empty_cache = pipeline_cache(28, [])
 raytrace28 = pipeline_cache(28, [{'key': 7, 'kind': 'raytracing'}])
 
+# Synthetic UE4.27 multi-class Blueprint package. It contains three generated
+# classes, two same-named class-owned ClassCookedMetaData exports, function
+# return bytecode and a third class without metadata.
+def blueprint_package():
+    names = ['None']
+
+    def fname(value):
+        if value not in names:
+            names.append(value)
+        return ints(names.index(value), 0)
+
+    def prop(key, tag, data, extra=b''):
+        return fname(key) + fname(tag) + ints(len(data), 0) + extra + b'\0' + data
+
+    def map_value(entries, value_type):
+        body = ints(0, len(entries)) + b''.join(fname(key) + value for key, value in entries)
+        return body, fname('NameProperty') + fname(value_type)
+
+    def struct_store(object_metadata):
+        body, extra = map_value([(key, string(value)) for key, value in object_metadata.items()], 'StrProperty')
+        inner = prop('ObjectMetaData', 'MapProperty', body, extra)
+        empty, empty_extra = map_value([], 'StructProperty')
+        inner += prop('PropertiesMetaData', 'MapProperty', empty, empty_extra)
+        inner += fname('None')
+        return prop('ObjectMetaData', 'StructProperty', inner, fname('ObjectCookedMetaDataStore') + bytes(16)) + fname('None')
+
+    def function_payload(value):
+        b = fname('None') + ints(0)  # End properties and absent object GUID.
+        b += ints(0, 0)  # SuperStruct and Children.
+        prop_serial = fname('IntProperty') + fname('ReturnValue') + ints(1, 1, 4)
+        prop_serial += pack('<Q', 0x480) + pack('<H', 0) + fname('None') + b'\0'
+        b += ints(1) + prop_serial
+        code = bytes([0x04, 0x1D]) + pack('<i', value)  # EX_Return(EX_IntConst(value))
+        b += ints(len(code), len(code)) + code
+        b += pack('<I', 0x00020000) + ints(0, 0)  # FUNC_Public, event graph fields.
+        return b
+
+    def class_payload(funcmap):
+        b = fname('None') + ints(0)
+        b += ints(actor_import, 0, 0, 0, 0)
+        b += ints(len(funcmap)) + b''.join(fname(name) + ints(target) for name, target in funcmap)
+        b += ints(0, 0) + fname('None') + ints(0, 0)
+        b += ints(0) + fname('None') + ints(1, 0)
+        return b
+
+    def metadata_payload(class_metadata, functions_metadata):
+        b = prop('ClassMetaData', 'StructProperty', struct_store(class_metadata),
+                 fname('StructCookedMetaDataStore') + bytes(16))
+        entries = [(name, struct_store(metadata)) for name, metadata in functions_metadata.items()]
+        body, extra = map_value(entries, 'StructProperty')
+        b += prop('FunctionsMetaData', 'MapProperty', body, extra)
+        return b + fname('None') + ints(0)
+
+    imports = []
+
+    def add_import(class_package, class_name, outer, object_name):
+        imports.append(fname(class_package) + fname(class_name) + ints(outer) + fname(object_name))
+        return -len(imports)
+
+    engine_package = add_import('/Script/CoreUObject', 'Package', 0, '/Script/Engine')
+    blueprint_class = add_import('/Script/CoreUObject', 'Class', engine_package, 'BlueprintGeneratedClass')
+    function_class = add_import('/Script/CoreUObject', 'Class', engine_package, 'Function')
+    actor_import = add_import('/Script/CoreUObject', 'Class', engine_package, 'Actor')
+    core_package = add_import('/Script/CoreUObject', 'Package', 0, '/Script/CoreUObject')
+    metadata_class = add_import('/Script/CoreUObject', 'Class', core_package, 'ClassCookedMetaData')
+
+    # Exports: classes 0-2, metadata 3-4, functions 5-9. Positive indices are slot + 1.
+    exports_spec = [
+        (blueprint_class, 0, 0, 0, 'BP_First_C', 'first'),
+        (blueprint_class, 0, 0, 0, 'BP_Second_C', 'second'),
+        (blueprint_class, 0, 0, 0, 'BP_Third_C', 'third'),
+        (metadata_class, 0, 0, 1, 'CookedClassMetaData', 'first_meta'),
+        (metadata_class, 0, 0, 2, 'CookedClassMetaData', 'second_meta'),
+        (function_class, 0, 0, 1, 'Run', 'first_run'),
+        (function_class, 0, 0, 1, 'Reset', 'first_reset'),
+        (function_class, 0, 0, 2, 'Run', 'second_run'),
+        (function_class, 0, 0, 2, 'OnlySecond', 'second_only'),
+        (function_class, 0, 0, 3, 'Run', 'third_run'),
+    ]
+    payloads = [
+        class_payload([('Run', 6), ('Reset', 7)]),
+        class_payload([('Run', 8), ('OnlySecond', 9)]),
+        class_payload([('Run', 10)]),
+        metadata_payload(
+            {'DisplayName': 'First Display Class', 'ToolTip': 'First class tooltip'},
+            {
+                'Run': {'Category': 'FirstCategory', 'ToolTip': 'First tooltip line 1\nFirst tooltip line 2', 'ModuleRelativePath': 'Private/First.cpp'},
+                'Reset': {'Category': 'FirstResetCategory', 'ToolTip': 'Reset tooltip'},
+            }),
+        metadata_payload(
+            {'DisplayName': 'Second Display Class'},
+            {
+                'Run': {'Category': 'SecondCategory', 'ToolTip': 'Second tooltip', 'ModuleRelativePath': 'Private/Second.cpp'},
+                'OnlySecond': {'Category': 'SecondOnlyCategory'},
+            }),
+        function_payload(111),
+        function_payload(122),
+        function_payload(211),
+        function_payload(222),
+        function_payload(333),
+    ]
+    for spec in exports_spec:
+        fname(spec[4])
+
+    table = b''.join(string(key) + ints(0) for key in names)
+    import_table = b''.join(imports)
+    import_offset = 256 + len(table)
+    export_offset = import_offset + len(import_table)
+    header_size = export_offset + 104 * len(exports_spec)
+    exports = payload = b''
+    for (cls, super_index, template, outer, label, _), obj in zip(exports_spec, payloads):
+        offset = header_size + len(payload)
+        exports += ints(cls, super_index, template, outer) + fname(label) + ints(3)
+        exports += pack('<qq', len(obj), offset)
+        exports += bytes(40) + ints(-1, 0, 0, 0, 0)
+        payload += obj
+    summary = pack('<I', 0x9E2A83C1) + ints(-7, 0, 0, 0, 0, header_size)
+    summary += string('None') + pack('<I', 0x80000200)
+    summary += ints(len(names), 256)
+    summary += ints(0, 0, len(exports_spec), export_offset, len(imports), import_offset)
+    summary += bytes(24 + 16 + 4 + 28 + 16 + 4 + 8 + 4)
+    summary += ints(-1, header_size)
+    return {'MultiClass.uasset': summary.ljust(256, b'\0') + table + import_table + exports,
+            'MultiClass.uexp': payload + pack('<I', 0x9E2A83C1)}
+
+Path(__file__).with_name('blueprints').mkdir(exist_ok=True)
+pak('blueprints/Multi.pak', blueprint_package())
+
 pak('documents/Shaders.pak', {
     'ShaderTypes.stinfo': shader_types_file,
     'Empty.stinfo': b'',
