@@ -282,3 +282,18 @@ Run `cue4x snapshot before.json` before updating, then `cue4x diff before.json` 
 Format 1 is a local JSON document with format, parser scope fingerprint, archive name hashes, mount version, sorted entries (virtual path and SHA-256 digest), and a checksum over the preceding data. Treat it as private inventory. The checksum detects accidental corruption. Only compare trusted snapshots of the same game and scope. Paths are data only. Match exact ordinal effective paths across the complete resource index, including standalone files. Hash framed raw member names and bytes including package companions and optional segments. No metadata estimates or object decoding. A rename counts as removal and addition. A changed loose project prefix changes virtual paths. Unavailable archives, conflicts or unreadable members abort the scan. A missing or renamed baseline archive or UCAS file fails with missing_source (5). Additional patches are allowed. Loose paths absent from a complete scan count as removals. Verify the expected installation and virtual project prefix first.
 
 Each live page reads all effective content again, using memory for inventory and the largest member. Offline comparison reads both inventories. Counts span all paths. Changes page in ordinal order with --limit and --cursor bound to both checksums. Only currentId selects live data. For repeated pages save both snapshots explicitly. Live commands support --no-daemon or --async. Poll jobs status (packagesRead counts resources here), cancel between reads and use jobs result for the submitted page. A committed snapshot survives job expiry or late cancellation.
+
+### Export batches
+
+Choose one selector. Positional IDs retain the flat layout and 1–20 limit. For larger selections use a local UTF-8 file containing 1–100 exact IDs in request order, one per line, with the same input rules as positional IDs. For recursive selection copy the version from a current package ID and specify a nonempty mounted folder. Raw includes packages and standalone files. JSON selects packages. Folder selection rejects ambiguous sources and over 100 matching entries before writing. Narrow the folder or split the list to fit the daemon's 64 KiB request bound.
+
+```sh
+cue4x export --folder "${version}:Fixture/Content" --format raw --output ./tree
+cue4x export --ids-file ids.txt --format json --output ./many --async
+cue4x jobs status "$job"
+cue4x jobs result "$job" --limit 20
+```
+
+Batch directories mirror each resource's mounted path including extension, then object slot when present. Repeated destinations fail even with overwrite. Review member receipts on incomplete raw groups. Retry failed IDs alone in a new list with a fresh output directory. A group publishes companions before its primary, each by atomic rename.
+
+Async export requires the daemon. Check packagesRead for attempts and succeeded/failed for terminal item counts. Use resultNext as --cursor on jobs result. Each page reports overall partial status. Cancellation stops at publication boundaries and retains receipts for attempted items, including published members. Queued cancellations have no receipts. Recheck job state before retrying after a lost reply. Results expire with the normal jobs history.

@@ -80,7 +80,7 @@ internal static class Jobs
             Output.Json(new { partial, items = page, resultNext = snapshot?.Next(start + count < items.Length, start + count) });
             if (!partial) return 0;
             var failure = response.Error ?? (items.All(i => !i.Written) ? items[0].Code! : "partial");
-            return Output.Error(Export.Class(failure), failure, "Export incomplete.", "Check receipts before retrying.");
+            return Output.Error(failure == "job_canceled" ? Exit.Conflict : Export.Class(failure), failure, "Export incomplete.", "Check receipts before retrying.");
         }
         if (response.Data is { Snapshot: not null } or { Diff: not null })
         {

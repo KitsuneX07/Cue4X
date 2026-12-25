@@ -6,6 +6,29 @@ namespace Cue4X.Tests;
 public partial class CliTests
 {
     [Fact]
+    public async Task CanceledExportRetainsPublishedReceipts()
+    {
+        using var queue = new JobQueue();
+        var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var job = queue.Submit(token =>
+        {
+            published.SetResult();
+            token.WaitHandle.WaitOne(TimeSpan.FromSeconds(10));
+            return new JobQueue.Result(Receipts: [new("first", true, "published", 42), new("second", false, Code: "canceled")]);
+        }).Job!;
+        await published.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        queue.Read("cancel", job.Id);
+        queue.Dispose();
+        var status = queue.Read("status", job.Id).Job!;
+        Assert.Equal("canceled", status.State);
+        Assert.Equal(1, status.Succeeded);
+        Assert.Equal(1, status.Failed);
+        var result = queue.Read("result", job.Id);
+        Assert.Equal("job_canceled", result.Error);
+        Assert.Equal("published", result.Data!.Receipts![0].Path);
+    }
+
+    [Fact]
     public async Task CancellationWinsBeforePublicationAndFreesWaitingSlots()
     {
         using var queue = new JobQueue();

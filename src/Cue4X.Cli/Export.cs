@@ -17,6 +17,8 @@ internal static class Export
         {
             try
             {
+                if (mount.Info.Partial) return new(Error: "mount_failed");
+                if (!Path.IsPathFullyQualified(Directory)) return new(Error: "invalid_argument");
                 var resources = index();
                 if (!Batch) return new(AssetExport.Write(profile, mount, resources, Ids, Directory, Overwrite, Format, Quality, token));
                 var values = Ids;
@@ -54,6 +56,8 @@ internal static class Export
                     catch (Exception) { receipts.Add(new(value, false, Code: "io_error")); }
                     progress?.Invoke(receipts.Count);
                 }
+                if (receipts.Count == 0 && token.IsCancellationRequested && progress == null)
+                    return new(Error: "canceled");
                 return new(receipts.ToArray());
             }
             catch (SelectionError error) { return new(Error: error.Code); }
@@ -136,6 +140,9 @@ internal static class Export
             string directory;
             try { directory = LocalProfile.Resolve(p.GetValue(output)!, Environment.CurrentDirectory, "output"); }
             catch (InvalidSetting) { return Output.Invalid("Invalid output path."); }
+            if (scope != null && (scope.Length < 66 || scope[64] != ':' || !ResourceId.ValidVersion(scope[..64]) ||
+                !ResourceId.ValidPath(scope[65..]) || target is not ("raw" or "json")))
+                return Output.Invalid("Use VERSION:mounted/path with raw or json.");
             var settings = Profiles.Read(selection);
             try
             {
