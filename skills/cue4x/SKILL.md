@@ -1,6 +1,6 @@
 ---
 name: cue4x
-description: Use Cue4X to search authorized Unreal Engine archives, inspect packages and references, compare numbered textures, and export selected images or audio.
+description: Use Cue4X to search authorized Unreal Engine archives, inspect packages and references, compare numbered textures, preview short audio clips, and export selected images or audio.
 ---
 
 # Cue4X
@@ -24,7 +24,7 @@ Inspect a matching package ID to distinguish exports by type, name and slot, inc
 ## Choose and export
 
 - Preview a short list of Texture2D object IDs together. Open the returned local image with your image viewer and judge the visual match yourself. Map the requested printed number to the same response's item by `number`, checking for failures. Keep gaps in numbering. If you cannot see the image or the choice is ambiguous, ask for a number from that sheet. Export only the corresponding object ID as PNG.
-- For a non-streaming SoundWave use its inspected object ID. For a standalone WAV or Ogg use the file ID from a file search. Check for mono or stereo PCM16 or Vorbis support. Choose `audio` to preserve the payload in an .audio file or `wav` for PCM16 playback. Report unsupported codecs or damaged inputs.
+- For a non-streaming SoundWave use its inspected object ID. For a standalone WAV or Ogg use the file ID from a file search. Check for mono or stereo PCM16 or Vorbis support. For a short sample, run `cue4x preview "$track" --duration-ms 1000` with one returned ID. Check the ID, sample rate, channels, frame count and actual duration. Short clips end early. Read the temporary WAV at the returned path promptly and avoid starting playback. For a permanent export, choose `audio` to preserve the payload in an .audio file or `wav` for PCM16 playback. Report unsupported codecs or damaged inputs.
 - Give export a fresh output directory. Verify each successful ID, written flag, path and byte count against the file. On partial success (6), retain successes and isolate failed IDs by code. For an occupied path, retry only the failed selection in a fresh directory. Require explicit permission to overwrite. Stop if correction needs new inputs. Report what was written and what failed.
 
 ## Background search
