@@ -19,7 +19,7 @@ internal static class RigExport
             IMeshExportFormat writer = format == "pskx" ? new ActorXMeshFormat() : new UEFormatMeshFormat();
             return writer.BuildSkeleton(obj.Name, obj.GetPathName(), options, dto).Single().Data;
         }
-        if (obj is not UAnimSequence sequence || format is not ("psa" or "ueanim"))
+        if (obj is not UAnimSequence sequence || format is not ("psa" or "ueanim" or "usda"))
             throw new SelectionError("unsupported");
         if (sequence.Skeleton == null || !sequence.Skeleton.TryLoad<USkeleton>(out var rig))
             throw new SelectionError("missing_skeleton");
@@ -35,7 +35,16 @@ internal static class RigExport
             map.Any(track => (uint)track.BoneTreeIndex >= rig.BoneCount) ||
             map.Select(track => track.BoneTreeIndex).Distinct().Count() != map.Length)
             throw new SelectionError("decode_failed");
-        IAnimExportFormat animation = format == "psa" ? new ActorXAnimFormat() : new UEFormatAnimFormat();
+        if (format == "usda" && (!float.IsFinite(sequence.NumFrames / sequence.SequenceLength) ||
+            sequence.RawAnimationData.Any(track => track.PosKeys.Length + track.RotKeys.Length + track.ScaleKeys.Length == 0)))
+            throw new SelectionError("decode_failed");
+
+        IAnimExportFormat animation = format switch
+        {
+            "psa" => new ActorXAnimFormat(),
+            "usda" => new UsdAnimFormat(),
+            _ => new UEFormatAnimFormat()
+        };
         var set = rig.ConvertAnims(sequence);
         return animation.Build(obj.Name, obj.GetPathName(), options, set).Single().Data;
     }

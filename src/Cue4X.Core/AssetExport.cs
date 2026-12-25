@@ -140,7 +140,8 @@ public static class AssetExport
                         }
                         if (format == "abc")
                             bytes = GroomExport.Encode(obj, options, token);
-                        else if (format is "psa" or "ueanim" || obj.ExportType == "Skeleton" && format is "pskx" or "uemodel")
+                        else if (format == "usda" && obj.ExportType == "AnimSequence" ||
+                                 format is "psa" or "ueanim" || obj.ExportType == "Skeleton" && format is "pskx" or "uemodel")
                         {
                             if (lod != null) throw new SelectionError("invalid_argument");
                             bytes = RigExport.Encode(obj, format, options);
