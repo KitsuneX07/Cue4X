@@ -34,7 +34,11 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
         return Parse(file, File.ReadAllText(file));
     }
 
-    public static LocalProfile Parse(string file, string json)
+    public MappingEndpoint? MappingsEndpoint { get; private init; }
+
+    public static LocalProfile ReadSaved(string file) => Parse(file, File.ReadAllText(file), true);
+
+    public static LocalProfile Parse(string file, string json, bool named = false)
     {
         var directory = Path.GetDirectoryName(file)!;
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions
@@ -42,7 +46,15 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
             AllowDuplicateProperties = false
         });
         var data = document.RootElement;
-        Fields(data, "profile", "root", "game", "texturePlatform", "versioning", "mappings", "keysFile");
+        Fields(data, "profile", "root", "game", "texturePlatform", "versioning", "mappings", "keysFile", "mappingsEndpoint");
+        MappingEndpoint? endpoint = null;
+        if (data.TryGetProperty("mappingsEndpoint", out var remote))
+        {
+            if (!named || data.TryGetProperty("mappings", out _) || remote.ValueKind != JsonValueKind.Object ||
+                remote.EnumerateObject().Any(p => p.Name is not ("url" or "path")))
+                throw new InvalidSetting("mappingsEndpoint");
+            endpoint = MappingEndpoint.Create(Text(remote, "url"), Text(remote, "path"));
+        }
         string Input(string field) => Resolve(Text(data, field), directory, field);
 
         var game = Text(data, "game");
@@ -79,9 +91,10 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
 
         var versions = new VersionContainer(Enum.Parse<EGame>(game), Enum.Parse<ETexturePlatform>(platform),
             customVersions: custom, optionOverrides: options, mapStructTypesOverrides: maps);
-        return new LocalProfile(Input("root"), game, versions,
-            data.TryGetProperty("mappings", out _) ? Input("mappings") : null,
-            data.TryGetProperty("keysFile", out _) ? Input("keysFile") : null);
+        var root = Input("root");
+        return new LocalProfile(root, game, versions,
+            data.TryGetProperty("mappings", out _) ? Input("mappings") : endpoint?.Cache(file, root, game),
+            data.TryGetProperty("keysFile", out _) ? Input("keysFile") : null) { MappingsEndpoint = endpoint };
     }
 
     private static Dictionary<string, T>? Overrides<T>(JsonElement settings, string field, Func<JsonElement, T> parse)
