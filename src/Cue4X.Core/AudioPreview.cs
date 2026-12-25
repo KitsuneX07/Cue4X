@@ -7,10 +7,10 @@ public sealed record AudioClip(string Id, string Path, int Bytes, int SampleRate
 
 public static class AudioPreview
 {
-    public static AudioClip? Create(GameMount mount, ResourceIndex index, string id, int durationMs, string cache, string root)
+    public static AudioClip? Create(GameMount mount, ResourceIndex index, string id, int durationMs, string cache, string root, string? audioFormat = null)
     {
         if (mount.Info.Partial) throw new SelectionError("mount_failed");
-        var bytes = TryDecode(mount, index.Resolve(id), durationMs);
+        var bytes = TryDecode(mount, index.Resolve(id), durationMs, audioFormat);
         if (bytes == null) return null;
         var rate = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(24));
         var channels = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(22));
@@ -19,7 +19,7 @@ public static class AudioPreview
         return new(id, path, bytes.Length, rate, channels, frames, frames * 1000d / rate);
     }
 
-    private static byte[]? TryDecode(GameMount mount, Selection selection, int durationMs)
+    private static byte[]? TryDecode(GameMount mount, Selection selection, int durationMs, string? audioFormat)
     {
         if (durationMs is < 1 or > 30000) throw new SelectionError("invalid_argument");
         const int maxBytes = 64 * 1024 * 1024;
@@ -34,11 +34,11 @@ public static class AudioPreview
                 if (wave == null) return null;
                 if (wave.RunningPlatformData?.Chunks.Sum(chunk => (long?)chunk?.BulkData.GetDataSize()) > maxBytes ||
                     wave.RawData?.GetDataSize() > maxBytes ||
-                    wave.CompressedFormatData?.Formats.Values.Any(data => data.GetDataSize() > maxBytes) == true)
+                    wave.CompressedFormatData?.Formats.Count == 1 && wave.CompressedFormatData.Formats.Values.Any(data => data.GetDataSize() > maxBytes) == true)
                     throw new NotSupportedException();
-                return AudioExport.Extract(wave, "wav", durationMs);
+                return AudioExport.Extract(wave, "wav", durationMs, audioFormat);
             }
-            if (file.IsUePackage) throw new SelectionError("invalid_argument");
+            if (audioFormat != null || file.IsUePackage) throw new SelectionError("invalid_argument");
             if (!AudioExport.Supports(file.Extension.ToLowerInvariant()) || file.Size > maxBytes)
                 throw new NotSupportedException();
             return AudioExport.Convert(file.Read(), "wav", durationMs, file.Extension.ToLowerInvariant());

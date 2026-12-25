@@ -12,8 +12,23 @@ internal static class AudioExport
 
     internal static bool Supports(string codec) => codec is "wav" or "ogg" || Compressed(codec);
 
-    internal static byte[] Extract(USoundWave wave, string format, int? durationMs = null)
+    internal static byte[] Extract(USoundWave wave, string format, int? durationMs = null, string? audioFormat = null)
     {
+        if (!wave.bStreaming && wave.CompressedFormatData?.Formats is { Count: > 1 } formats)
+        {
+            if (audioFormat == null) throw new SelectionError("ambiguous_source");
+            foreach (var (name, bulk) in formats)
+            {
+                if (name.Text != audioFormat) continue;
+                if (durationMs != null && bulk.GetDataSize() > 64 * 1024 * 1024)
+                    throw new NotSupportedException();
+                var payload = bulk.Data;
+                if (payload is not { Length: > 0 }) throw new InvalidDataException();
+                return Convert(payload, format, durationMs, name.Text.Split('_')[0].ToLowerInvariant());
+            }
+            throw new SelectionError("not_found");
+        }
+        if (audioFormat != null) throw new SelectionError("not_found");
         if (wave.bStreaming)
         {
             var platform = wave.RunningPlatformData ?? throw new InvalidDataException();
@@ -31,8 +46,6 @@ internal static class AudioExport
                 !platform.Chunks[0].BulkData.Data.AsSpan().StartsWith("RIFF"u8))
                 throw new NotSupportedException();
         }
-        else if (wave.CompressedFormatData?.Formats.Count > 1)
-            throw new NotSupportedException();
         wave.Decode(false, out var codec, out var data);
         return Convert(data ?? throw new InvalidDataException(), format, durationMs, codec.Split('_')[0].ToLowerInvariant());
     }

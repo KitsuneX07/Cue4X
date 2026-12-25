@@ -9,7 +9,7 @@ internal static class Preview
 {
     internal sealed record Result(PreviewPage? Page = null, string? Error = null, AudioClip? Audio = null);
 
-    internal sealed record Query(string[] Ids, int? Size, int? DurationMs)
+    internal sealed record Query(string[] Ids, int? Size, int? DurationMs, string? AudioFormat = null)
     {
         public Result Run(LocalProfile profile, GameMount mount, Func<ResourceIndex> index)
         {
@@ -19,10 +19,10 @@ internal static class Preview
                 var resources = index();
                 if (Ids.Length == 1 && Size == null && !ResourceId.Parse(Ids[0]).IsImageFile)
                 {
-                    var clip = AudioPreview.Create(mount, resources, Ids[0], DurationMs ?? 5000, cache, profile.Root);
+                    var clip = AudioPreview.Create(mount, resources, Ids[0], DurationMs ?? 5000, cache, profile.Root, AudioFormat);
                     if (clip != null) return new(Audio: clip);
                 }
-                if (DurationMs != null) return new(Error: "unsupported");
+                if (DurationMs != null || AudioFormat != null) return new(Error: "unsupported");
                 return new(TexturePreview.Create(profile, mount, resources, Ids, Size, cache));
             }
             catch (SelectionError error) { return new(Error: error.Code); }
@@ -33,6 +33,7 @@ internal static class Preview
     public static Command Create()
     {
         var ids = new Argument<string[]>("object-id") { Arity = new ArgumentArity(1, 16), Description = "One SoundWave object or standalone audio file ID, or 1–16 texture object IDs or PNG/JPG/JPEG/BMP/SVG file IDs. Virtual Texture2D and UDIM use the first complete single-layer raw GPU mip with exact tile coverage." };
+        var audioFormat = new Option<string>("--audio-format") { Description = "Exact audioFormats key from inspect on a multi-format SoundWave object." };
         var duration = new Option<int?>("--duration-ms") { Description = "Audio only. First 1–30000 milliseconds (default 5000), whole frames, no padding. PCM16 WAV, Ogg Vorbis, HCA, ADX, optional vgmstream tracks or RADA via radadec." };
         var size = new Option<int?>("--size") { Description = "Fit within 64–512 pixels. Default original for one, 256 per sheet cell." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
@@ -54,6 +55,7 @@ internal static class Preview
         command.Add(ids);
         command.Add(size);
         command.Add(duration);
+        command.Add(audioFormat);
         command.Add(profile);
         command.Add(independent);
         command.SetAction((p, cancellation) => Task.FromResult(Profiles.Execute(() =>
@@ -69,6 +71,8 @@ internal static class Preview
                 foreach (var value in values)
                 {
                     var id = ResourceId.Parse(value);
+                    if (p.GetValue(audioFormat) is { } key && (string.IsNullOrWhiteSpace(key) || values.Length != 1 || edge != null || id.Slot == null))
+                        return Output.Invalid("Use --audio-format with one SoundWave object and no --size.");
                     if (id.Slot == null && !id.IsImageFile && (id.IsPackage || values.Length != 1 || edge != null))
                         return Output.Invalid("Pass texture objects, PNG/JPG/JPEG/BMP/SVG files or one audio ID.");
                 }
@@ -80,7 +84,7 @@ internal static class Preview
             var settings = Profiles.Read(selection);
             try
             {
-                var query = new Query(values, edge, ms);
+                var query = new Query(values, edge, ms, p.GetValue(audioFormat));
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, preview: query).Preview!;
                 if (result.Error != null) return Failure(result.Error);
                 if (result.Audio != null) return Output.Json(result.Audio);

@@ -12,6 +12,8 @@ public sealed record ExportSlot(ResourceId Id);
 public sealed record Inspection(string At, string? Name, string? Type, object? Value,
     IReadOnlyList<Inspection>? Children = null)
 {
+    public string[]? AudioFormats { get; init; }
+
     public static Inspection Open(GameMount mount, ResourceIndex index, ResourceId id)
     {
         if (!id.IsPackage)
@@ -50,7 +52,11 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
                 return new("", export?.Name.Text, export?.Class?.Name.Text, identity);
             }));
         var obj = Decode(package, slot);
-        return Properties("", obj.Name, obj.ExportType, obj.Properties, id);
+        var description = Properties("", obj.Name, obj.ExportType, obj.Properties, id);
+        if (obj is CUE4Parse.UE4.Assets.Exports.Sound.USoundWave { bStreaming: false } wave &&
+            wave.CompressedFormatData?.Formats is { Count: > 1 } formats)
+            return description with { AudioFormats = formats.Keys.Select(key => key.Text).Order(StringComparer.Ordinal).ToArray() };
+        return description;
     }
 
     public static IPackage Load(GameMount mount, Selection target) => mount.Provider.LoadPackage(target.File);
