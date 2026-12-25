@@ -23,7 +23,7 @@ internal static class EmbeddedExport
             {
                 if (mediaBank)
                 {
-                    var bank = MediaBank.Open(selection.File);
+                    var bank = MediaBank.Open(selection.File, index);
                     var total = 0L;
                     for (var i = 0; i < bank.Entries.Count; i++)
                     {
@@ -33,7 +33,7 @@ internal static class EmbeddedExport
                         if (total > 64 * 1024 * 1024) throw new SelectionError("unsupported");
                         var suffix = bank switch
                         {
-                            AwbBank => $"{entry.Id}.adx",
+                            AwbBank or AcbBank => $"{entry.Id}.adx",
                             FmodBank => "pcm",
                             _ => $"{entry.Id}.wem"
                         };
@@ -41,7 +41,7 @@ internal static class EmbeddedExport
                         Validate(name);
                         var path = Path.Combine(directory, name);
                         if (!paths.Add(path) || AssetExport.Linked(path)) throw new SelectionError("invalid_argument");
-                        files.Add(new(id, i, path, () => bank.Read(entry), entry));
+                        files.Add(new((bank as AcbBank)?.Owner ?? id, i, path, () => bank.Read(entry), entry));
                     }
                     plans.Add((id, files, files.Count == 0 ? "unsupported" : null));
                     continue;

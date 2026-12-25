@@ -10,9 +10,10 @@ internal abstract class MediaBank
     internal readonly List<Entry> Entries = [];
     protected readonly byte[] data;
 
-    internal static MediaBank Open(GameFile file) => file.Extension.ToLowerInvariant() switch
+    internal static MediaBank Open(GameFile file, ResourceIndex index) => file.Extension.ToLowerInvariant() switch
     {
         "bnk" or "pck" => new WwiseBank(file),
+        "acb" => new AcbBank(file, index),
         "awb" => new AwbBank(file),
         "bank" or "fsb" => new FmodBank(file),
         _ => throw new SelectionError("unsupported")
@@ -24,9 +25,11 @@ internal abstract class MediaBank
         data = file.Read();
     }
 
+    protected MediaBank(byte[] bytes) => data = bytes;
+
     internal abstract Inspection Page();
 
-    internal byte[] Read(Entry entry) => data.AsSpan(entry.Offset, entry.Bytes).ToArray();
+    internal virtual byte[] Read(Entry entry) => data.AsSpan(entry.Offset, entry.Bytes).ToArray();
 
     protected static void Require(bool valid)
     {
