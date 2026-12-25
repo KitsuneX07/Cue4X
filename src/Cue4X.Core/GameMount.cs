@@ -4,6 +4,8 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.MappingsProvider.Usmap;
+using CUE4Parse.UE4.IO;
+using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Readers;
 
@@ -173,6 +175,17 @@ public sealed class GameMount : IDisposable
         foreach (var reader in Provider.MountedVfs.OrderBy(r => r.Path, StringComparer.Ordinal))
             hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { reader.Path, reader.MountPoint, reader.ReadOrder, reader.FileCount }));
         var mounted = Provider.MountedVfs.Count;
+        // CUE4Parse loads script metadata before skipping readers without a directory index.
+        // GlobalData has no source identity, so only credit an unambiguous reader.
+        if (Provider.GlobalData != null)
+        {
+            var globals = Provider.UnloadedVfs.Concat(Provider.MountedVfs).OfType<IoStoreReader>()
+                .Where(reader => reader.Name.Equals("global.utoc", StringComparison.OrdinalIgnoreCase) ||
+                                 reader.Name.Equals("global_console_win.utoc", StringComparison.OrdinalIgnoreCase))
+                .Take(2).ToArray();
+            if (globals is [{ HasDirectoryIndex: false, TocResource.ChunkIds: [{ ChunkType: (byte)EIoChunkType5.ScriptObjects }] }])
+                mounted++;
+        }
         return new MountInfo(Convert.ToHexString(hash.GetHashAndReset()), mounted, archives - mounted,
             loose.Count, Provider.MappingsContainer?.MappingsForGame != null);
     }

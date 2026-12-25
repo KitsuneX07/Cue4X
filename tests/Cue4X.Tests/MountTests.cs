@@ -6,6 +6,32 @@ namespace Cue4X.Tests;
 public partial class CliTests
 {
     [Fact]
+    public async Task InfoCountsLoadedScriptMetadataAndReportsMissingPayloads()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var root = directory.CreateSubdirectory("data");
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE5_8","root":"data"}""");
+            foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", "IoStore")))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+
+            var complete = await Run(["info", "--no-daemon"], profile: profile);
+            Assert.Equal(0, complete.Exit);
+            Assert.Empty(complete.Stderr);
+            Assert.Equal(2, JsonLine(complete.Stdout).GetProperty("mounted").GetInt32());
+
+            File.Delete(Path.Combine(root.FullName, "global.ucas"));
+            var partial = await Run(["info", "--no-daemon"], profile: profile);
+            Assert.Equal(6, partial.Exit);
+            Assert.Equal(1, JsonLine(partial.Stdout).GetProperty("unavailable").GetInt32());
+            Assert.Contains("partial", partial.Stderr);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
     public async Task InfoSelectsProfilesAndReportsCoverageAcrossProcesses()
     {
         await Failure(5, "profile_required", "info");

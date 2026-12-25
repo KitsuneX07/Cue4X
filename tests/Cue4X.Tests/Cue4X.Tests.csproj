@@ -3,6 +3,8 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="../../external/CUE4Parse/CUE4Parse.Tests/Fixtures/UE5_8/IoStore/Tagged/global.u*;../../external/CUE4Parse/CUE4Parse.Tests/Fixtures/UE5_8/IoStore/Tagged/Uncompressed/*.u*"
+          Link="Fixtures/IoStore/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/mapped/Probe.usmap" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/**/*.pak" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/Audio.pak" CopyToOutputDirectory="PreserveNewest" TargetPath="Audio.pak" />
