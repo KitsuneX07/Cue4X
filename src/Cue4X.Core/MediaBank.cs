@@ -13,6 +13,7 @@ internal abstract class MediaBank
     internal static MediaBank Open(GameFile file) => file.Extension.ToLowerInvariant() switch
     {
         "bnk" or "pck" => new WwiseBank(file),
+        "awb" => new AwbBank(file),
         "bank" or "fsb" => new FmodBank(file),
         _ => throw new SelectionError("unsupported")
     };
