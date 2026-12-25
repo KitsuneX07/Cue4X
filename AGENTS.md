@@ -20,7 +20,9 @@ Unless the user requests a review or a stopping point, the lead agent is authori
 
 ## Implementation
 
-- Reuse the parser APIs in the pinned `external/CUE4Parse` submodule. Keep Cue4X-specific changes outside it.
+- For game support or parser upgrades, follow the [compatibility decision](docs/adr/0002-game-compatibility.md). Prefer the pinned CUE4Parse presets and keep Cue4X adaptations outside the submodule.
+- For profile settings, mappings or key sources, follow the [game profile design](docs/game-profiles.md). Preserve FModel conventions without depending on its installation.
+- Treat game data as read-only. Keep profiles, caches and artifacts outside the game data root.
 - Keep asset operations independent of argument parsing and output formatting.
 - Use the skill to teach workflows. Keep command syntax and option details in CLI help.
 

@@ -1,0 +1,71 @@
+# Game profiles
+
+This design covers setup for the [target CLI](cli.md#commands-and-cost). A profile lets another agent session reopen the same game data without guessing the engine version, scanning the machine or reading FModel settings.
+
+## Select a parser preset
+
+`cue4x games search [text]` searches the pinned CUE4Parse [EGame catalog](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/UE4/Versions/EGame.cs). It works offline without a profile. Match a literal substring of preset names, ignoring case. Omit the text to browse. Use the [CLI paging rules](cli.md#bounded-reads) in ordinal ID order, binding cursors to the catalog version.
+
+For example, `cue4x games search Wuthering` returns a parser choice.
+
+```json
+{"items":[{"id":"GAME_WutheringWaves","engine":"GAME_UE4_26","specialized":true}],"next":null}
+```
+
+Copy the returned `id` into `game`. The engine field describes the base version. Substituting `GAME_UE4_26` here would discard game-specific behavior. A catalog entry alone cannot confirm that a particular build will parse. See the [compatibility decision](adr/0002-game-compatibility.md).
+
+## Define the inputs
+
+A minimal profile needs an explicit directory and a preset. This illustrative `demo.json` uses the preset above with fictional paths.
+
+```json
+{
+  "root": "./Demo/Content/Paks",
+  "game": "GAME_WutheringWaves",
+  "texturePlatform": "DesktopMobile",
+  "mappings": "./Demo.usmap"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `root` | Required directory containing game data. Only enumerate files under this root. |
+| `game` | Required preset ID. Reject unknown names and numeric enum values. |
+| `texturePlatform` | Optional texture platform. Default to `DesktopMobile`. |
+| `versioning` | Optional overrides for `customVersions`, `options` and `mapStructTypes`. |
+| `mappings` | Optional path to a local `.usmap` for this game build. |
+| `keysFile` | Optional private local file of authorized keys. Accept a GUID-to-key map or the FModel main key and GUID-indexed dynamic key structure. |
+| `mappingsEndpoint`, `keysEndpoint` | Optional remote sources for a named profile. Each specifies a user-approved HTTPS `url` and an FModel-compatible JSON selection `path`. |
+
+Use the selected preset's defaults for omitted settings. Follow the [FModel versioning conventions](https://github.com/4sval/FModel/blob/0c760dfd06083879bda7cc4b657ea9d6cff4c76c/FModel/Settings/VersioningSettings.cs) for custom version records, boolean options and map key/value type pairs. Pass them to CUE4Parse as overrides. Reject unsupported settings with the offending field name. Never silently switch presets.
+
+## Reuse a profile
+
+The following sequence registers a local file as a named profile, checks its inputs, and queries the game.
+
+```sh
+cue4x profile create demo --from ./demo.json
+cue4x profile check demo
+cue4x info --profile demo
+cue4x search T_Shield --profile demo
+```
+
+- For game data commands, select a profile with `--profile` first, then `CUE4X_PROFILE`. A value ending in `.json` denotes a file. A bare name such as `demo` selects a saved profile. Reserve the `.json` suffix for files. A missing selection yields `profile_required`. Never fall back to the last game used.
+- Resolve a file argument against the caller's working directory and paths inside it against the file's directory. On creation, save a copy with resolved paths under the user's Cue4X configuration directory. Later edits to the source file do not alter the named profile.
+- `profile list` returns saved names and preset IDs only. Page in ordinal name order using the saved profile inventory as the cursor version. `profile create` rejects an existing name. `profile update demo --from ./revised.json` replaces the saved settings after validation. Both return the name and preset ID.
+- `profile check` validates the preset, overrides, directory and configured local or cached inputs without mounting or contacting endpoints. Report each configured input's availability. Use exit 2 for invalid settings and exit 5 for unavailable inputs. Use `info` to test mounting and `inspect` to verify a specific object's properties.
+
+## Refresh external data
+
+Local files and endpoints are alternatives for each input. Reject a profile that supplies both for the same input. Use a named profile for remote sources so the cache has an explicit owner.
+
+Only `profile update <name>` without `--from` contacts configured endpoints. Follow the [FModel endpoint conventions](https://github.com/4sval/FModel/blob/0c760dfd06083879bda7cc4b657ea9d6cff4c76c/FModel/Api/DynamicApiEndpoint.cs) for selecting mapping metadata or authorized main and dynamic keys. Validate the new inputs before replacing the previous cache. If refresh fails, preserve the last usable set and report the failure. Invalidate cached inputs when their source, game root or preset changes.
+
+Report which inputs changed and which are unavailable. Keep key material in private user storage. Exclude values, raw endpoint responses and authentication details from profiles, logs, receipts and mount tokens. Use local or cached inputs during ordinary queries. A missing required input produces a diagnostic with the next action, never a background download.
+
+## Acceptance scenarios
+
+1. Find a game-specific preset on a machine without game files or FModel. Verify that selecting it preserves its ID and applies only the requested overrides.
+2. Register a profile with relative paths, change working directory and reopen it by name. Check that an explicit file selection takes precedence over an environment default.
+3. Refresh from a controlled test endpoint with synthetic data. Simulate a failed refresh, verify the prior cache still works offline, and check both output streams for secret values.
+4. Change the effective preset, platform, overrides or mapping and reject a previous object ID. Two profiles with identical effective settings must yield the same mount version.

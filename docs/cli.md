@@ -1,6 +1,6 @@
 # Cue4X CLI design
 
-This document defines the target CLI v1 contract. Check the installed binary's schema for implemented capabilities. Examples use fictional game data and shortened version tokens. See the [glossary](../GLOSSARY.md) for the distinction between packages, objects, and artifacts.
+This document defines the target CLI v1 contract. Examples use fictional game data and shortened version tokens. See the [glossary](../GLOSSARY.md) for the distinction between packages, objects, and artifacts.
 
 ## One task across three processes
 
@@ -49,10 +49,15 @@ Enumerate visible [package entries](https://github.com/FabianFG/CUE4Parse/blob/1
 
 ## Commands and cost
 
-Use verbs for user tasks. Keep resource types in results and format choices in arguments. A new texture class should not require a new command family.
+Use verbs for asset operations. Keep resource types in results and format choices in arguments. Group preset discovery and persistent configuration under `games` and `profile`. These setup commands follow the [game profile design](game-profiles.md) and never mount game data.
 
 | Call | Work and result |
 | --- | --- |
+| `games search [text]` | List available engine and game-specific parser presets from the installed reader. |
+| `profile list` | List saved profiles without inspecting installed games. |
+| `profile create <name> --from FILE` | Save settings from an explicit JSON profile. |
+| `profile check <name-or-file>` | Validate settings and report local input availability offline. |
+| `profile update <name> [--from FILE]` | Replace settings from a file or, when omitted, refresh configured remote inputs. |
 | `info` | Mount and report version, mounted and unavailable archive counts, mapping availability and bounded diagnostics. Successful mounting alone says nothing about property decoding. |
 | `search [text] [--under prefix]` | Filter visible package paths by literal substring and optional directory prefix at a segment boundary, both ordinal case-insensitive. Omit text to browse. Read only the index. |
 | `inspect <package-id>` | List export slots in ascending order with name and type when known. Prefer export metadata. Keep unknown types explicit as `null`. |
@@ -72,23 +77,17 @@ For example, an object page can contain the following rows. Reuse the object ID 
 
 ## Mount lifetime
 
-Use an explicit JSON profile. Resolve `--profile FILE` first, then `CUE4X_PROFILE`. A missing profile is an error for data commands. Resolve relative profile entries against the profile's directory and relative output paths against the caller's working directory.
+For `info`, `search`, `inspect`, `refs` and `export`, select a [saved profile or explicit JSON file](game-profiles.md#reuse-a-profile) with `--profile <name-or-file>` or `CUE4X_PROFILE`. Resolve relative output paths against the caller's working directory. Treat the game data root as read-only, even with `--overwrite`.
 
-```json
-{"root":"./Demo/Content/Paks","game":"GAME_UE5_3","mappings":"./Demo.usmap"}
-```
-
-`root` and the CUE4Parse [game preset](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/UE4/Versions/EGame.cs) are required. `mappings` is an optional local file. For archives requiring user-supplied keys, accept an optional `keysFile` pointing to a private local GUID-to-key JSON map. Keep key values out of arguments, output, logs and version tokens. Report missing prerequisites without echoing raw configuration or upstream exceptions.
-
-1. Validate arguments before accessing game data. Open one provider per invocation, discover local archives and loose files, load supplied mappings, and mount available archives.
-2. Derive a repeatable version token from the profile's resolved root, game preset, reader version, mapping identity, sorted source inventory and mount outcomes. Include relative paths, sizes, modification times and precedence of data files including payloads. Ignore enumeration order, process IDs and secret values. Treat a detected change as `stale_id` or `stale_cursor` before reading a slot or writing output.
-3. Reuse the mount and loaded packages across a batch. Dispose on success, cancellation and failure. Keep no implicit state between invocations.
+1. Validate arguments before accessing game data. Open one provider per invocation, enumerate archives and loose files under the configured root, load local or cached inputs, and mount available archives.
+2. Derive a repeatable version token from the resolved root, parser preset, platform, effective overrides, reader version, mapping identity, sorted source inventory and mount outcomes. Include relative paths, sizes, modification times and precedence of data files including payloads. Ignore the profile name, enumeration order, process IDs and secret values. Treat a detected change as `stale_id` or `stale_cursor` before reading a slot or writing output.
+3. Reuse the mount and loaded packages across a batch. Dispose on success, cancellation and failure. Persist profiles and refreshed inputs only. Each invocation opens its own mount.
 
 This assumes the installation stays quiescent during a call. The metadata token cannot detect in-place replacement with identical metadata. It is a change detector, not proof of identical content. Record cold and repeated mount time separately from query and decode time before adding a persistent index or resident process.
 
 ## Output and recovery
 
-Data commands write one compact UTF-8 JSON value plus a newline to stdout. No prompts, progress, color or library logs on stdout. Diagnostics use one JSON object on stderr for each failed invocation. Callers branch on exit status and `code`, never on message text.
+Setup and data commands write one compact UTF-8 JSON value plus a newline to stdout on success. No prompts, progress, color or library logs on stdout. Diagnostics use one JSON object on stderr for each failed invocation. Report missing prerequisites without echoing raw configuration or upstream exceptions. Callers branch on exit status and `code`, never on message text.
 
 | Exit | Meaning | Examples of stable codes |
 | ---: | --- | --- |
@@ -124,7 +123,7 @@ In this mixed batch the first line goes to stdout and the second to stderr.
 
 ### Bounded reads
 
-Paged results use `items` and `next`. Default to 20 rows, accept `--limit 1..100`, and use ordinal path order for package lists. Return `next:null` only at the end of available results. Repeat the same query with `--cursor TOKEN` to continue. Bind the opaque cursor to the mount version, command, filters, target, selector, projection and position. Reject malformed or mismatched cursors. Pagination alone never signals partial failure.
+Paged results use `items` and `next`. Default to 20 rows, accept `--limit 1..100`, and use ordinal path order for package lists. Return `next:null` only at the end of available results. Repeat the same query with `--cursor TOKEN` to continue. Bind the opaque cursor to the version of the queried mount or catalog, command, filters, target, selector, projection and position. Reject malformed or mismatched cursors. Pagination alone never signals partial failure.
 
 Use `--fields` to project row fields on search, inspect and refs. Always retain IDs or selectors. Invalid fields fail before expensive work. Truncate long text previews at 256 Unicode scalar values with `truncated:true`. For a selected string, `--offset` and `--length` read a slice in the same units (default 256, maximum 4096) and return `nextOffset` or null. Keep identifiers intact and binary data out of stdout.
 
