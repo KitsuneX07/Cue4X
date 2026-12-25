@@ -9,11 +9,11 @@ internal static class Export
 {
     internal sealed record Result(Artifact[]? Items = null, string? Error = null);
 
-    internal sealed record Query(string[] Ids, string Directory, bool Overwrite)
+    internal sealed record Query(string[] Ids, string Directory, bool Overwrite, string Format)
     {
         public Result Run(LocalProfile profile, GameMount mount, Func<ResourceIndex> index)
         {
-            try { return new(TextureExport.Write(profile, mount, index(), Ids, Directory, Overwrite)); }
+            try { return new(AssetExport.Write(profile, mount, index(), Ids, Directory, Overwrite, Format)); }
             catch (SelectionError error) { return new(Error: error.Code); }
             catch (InvalidSetting) { return new(Error: "invalid_argument"); }
             catch (Exception) { return new(Error: "io_error"); }
@@ -22,19 +22,20 @@ internal static class Export
 
     public static Command Create()
     {
-        var ids = new Argument<string[]>("object-id") { Arity = new ArgumentArity(1, 20), Description = "1–20 object IDs from inspect." };
-        var format = new Option<string>("--format") { Required = true, Description = "png" };
+        var ids = new Argument<string[]>("id") { Arity = new ArgumentArity(1, 20), Description = "1–20 object IDs from inspect or standalone audio file IDs from search." };
+        var format = new Option<string>("--format") { Required = true, Description = "png (Texture2D), audio (original .audio payload), wav (PCM16 WAV or decoded Ogg Vorbis). Mono/stereo non-streaming SoundWave or standalone .wav/.ogg, PCM16 or Vorbis only." };
         var output = new Option<string>("--output") { Required = true, Description = "Destination directory relative to caller or absolute." };
         var overwrite = new Option<bool>("--overwrite") { Arity = ArgumentArity.Zero, Description = "Replace existing files atomically." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
-        var command = new CliCommand("export", "Write selected 2D textures as PNG.",
+        var command = new CliCommand("export", "Write Texture2D PNGs or single audio tracks.",
             "cue4x export 'obj:<version>:Fixture/Content/Shield.uasset#1' --format png --output ./out",
-            new { partial = "boolean", items = new[] { new { id = "object ID", written = "boolean", path = "absolute path on success", bytes = "integer on success", code = "failure only" } } })
+            new { partial = "boolean", items = new[] { new { id = "object or file ID", written = "boolean", path = "absolute path on success", bytes = "integer on success", code = "failure only" } } })
         {
+            Conversions = ["png", "audio", "wav"],
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
                 "mapping_required", "unsupported", "decode_failed", "io_error", "output_exists", "daemon_unavailable", "partial"],
-            Cost = "Mount once, decode and publish up to 20 PNGs synchronously.",
+            Cost = "Mount once, decode and publish up to 20 artifacts synchronously.",
             Recovery = "Retry only failed IDs after fixing the destination or data."
         };
         command.Add(ids);
@@ -45,14 +46,19 @@ internal static class Export
         command.Add(independent);
         command.SetAction((p, cancellation) => Task.FromResult(Profiles.Execute(() =>
         {
-            if (p.GetValue(format) != "png") return Output.Invalid("Use --format png.");
+            var target = p.GetValue(format);
+            if (target is not ("png" or "audio" or "wav")) return Output.Invalid("Use --format png, audio or wav.");
             var values = p.GetValue(ids)!;
             try
             {
                 foreach (var value in values)
-                    if (ResourceId.Parse(value).Slot == null) return Output.Invalid("Pass object IDs from inspect.");
+                {
+                    var id = ResourceId.Parse(value);
+                    if (id.Slot == null && (id.IsPackage || target == "png"))
+                        return Output.Invalid("Pass object IDs for PNG or object/file IDs for audio.");
+                }
             }
-            catch (SelectionError) { return Output.Invalid("Pass object IDs from inspect."); }
+            catch (SelectionError) { return Output.Invalid("Pass valid resource IDs."); }
             var selection = p.GetValue(profile) ?? Environment.GetEnvironmentVariable("CUE4X_PROFILE");
             if (string.IsNullOrWhiteSpace(selection))
                 return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile or set CUE4X_PROFILE.");
@@ -62,7 +68,7 @@ internal static class Export
             var settings = Profiles.Read(selection);
             try
             {
-                var query = new Query(values, directory, p.GetValue(overwrite));
+                var query = new Query(values, directory, p.GetValue(overwrite), target);
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, export: query).Export!;
                 if (result.Error != null) return Failure(result.Error);
                 var items = result.Items!;
@@ -80,7 +86,7 @@ internal static class Export
             catch (Daemon.Unavailable) { return Daemon.Error(); }
             catch (Exception) { return Failure("mount_failed"); }
 
-            int Failure(string code) => Output.Error(Class(code), code, "Could not export every texture.", command.Recovery!);
+            int Failure(string code) => Output.Error(Class(code), code, "Could not export every resource.", command.Recovery!);
         })));
         return command;
     }

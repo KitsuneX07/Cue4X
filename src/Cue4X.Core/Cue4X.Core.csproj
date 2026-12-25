@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <InternalsVisibleTo Include="Cue4X.Tests" />
+    <PackageReference Include="NVorbis" />
     <ProjectReference Include="../../external/CUE4Parse/CUE4Parse-Conversion/CUE4Parse-Conversion.csproj" />
   </ItemGroup>
 </Project>

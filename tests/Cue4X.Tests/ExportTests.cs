@@ -107,3 +107,79 @@ public partial class CliTests
         }
     }
 }
+
+public partial class CliTests
+{
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExportSingleTracks(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        var output = Path.Combine(directory.FullName, "out");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+        async Task<string> Track(string name)
+        {
+            return (await Check(0, null, "search", name, "--kind", "file"))[0].GetProperty("id").GetString()!;
+        }
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            var pak = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Audio.pak"));
+            File.WriteAllBytes(Path.Combine(root.FullName, "Audio.pak"), pak);
+            var package = (await Check(0, null, "search", "Pulse"))[0].GetProperty("id").GetString()!;
+            var sound = (await Check(0, null, "inspect", package))[0].GetProperty("id").GetString()!;
+            var click = await Track("Click");
+            var ogg = await Track("Impulse");
+            var broken = await Track("Broken");
+            var unsupported = await Track("Unsupported");
+            string[] wav = ["--format", "wav", "--output", "out"];
+            await Check(2, "invalid_argument", ["export", click, "--format", "wav", "--output", "data"]);
+            await Check(4, "stale_id", ["export", click, ogg[..5] + new string('0', 64) + ogg[69..], ..wav]);
+            await Check(5, "decode_failed", ["export", broken, ..wav]);
+            await Check(5, "unsupported", ["export", unsupported, ..wav]);
+            Assert.False(Directory.Exists(output));
+            var rows = await Check(0, null, ["export", sound, click, ogg, ..wav]);
+            Assert.Equal(3, rows.GetArrayLength());
+            foreach (var row in rows.EnumerateArray())
+            {
+                var bytes = File.ReadAllBytes(row.GetProperty("path").GetString()!);
+                Assert.Equal(1644, bytes.Length);
+                Assert.Equal("RIFF", System.Text.Encoding.ASCII.GetString(bytes, 0, 4));
+                Assert.Equal("WAVE", System.Text.Encoding.ASCII.GetString(bytes, 8, 4));
+                Assert.Equal(1, BitConverter.ToInt16(bytes, 20));
+                Assert.Equal(1, BitConverter.ToInt16(bytes, 22));
+                Assert.Equal(8000, BitConverter.ToInt32(bytes, 24));
+                Assert.Equal(16, BitConverter.ToInt16(bytes, 34));
+                Assert.Equal(1600, BitConverter.ToInt32(bytes, 40));
+                Assert.True(BitConverter.ToInt16(bytes, 44) > 1000);
+            }
+            await Check(4, "output_exists", ["export", click, ..wav]);
+            await Check(0, null, "export", sound, click, ogg, "--format", "audio", "--output", "out");
+            var original = File.ReadAllBytes(Path.Combine(output, "Click.audio"));
+            Assert.Equal(original, File.ReadAllBytes(Path.Combine(output, "Pulse.audio")));
+            Assert.Equal(16000, BitConverter.ToInt16(original, 44));
+            Assert.True(pak.AsSpan().IndexOf(original) >= 0);
+            var compressed = File.ReadAllBytes(Path.Combine(output, "Impulse.audio"));
+            Assert.True(compressed.AsSpan().StartsWith("OggS"u8));
+            Assert.True(pak.AsSpan().IndexOf(compressed) >= 0);
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+}

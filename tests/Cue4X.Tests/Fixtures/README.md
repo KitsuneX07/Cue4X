@@ -24,3 +24,9 @@ stores one pixel. An independent PNG reader should return RGBA
 (red, 2, 3, 255) at (0, 0) in a 1 x 1 image. The generator writes only
 the fields needed by the pinned reader. Unreal Editor round trips are
 outside this fixture's scope.
+
+Audio.pak uses a mono 8 kHz, 800-frame impulse (16000 then 799 zeros).
+Run generate.py with FFmpeg including libvorbis on PATH to rebuild it.
+Pulse contains the same inline PCM16 WAV as Click.wav. Impulse.ogg encodes
+that signal. Broken.wav lacks four bytes.
+Unsupported.wav carries a synthetic WMA format tag for the missing codec case.

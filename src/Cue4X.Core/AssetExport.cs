@@ -1,5 +1,7 @@
 using System.Text.RegularExpressions;
 using CUE4Parse.FileProvider;
+using CUE4Parse.FileProvider.Objects;
+using CUE4Parse.UE4.Assets.Exports.Sound;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Objects.UObject;
@@ -10,11 +12,12 @@ namespace Cue4X.Core;
 
 public sealed record Artifact(string Id, bool Written, string? Path = null, long? Bytes = null, string? Code = null);
 
-public static class TextureExport
+public static class AssetExport
 {
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, string directory, bool overwrite)
+        string[] ids, string directory, bool overwrite, string format)
     {
+        if (format is not ("png" or "audio" or "wav")) throw new SelectionError("invalid_argument");
         if (mount.Info.Partial) throw new SelectionError("mount_failed");
         if (ids.Length is < 1 or > 20 || !Path.IsPathFullyQualified(directory) ||
             LocalProfile.Resolve(directory, Environment.CurrentDirectory, "output") != directory)
@@ -23,29 +26,64 @@ public static class TextureExport
         for (var source = new DirectoryInfo(profile.Root); source != null; source = source.Parent)
             if (Linked(source.FullName) || source.Name.Contains('~')) throw new SelectionError("invalid_argument");
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var plans = new List<(string Id, IPackage Package, int Slot, string Path)>();
+        var plans = new List<(string Id, IPackage? Package, int Slot, GameFile File, string Path)>();
         foreach (var id in ids)
         {
-            IPackage? loaded = null;
-            var selection = index.ResolveObject(id, file => (loaded = mount.Provider.LoadPackage(file)).ExportMapLength);
-            var package = loaded!;
-            var slot = selection.Slot!.Value;
-            var name = package is Package legacy ? legacy.ExportMap[slot].ObjectName.Text :
-                package.ResolvePackageIndex(new FPackageIndex(package, slot + 1))?.Name.Text;
+            IPackage? package = null;
+            var selection = index.Resolve(id);
+            var slot = selection.Slot ?? -1;
+            string? name;
+            if (slot >= 0)
+            {
+                package = mount.Provider.LoadPackage(selection.File);
+                if (slot >= package.ExportMapLength) throw new SelectionError("not_found");
+                name = package is Package legacy ? legacy.ExportMap[slot].ObjectName.Text :
+                    package.ResolvePackageIndex(new FPackageIndex(package, slot + 1))?.Name.Text;
+            }
+            else
+            {
+                if (format == "png" || selection.File.IsUePackage) throw new SelectionError("invalid_argument");
+                name = selection.File.NameWithoutExtension;
+            }
             if (string.IsNullOrWhiteSpace(name) || Unsafe(name)) throw new SelectionError("invalid_argument");
-            var path = Path.Combine(directory, name + ".png");
-            if (!paths.Add(path) || Linked(path)) throw new SelectionError("invalid_argument");
-            plans.Add((id, package, slot, path));
+            var path = Path.Combine(directory, name + "." + format);
+            if (name.Length + format.Length > 254 || !paths.Add(path) || Linked(path)) throw new SelectionError("invalid_argument");
+            plans.Add((id, package, slot, selection.File, path));
         }
 
         var options = new ExportOptions(texturePlatform: profile.Versions.Platform, exportHdrTexturesAsHdr: false);
         return plans.Select(WriteOne).ToArray();
 
-        Artifact WriteOne((string Id, IPackage Package, int Slot, string Path) plan)
+        Artifact WriteOne((string Id, IPackage? Package, int Slot, GameFile File, string Path) plan)
         {
             byte[] bytes;
-            try { bytes = Decode(plan.Package, plan.Slot, options, false); }
+            try
+            {
+                if (plan.Package == null)
+                {
+                    if (plan.File.Extension.ToLowerInvariant() is not ("wav" or "ogg"))
+                        return new Artifact(plan.Id, false, Code: "unsupported");
+                    bytes = AudioExport.Convert(plan.File.Read(), format);
+                }
+                else
+                {
+                    if (format == "png")
+                        bytes = Decode(plan.Package, plan.Slot, options, false);
+                    else
+                    {
+                        if (plan.Package.HasFlags(EPackageFlags.PKG_UnversionedProperties) && plan.Package.Mappings == null)
+                            return new Artifact(plan.Id, false, Code: "mapping_required");
+                        var obj = plan.Package.GetExport(plan.Slot);
+                        if (obj == null) return new Artifact(plan.Id, false, Code: "decode_failed");
+                        if (obj is not USoundWave wave || wave.ExportType != "SoundWave")
+                            return new Artifact(plan.Id, false, Code: "unsupported");
+                        bytes = AudioExport.Extract(wave, format);
+                    }
+                }
+            }
             catch (SelectionError error) { return new Artifact(plan.Id, false, Code: error.Code); }
+            catch (NotSupportedException) { return new Artifact(plan.Id, false, Code: "unsupported"); }
+            catch (Exception) { return new Artifact(plan.Id, false, Code: "decode_failed"); }
 
             try
             {
