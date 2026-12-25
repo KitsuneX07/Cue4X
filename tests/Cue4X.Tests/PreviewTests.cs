@@ -170,6 +170,98 @@ public partial class CliTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task BitmapFilesRoundTripAcrossProcesses(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6 && args[0] == "preview") return JsonLine(result.Stdout);
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+        async Task<string> ObjectId(string name, int slot)
+        {
+            var package = (await Check(0, null, "search", name))[0].GetProperty("id").GetString()!;
+            return (await Check(0, null, "inspect", package))[slot].GetProperty("id").GetString()!;
+        }
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures"), "*.pak"))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "preview", "Preview.pak"),
+                Path.Combine(root.FullName, "Preview.pak"));
+            using var pattern = new Image<Rgba32>(32, 16, new Rgba32(210, 30, 10));
+            pattern[0, 0] = new Rgba32(10, 50, 220, 90);
+            pattern.SaveAsPng(Path.Combine(root.FullName, "Alpha.png"));
+            pattern.SaveAsBmp(Path.Combine(root.FullName, "Bottom.bmp"));
+            pattern.SaveAsJpeg(Path.Combine(root.FullName, "Photo.JPG"));
+            pattern.SaveAsJpeg(Path.Combine(root.FullName, "Long.jpeg"));
+            File.WriteAllText(Path.Combine(root.FullName, "Broken.png"), "broken");
+            File.Copy(Path.Combine(root.FullName, "Bottom.bmp"), Path.Combine(root.FullName, "Wrong.jpg"));
+            var huge = File.ReadAllBytes(Path.Combine(root.FullName, "Bottom.bmp"));
+            BitConverter.GetBytes(8193).CopyTo(huge, 18);
+            File.WriteAllBytes(Path.Combine(root.FullName, "Huge.bmp"), huge);
+            var shield = await ObjectId("Shield", 1);
+            async Task<string> Find(string name) =>
+                (await Check(0, null, "search", name, "--kind", "file"))[0].GetProperty("id").GetString()!;
+            var alpha = await Find("Alpha.png");
+            var broken = await Find("Broken.png");
+            foreach (var id in new[] { alpha, await Find("Bottom.bmp"), await Find("Photo.JPG"), await Find("Long.jpeg") })
+            {
+                var page = await Check(0, null, "preview", id);
+                using var image = Image.Load<Rgba32>(page.GetProperty("path").GetString()!);
+                Assert.Equal(new Size(32, 16), image.Size);
+                Assert.InRange(image[31, 15].R, (byte)200, (byte)220);
+                if (id == alpha) Assert.Equal(pattern[0, 0], image[0, 0]);
+                else if (id.EndsWith(".bmp")) Assert.Equal((byte)220, image[0, 0].B);
+                var row = (await Check(0, null, "export", id, "--format", "png", "--output", "out"))[0];
+                using var saved = Image.Load<Rgba32>(row.GetProperty("path").GetString()!);
+                Assert.Equal(image[0, 0], saved[0, 0]);
+            }
+            foreach (var format in new[] { "jpeg", "webp", "tga" })
+            {
+                var row = (await Check(0, null, "export", alpha, "--format", format, "--output", "out"))[0];
+                using var image = Image.Load<Rgba32>(row.GetProperty("path").GetString()!);
+                Assert.Equal(pattern.Size, image.Size);
+                Assert.InRange(image[31, 15].R, (byte)200, (byte)220);
+                if (format != "jpeg") Assert.Equal(pattern[0, 0], image[0, 0]);
+            }
+            var raw = (await Check(0, null, "export", alpha, "--format", "raw", "--output", "raw"))[0];
+            Assert.Equal(File.ReadAllBytes(Path.Combine(root.FullName, "Alpha.png")), File.ReadAllBytes(raw.GetProperty("path").GetString()!));
+            await Check(2, "invalid_argument", "export", alpha, "--format", "png", "--mip", "0", "--output", "bad");
+            await Check(5, "unsupported", "preview", alpha, "--duration-ms", "50");
+            await Check(5, "decode_failed", "preview", broken);
+            await Check(5, "unsupported", "preview", await Find("Wrong.jpg"));
+            await Check(5, "unsupported", "preview", await Find("Huge.bmp"));
+            await Check(5, "decode_failed", "export", broken, "--format", "png", "--output", "out");
+            Assert.False(File.Exists(Path.Combine(directory.FullName, "out", "Broken.png")));
+            var sheet = await Check(6, "partial", "preview", shield, broken, alpha, "--size", "64");
+            var items = sheet.GetProperty("items");
+            Assert.Equal(alpha, items[2].GetProperty("id").GetString());
+            Assert.Equal(3, items[2].GetProperty("number").GetInt32());
+            var mixed = await Check(6, "partial", "export", shield, alpha, "--format", "png", "--output", "out");
+            Assert.True(mixed[0].GetProperty("written").GetBoolean());
+            Assert.Equal("output_exists", mixed[1].GetProperty("code").GetString());
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task PreviewKeepsSheetNumbersAcrossProcesses(bool independent)
     {
         var directory = Directory.CreateTempSubdirectory();

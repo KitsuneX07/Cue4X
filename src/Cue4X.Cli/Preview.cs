@@ -17,12 +17,12 @@ internal static class Preview
             {
                 var cache = Path.Combine(Path.GetDirectoryName(Profiles.DirectoryPath)!, "previews");
                 var resources = index();
-                if (Ids.Length == 1 && Size == null)
+                if (Ids.Length == 1 && Size == null && !ResourceId.Parse(Ids[0]).IsBitmap)
                 {
                     var clip = AudioPreview.Create(mount, resources, Ids[0], DurationMs ?? 5000, cache, profile.Root);
                     if (clip != null) return new(Audio: clip);
-                    if (DurationMs != null) return new(Error: "unsupported");
                 }
+                if (DurationMs != null) return new(Error: "unsupported");
                 return new(TexturePreview.Create(profile, mount, resources, Ids, Size, cache));
             }
             catch (SelectionError error) { return new(Error: error.Code); }
@@ -32,7 +32,7 @@ internal static class Preview
 
     public static Command Create()
     {
-        var ids = new Argument<string[]>("object-id") { Arity = new ArgumentArity(1, 16), Description = "One SoundWave object or standalone audio file ID, or 1–16 texture object IDs. Virtual Texture2D and UDIM use the first complete single-layer raw GPU mip with exact tile coverage." };
+        var ids = new Argument<string[]>("object-id") { Arity = new ArgumentArity(1, 16), Description = "One SoundWave object or standalone audio file ID, or 1–16 texture object IDs or PNG/JPG/JPEG/BMP file IDs. Virtual Texture2D and UDIM use the first complete single-layer raw GPU mip with exact tile coverage." };
         var duration = new Option<int?>("--duration-ms") { Description = "Audio only. First 1–30000 milliseconds (default 5000), whole frames, no padding. PCM16 WAV, Ogg Vorbis, HCA, ADX, optional vgmstream tracks or RADA via radadec." };
         var size = new Option<int?>("--size") { Description = "Fit within 64–512 pixels. Default original for one, 256 per sheet cell." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
@@ -44,11 +44,11 @@ internal static class Preview
                 id = "audio input ID", sampleRateHz = "audio integer", channels = "audio integer",
                 frames = "audio clip frames", durationMs = "actual audio clip milliseconds",
                 partial = "image boolean", path = "absolute WAV or PNG path", width = "pixels", height = "pixels", bytes = "integer",
-                items = new[] { new { number = "one-based cell", id = "original object ID", width = "source pixels", height = "source pixels", code = "failure only" } } })
+                items = new[] { new { number = "one-based cell", id = "original object or file ID", width = "source pixels", height = "source pixels", code = "failure only" } } })
         {
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
                 "mapping_required", "vgmstream_missing", "radadec_missing", "decoder_timeout", "unsupported", "decode_failed", "io_error", "daemon_unavailable", "partial"],
-            Cost = "One audio track up to 64 MiB, or 1–16 textures, up to 16,777,216 pixels each. Multiple IDs produce a numbered sheet.",
+            Cost = "One audio track up to 64 MiB, or 1–16 textures or bitmap files, up to 16,777,216 pixels each. Multiple IDs produce a numbered sheet.",
             Recovery = "For vgmstream_missing configure CUE4X_VGMSTREAM or request explicit approval before install-vgmstream. For radadec_missing set CUE4X_RADADEC to a trusted absolute radadec.exe path. Refresh stale IDs with search and inspect. Export the selected ID for a durable copy. Failed cells keep their numbers."
         };
         command.Add(ids);
@@ -69,11 +69,11 @@ internal static class Preview
                 foreach (var value in values)
                 {
                     var id = ResourceId.Parse(value);
-                    if (id.Slot == null && (id.IsPackage || values.Length != 1 || edge != null))
-                        return Output.Invalid("Pass object IDs or one standalone audio file ID.");
+                    if (id.Slot == null && !id.IsBitmap && (id.IsPackage || values.Length != 1 || edge != null))
+                        return Output.Invalid("Pass texture objects, PNG/JPG/JPEG/BMP files or one audio ID.");
                 }
             }
-            catch (SelectionError) { return Output.Invalid("Pass object IDs or one standalone audio file ID."); }
+            catch (SelectionError) { return Output.Invalid("Pass texture objects, PNG/JPG/JPEG/BMP files or one audio ID."); }
             var selection = p.GetValue(profile) ?? Environment.GetEnvironmentVariable("CUE4X_PROFILE");
             if (string.IsNullOrWhiteSpace(selection))
                 return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile or set CUE4X_PROFILE.");

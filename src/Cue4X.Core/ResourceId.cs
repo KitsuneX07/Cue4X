@@ -12,6 +12,7 @@ public sealed record ResourceId
 {
     public string Version { get; }
     public string Path { get; }
+    public bool IsBitmap => !IsPackage && System.IO.Path.GetExtension(Path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".bmp";
     public bool IsPackage { get; }
     public int? Slot { get; }
 

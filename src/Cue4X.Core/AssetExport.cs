@@ -86,12 +86,13 @@ public static class AssetExport
             }
             else
             {
-                if (mesh || format is "abc" or "psa" or "ueanim" or "uepose" || textureFormat.HasValue || selection.File.IsUePackage) throw new SelectionError("invalid_argument");
+                if (mesh || format is "abc" or "psa" or "ueanim" || selection.File.IsUePackage ||
+                    textureFormat.HasValue && (mip != null || format == "gif" || !ResourceId.Parse(id).IsBitmap)) throw new SelectionError("invalid_argument");
                 name = selection.File.NameWithoutExtension;
             }
             if (string.IsNullOrWhiteSpace(name) || Unsafe(name)) throw new SelectionError("invalid_argument");
             var path = Path.Combine(directory, name + "." + extension);
-            if (!textureFormat.HasValue && (name.Length + extension.Length > 254 || !paths.Add(path) || Linked(path))) throw new SelectionError("invalid_argument");
+            if ((!textureFormat.HasValue || slot < 0) && (name.Length + extension.Length > 254 || !paths.Add(path) || Linked(path))) throw new SelectionError("invalid_argument");
             plans.Add((id, package, slot, selection.File, path));
         }
 
@@ -100,7 +101,10 @@ public static class AssetExport
             textureFormat: textureFormat ?? ETextureFormat.Png, textureQuality: quality ?? 100, exportHdrTexturesAsHdr: false);
         if (textureFormat.HasValue)
         {
-            var images = plans.Select(plan => TextureExport.Plan(plan.Id, plan.Package!, plan.Slot, plan.Path,
+            var images = plans.Select(plan => plan.Package == null
+                ? () => RawExport.Publish(plan.Id, [new RawExport.Output(plan.Path, () => BitmapFile.Encode(plan.File, options))],
+                    directory, profile.Root, overwrite, token)
+                : TextureExport.Plan(plan.Id, plan.Package, plan.Slot, plan.Path,
                 mip, paths, options, extension, directory, profile.Root, overwrite, token)).ToArray();
             return images.Select(write => write()).ToArray();
         }
