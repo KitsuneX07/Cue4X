@@ -1,6 +1,7 @@
 using System.Text.Json;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Material;
+using CUE4Parse.UE4.Assets.Exports.Material.Parameters;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse_Conversion.Options;
@@ -14,6 +15,9 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
     private sealed record Parameter(string Kind, string Name, string Source, object? Value, string? File = null);
 
     private readonly Dictionary<string, MemberReceipt> published = new();
+
+    internal static IEnumerable<FStaticSwitchParameter> Overrides(FStaticSwitchParameter[]? switches) =>
+        (switches ?? []).Where(item => item.bOverride);
 
     public Artifact[] Write(string[] ids)
     {
@@ -76,14 +80,16 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
                 }
                 foreach (var item in instance.TextureParameterValues)
                     Add("texture", item.Name, item.ParameterInfo, item.ParameterValue);
+                foreach (var item in Overrides(instance.StaticParameters?.StaticSwitchParameters))
+                    Add("staticSwitch", item.Name, item.ParameterInfo, item.Value);
                 if (instance.Parent == null || instance.Parent.IsNull) break;
-                (source, package, slot) = dependencies.Resolve(instance.Parent, source);
+                (source, package, slot) = dependencies.ResolveMaterial(instance.Parent, source);
             }
 
             foreach (var (key, (pointer, origin)) in references)
             {
                 token.ThrowIfCancellationRequested();
-                var (target, owner, position) = dependencies.Resolve(pointer, origin);
+                var (target, owner, position) = dependencies.ResolveMaterial(pointer, origin);
                 if (Inspection.Decode(owner, position) is not UTexture2D { ExportType: "Texture2D" })
                     throw new SelectionError("unsupported");
                 if (textures.Count >= 128 && !textures.ContainsKey(target)) throw new SelectionError("unsupported");

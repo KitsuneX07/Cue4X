@@ -1,3 +1,6 @@
+using Cue4X.Core;
+using CUE4Parse.UE4.Assets.Exports.Material.Parameters;
+using CUE4Parse.UE4.Assets.Objects;
 using System.Text.Json;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -86,6 +89,88 @@ public partial class CliTests
                     Path.Combine(root.FullName, "Swatch.pak"));
                 var duplicate = await ObjectId("Instances", 1);
                 await Check(4, "ambiguous_source", "export", duplicate, "--format", "material-png", "--output", "duplicate");
+            }
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void StaticSwitchOverrideFlagControlsPrecedence()
+    {
+        var child = new FStaticSwitchParameter(new FStructFallback()) { Value = true, bOverride = false };
+        var parent = new FStaticSwitchParameter(new FStructFallback()) { Value = false, bOverride = true };
+        Assert.Empty(MaterialExport.Overrides([child]));
+        Assert.Same(parent, Assert.Single(MaterialExport.Overrides([parent])));
+        child.bOverride = true;
+        Assert.Same(child, Assert.Single(MaterialExport.Overrides([child])));
+    }
+
+    [Theory]
+    [InlineData("UE5_8", true)]
+    [InlineData("UE6_0", false)]
+    public async Task IoStoreMaterial(string version, bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+        async Task<string> ObjectId(string name, int slot)
+        {
+            var package = (await Check(0, null, "search", name))[0].GetProperty("id").GetString()!;
+            return (await Check(0, null, "inspect", package))[slot].GetProperty("id").GetString()!;
+        }
+
+        try
+        {
+            File.WriteAllText(profile, $$"""{"game":"GAME_{{version}}","root":"data"}""");
+            var tagged = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+                "../../../../../external/CUE4Parse/CUE4Parse.Tests/Fixtures", version, "IoStore", "Tagged"));
+            foreach (var file in Directory.GetFiles(tagged, "global.u*").Concat(
+                Directory.GetFiles(Path.Combine(tagged, "Uncompressed"), "*.u*")))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+
+            var child = await ObjectId("MI_Fixture.uasset", 0);
+            var parent = await ObjectId("/M_Fixture.uasset", 0);
+            var texture = await ObjectId("T_BC3.uasset", 0);
+            foreach (var format in new[] { "material", "material-png" })
+            {
+                var item = (await Check(0, null, "export", child, "--format", format, "--output", format))[0];
+                var files = item.GetProperty("artifacts");
+                Assert.Equal(format == "material" ? 1 : 2, files.GetArrayLength());
+                foreach (var file in files.EnumerateArray())
+                    Assert.Equal(file.GetProperty("bytes").GetInt64(), new FileInfo(file.GetProperty("path").GetString()!).Length);
+                var json = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(item.GetProperty("path").GetString()!));
+                Assert.Equal(new[] { child, parent }, json.GetProperty("chain").EnumerateArray().Select(x => x.GetString()));
+                var values = json.GetProperty("parameters").EnumerateArray().ToDictionary(x => x.GetProperty("name").GetString()!);
+                Assert.All(values.Values, x => Assert.Equal(child, x.GetProperty("source").GetString()));
+                Assert.Equal(.8125, values["FixtureRoughness"].GetProperty("value").GetDouble());
+                Assert.Equal(new[] { .25, .75, .5, .875 }, values["PrimaryColor"].GetProperty("value").Deserialize<double[]>());
+                Assert.True(values["UseAlternateColor"].GetProperty("value").GetBoolean());
+                var reference = values["FixtureTexture"];
+                Assert.Equal(texture, reference.GetProperty("value").GetString());
+                if (format == "material-png")
+                {
+                    var path = files[1].GetProperty("path").GetString()!;
+                    Assert.Equal(Path.GetFileName(path), reference.GetProperty("file").GetString());
+                    using var image = Image.Load<Rgba32>(path);
+                    Assert.Equal((64, 64), (image.Width, image.Height));
+                }
+                else Assert.Null(reference.GetProperty("file").GetString());
+                await Check(4, "output_exists", "export", child, "--format", format, "--output", format);
             }
         }
         finally

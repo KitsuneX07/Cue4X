@@ -1,10 +1,52 @@
 using CUE4Parse.UE4.Assets;
+using CUE4Parse.UE4.IO;
+using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Objects.UObject;
 
 namespace Cue4X.Core;
 
 internal sealed class ObjectDependency(GameMount mount, ResourceIndex index)
 {
+    private readonly Dictionary<IoStoreReader, Dictionary<FPackageId, FFilePackageStoreEntry>> headers = new();
+    private readonly Lazy<ILookup<FPackageId, string>> materialPackages = new(() =>
+        mount.Provider.Files.Values.OfType<FIoStoreEntry>().Where(file => file.IsPackageData)
+            .ToLookup(file => file.ChunkId.AsPackageId(), file => file.Path));
+
+    internal (string Id, IPackage Package, int Slot) ResolveMaterial(FPackageIndex pointer, string source)
+    {
+        if (!pointer.IsImport || pointer.Owner is not IoPackage io) return Resolve(pointer, source);
+        var import = io.ImportMap[-pointer.Index - 1];
+        if (!import.IsPackageImport || io.ImportedPublicExportHashes is not { } hashes)
+            throw new SelectionError("unsupported");
+        var reference = import.AsPackageImportRef;
+        if (index.Resolve(source).File is not FIoStoreEntry file) throw new SelectionError("unsupported");
+        if (!headers.TryGetValue(file.IoStoreReader, out var stores))
+            headers.Add(file.IoStoreReader, stores = PackageImports.ReadHeader(file.IoStoreReader));
+        if (!stores.TryGetValue(file.ChunkId.AsPackageId(), out var store) ||
+            reference.ImportedPackageIndex >= store.ImportedPackages.Length ||
+            reference.ImportedPublicExportHashIndex >= hashes.Length)
+            throw new SelectionError("not_found");
+
+        var packageId = store.ImportedPackages[reference.ImportedPackageIndex];
+        var targets = materialPackages.Value[packageId].Distinct(mount.Provider.PathComparer).Take(2).ToArray();
+        if (targets.Length == 0) throw new SelectionError("not_found");
+        if (targets.Length > 1) throw new SelectionError("ambiguous_source");
+        var resource = new ResourceId(index.Version, targets[0], true);
+        var target = index.Resolve(resource.ToString()).File;
+        if (target is not FIoStoreEntry entry || !entry.ChunkId.AsPackageId().Equals(packageId))
+            throw new SelectionError("not_found");
+        if (mount.Provider.LoadPackage(target) is not IoPackage package)
+            throw new SelectionError("unsupported");
+        var hash = hashes[reference.ImportedPublicExportHashIndex];
+        if (hash == 0) throw new SelectionError("not_found");
+        var slots = Enumerable.Range(0, package.ExportMap.Length)
+            .Where(i => package.ExportMap[i].PublicExportHash == hash).Take(2).ToArray();
+        if (slots.Length == 0) throw new SelectionError("not_found");
+        if (slots.Length > 1) throw new SelectionError("ambiguous_source");
+        if (!package.ExportMap[slots[0]].OuterIndex.IsNull) throw new SelectionError("unsupported");
+        return (resource.Object(slots[0]).ToString(), package, slots[0]);
+    }
+
     internal (string Id, IPackage Package, int Slot) Resolve(FPackageIndex pointer, string source)
     {
         if (pointer.IsExport && pointer.Owner is { } owner && pointer.Index <= owner.ExportMapLength)
