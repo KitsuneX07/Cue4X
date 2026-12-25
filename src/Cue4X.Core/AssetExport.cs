@@ -18,7 +18,7 @@ public static class AssetExport
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
         string[] ids, string directory, bool overwrite, string format)
     {
-        if (format is not ("raw" or "png" or "audio" or "wav")) throw new SelectionError("invalid_argument");
+        if (format is not ("raw" or "png" or "audio" or "wav" or "json")) throw new SelectionError("invalid_argument");
         if (mount.Info.Partial) throw new SelectionError("mount_failed");
         if (ids.Length is < 1 or > 20 || !Path.IsPathFullyQualified(directory) ||
             LocalProfile.Resolve(directory, Environment.CurrentDirectory, "output") != directory)
@@ -40,6 +40,14 @@ public static class AssetExport
             {
                 package = mount.Provider.LoadPackage(selection.File);
                 if (slot >= package.ExportMapLength) throw new SelectionError("not_found");
+            }
+            if (format == "json")
+            {
+                if (!selection.File.IsUePackage) throw new SelectionError("invalid_argument");
+                name = selection.File.NameWithoutExtension + (slot < 0 ? "" : $".{slot}");
+            }
+            else if (package != null)
+            {
                 name = package is Package legacy ? legacy.ExportMap[slot].ObjectName.Text :
                     package.ResolvePackageIndex(new FPackageIndex(package, slot + 1))?.Name.Text;
             }
@@ -62,7 +70,12 @@ public static class AssetExport
             byte[] bytes;
             try
             {
-                if (plan.Package == null)
+                if (format == "json")
+                {
+                    var package = plan.Package ?? mount.Provider.LoadPackage(plan.File);
+                    bytes = JsonExport.Encode(package, ResourceId.Parse(plan.Id));
+                }
+                else if (plan.Package == null)
                 {
                     if (plan.File.Extension.ToLowerInvariant() is not ("wav" or "ogg"))
                         return new Artifact(plan.Id, false, Code: "unsupported");

@@ -52,7 +52,7 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
 
     public static List<FPropertyTag> Tags(IPackage package, int slot) => Decode(package, slot).Properties;
 
-    private static CUE4Parse.UE4.Assets.Exports.UObject Decode(IPackage package, int slot)
+    internal static CUE4Parse.UE4.Assets.Exports.UObject Decode(IPackage package, int slot)
     {
         if (package.HasFlags(EPackageFlags.PKG_UnversionedProperties) && package.Mappings == null)
             throw new SelectionError("mapping_required");
@@ -67,7 +67,7 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
-    private static Inspection Properties(string at, string? name, string type, List<FPropertyTag> tags,
+    internal static Inspection Properties(string at, string? name, string type, List<FPropertyTag> tags,
         ResourceId id) =>
         new(at, name, type, null, new ChildrenList(tags.Count, i =>
         {

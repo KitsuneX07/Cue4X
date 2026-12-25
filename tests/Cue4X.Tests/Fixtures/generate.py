@@ -18,6 +18,10 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
              'Class', kind, asset, 'Score', 'IntProperty', fmt]
 
+    if kind == 'DataTable':
+        names.extend(['RowStruct', 'ObjectProperty', 'First', 'Second'])
+    if kind == 'StringTable':
+        names.extend(['Context', 'Links', 'MapProperty', 'ObjectProperty', 'Numbers', 'ArrayProperty'])
     if wave:
         names.extend(['bStreaming', 'BoolProperty', 'PCM'])
     if 50 in colors:
@@ -43,7 +47,24 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     for red in colors:
         offset = header_size + len(payload)
         obj = b''
-        if wave:
+        if kind == 'DataTable':
+            if red:
+                obj += name('RowStruct') + name('ObjectProperty') + ints(4, 0) + b'\0' + ints(-2)
+            obj += name('None') + ints(0, 2)
+            for index, key in enumerate(['First', 'Second']):
+                obj += name(key) + name('Score') + name('IntProperty') + ints(4, 0)
+                obj += b'\0' + ints(red + index) + name('None')
+        elif kind == 'StringTable':
+            links = ints(0, 2, 9, 0, 3, 1)
+            obj += name('Links') + name('MapProperty') + ints(len(links), 0)
+            obj += name('IntProperty') + name('ObjectProperty') + b'\0' + links
+            numbers = ints(120, *range(120))
+            obj += name('Numbers') + name('ArrayProperty') + ints(len(numbers), 0)
+            obj += name('IntProperty') + b'\0' + numbers
+            obj += name('None') + ints(0) + string('Demo') + ints(2 if red else -1)
+            obj += string('Greeting') + string('A' * 5000) + string('Farewell') + string('Bye')
+            obj += ints(1) + string('Greeting') + ints(1) + name('Context') + string('Menu')
+        elif wave:
             obj += name('bStreaming') + name('BoolProperty') + bytes(10)
             obj += name('None') + ints(0, 1, 1) + name('PCM')
             obj += ints(64, len(wave), len(wave)) + bytes(8) + wave + bytes(16)
@@ -80,6 +101,11 @@ def pak(filename, files):
     footer = pack('<IIqq', 0x5A6F12E1, 3, len(data), len(index)) + sha1(index).digest()
     (Path(__file__).parent / filename).write_bytes(data + index + footer)
 
+
+Path(__file__).with_name('tables').mkdir(exist_ok=True)
+pak('tables/Tables.pak', package('Records', [71], kind='DataTable') |
+    package('Damaged', [0], kind='DataTable') | package('Labels', [1], kind='StringTable') |
+    package('Corrupt', [0], kind='StringTable'))
 
 pak('Base.pak', package('Shield', [10, 20]) | package('Badge', [30]))
 pak('Base_1_P.pak', package('Shield', [40, 50]))
