@@ -75,6 +75,16 @@ For example, an object page can contain the following rows. Reuse the object ID 
 
 **Coverage.** The pinned [ScanForPackageRefs](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/FileProvider/Vfs/AbstractVfsFileProvider.cs#L560-L580) can return an empty list for an unsupported target. Check the target and eligible headers first. Return `unsupported` if there is no applicable index. Report skipped sources as partial coverage. Even complete results within this scope make no claim about soft references or individual properties. Outgoing object references are visible through inspection.
 
+### Check a mount
+
+Run `cue4x info --profile ./demo.json` to open local Pak and IoStore indexes and loose files. For example, the generated Pak pair can produce the following summary (version abbreviated).
+
+```json
+{"version":"...","mounted":2,"unavailable":0,"looseFiles":0,"mappings":false,"partial":false,"coverage":{"scanned":2,"skipped":0}}
+```
+
+Coverage counts sources. Each mounted archive and each indexed loose file contributes one to `scanned`. Each unavailable archive contributes one to `skipped`. A companion .ucas file belongs to its .utoc source. A loaded mapping sets `mappings` to true. Check individual properties separately. If no archive mounts and no loose package is available, expect `mount_failed`. Use `profile check` to diagnose missing local inputs.
+
 ## Mount lifetime
 
 For `info`, `search`, `inspect`, `refs` and `export`, select a [saved profile or explicit JSON file](game-profiles.md#reuse-a-profile) with `--profile <name-or-file>` or `CUE4X_PROFILE`. Resolve relative output paths against the caller's working directory. Treat the game data root as read-only, even with `--overwrite`.

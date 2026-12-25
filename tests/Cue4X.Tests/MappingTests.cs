@@ -31,7 +31,8 @@ public partial class CliTests
         try
         {
             var config = Path.Combine(folder.FullName, "config");
-            folder.CreateSubdirectory("data");
+            var data = folder.CreateSubdirectory("data");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Base.pak"), Path.Combine(data.FullName, "Base.pak"));
             var file = Path.Combine(folder.FullName, "source.json");
             var saved = Path.Combine(config, "Cue4X", "profiles", "demo.json");
             const string json = """
@@ -71,6 +72,10 @@ public partial class CliTests
             server.Data = [1, 2, 3];
             Assert.Throws<InvalidDataException>(() => endpoint.Refresh(profile, client, client));
             Assert.DoesNotContain("synthetic", File.ReadAllText(saved));
+            var info = await Run(["info", "--profile", "demo"], folder.FullName, config);
+            Assert.Equal(0, info.Exit);
+            Assert.Empty(info.Stderr);
+            Assert.True(JsonLine(info.Stdout).GetProperty("mappings").GetBoolean());
             await Invoke(0, "update", "demo", "--from", "./source.json");
             Assert.True((await Invoke(0, "check", "demo")).GetProperty("mappings").GetBoolean());
 
