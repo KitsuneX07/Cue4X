@@ -58,6 +58,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
                           'AnimTrack', 'AnimationTrack', 'AnimSegments', 'AnimSegment', 'AnimReference',
                           'StartPos', 'AnimEndTime', 'AnimPlayRate', 'LoopingCount'])
         names.extend(['root', 'tip', 'AnimSequence', 'Move', 'Missing', 'NoCodec', 'ObjectProperty', 'NumFrames', 'SequenceLength', 'FloatProperty'])
+    if asset in ('Bound', 'Similar'):
+        names.extend(['MaterialInstanceConstant', '/Game/Instances', 'Child', '/Game/Twin'])
     if kind == 'SkeletalMesh':
         names.extend(['root', 'tip'])
     if kind == 'MaterialInstanceConstant':
@@ -82,6 +84,12 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     table = b''.join(string(key) + ints(0) for key in names)
     imports = name(names[1]) + name('Package') + ints(0) + name(names[3])
     imports += name(names[1]) + name('Class') + ints(-1) + name(kind)
+    if asset in ('Bound', 'Similar'):
+        imports += name(names[1]) + name('Package') + ints(0) + name('/Game/Instances')
+        imports += name(names[3]) + name('MaterialInstanceConstant') + ints(-3) + name('Child')
+        if asset == 'Similar':
+            imports += name(names[1]) + name('Package') + ints(0) + name('/Game/Twin')
+            imports += name(names[3]) + name('MaterialInstanceConstant') + ints(-5) + name('Child')
     if kind == 'MaterialInstanceConstant':
         imports += name(names[1]) + name('Package') + ints(0) + name('/Game/Swatch')
         imports += name(names[3]) + name('Texture2D') + ints(-3) + name('Swatch')
@@ -322,18 +330,26 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
                 obj += ints(len(buffers)) + buffers
             obj += bytes([1, 1]) + ints(0)
         elif kind == 'StaticMesh':
-            # Cooked UE4.27 triangle, no body, navigation, sockets or material dependencies.
+            # Cooked UE4.27 triangle without body, navigation or sockets.
             obj = name('None') + ints(0) + bytes([1, 0]) + ints(1, 0, 0) + bytes(16) + ints(0)
             obj += ints(2)
             # Two inline LODs with different edge lengths and the same topology.
             for size in (red, red // 2):
-                obj += bytes([1, 0]) + ints(1, 0, 0, 1, 0, 2, 1, 1, 0, 1, 0, 0, 1)
+                slot = 1 if asset in ('Bound', 'Similar') and size == red // 2 else 0
+                obj += bytes([1, 0]) + ints(1, slot, 0, 1, 0, 2, 1, 1, 0, 1, 0, 0, 1)
                 obj += bytes([1, 13]) + vertices(size)
                 obj += bytes([1, 0]) + ints(0, 0)
                 obj += (ints(0, 1, 6) + pack('<3H', 0, 1, 2) + ints(0)) * 2
                 obj += bytes(36)  # Two samplers and buffer sizes.
             obj += bytes([2, 1, 1]) + pack('<7f', 50, 50, 0, 50, 50, 0, 71)
-            obj += ints(0) + ints(1, 0) * 8 + ints(0, 0, 1, 0) + name('None') + bytes(24)
+            obj += ints(0) + ints(1, 0) * 8 + ints(0, 0)
+            if asset in ('Bound', 'Similar'):
+                # Duplicate material, same-name distinct asset, or unresolved unused slot.
+                obj += ints(3)
+                for pointer in (-4, -4 if asset == 'Bound' else -6, 0):
+                    obj += ints(pointer) + name('None') + bytes(24)
+            else:
+                obj += ints(1, 0) + name('None') + bytes(24)
         elif kind == 'DataTable':
             if red:
                 obj += name('RowStruct') + name('ObjectProperty') + ints(4, 0) + b'\0' + ints(-2)
@@ -469,6 +485,9 @@ pak('meshes/Scene.pak', package('Stage', range(6), kind='World'))
 pak('meshes/Packed.pak', package('Packed', [0, 4, 5], kind='Skeleton'))
 pak('meshes/Segments.pak', package('Rigs', [0, 1, 6, 7, 8, 9, 10, 11], kind='Skeleton'))
 pak('meshes/Motion.pak', package('Bones', [0, 1, 2, 3], kind='Skeleton'))
+pak('meshes/Bound.pak', package('Bound', [100], kind='StaticMesh') |
+    package('Similar', [100], kind='StaticMesh') |
+    package('Twin', [0, 1], kind='MaterialInstanceConstant'))
 pak('meshes/Meshes.pak', package('Rig', [100], kind='SkeletalMesh') |
     package('Triangle', [100, 200], kind='StaticMesh') |
     package('Other', [1], kind='Object'))
