@@ -2,7 +2,7 @@
 
 Cue4X is a C# CLI and companion skill for AI agents exploring Unreal Engine game data. The goal is to let an agent find a package, inspect its objects and references, and preview or export selected assets without opening a desktop application.
 
-**Current status.** The CLI supports command discovery, offline parser preset search and saved local profiles. Use `search` to find mounted packages, then pass a returned ID to `inspect` to list exports and browse object properties. See [the inspection workflow](docs/cli.md).
+**Current status.** The CLI supports command discovery, offline parser preset search and saved local profiles. Use `search` to find mounted packages, then pass a returned ID to `inspect` to list exports and browse object properties. Pass a Texture2D object ID to `export` to write a PNG. See [the inspection and export workflow](docs/cli.md).
 
 ## Scope
 

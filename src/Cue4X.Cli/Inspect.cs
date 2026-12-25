@@ -83,7 +83,7 @@ internal static class Inspect
                     return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile or set CUE4X_PROFILE.");
                 var settings = Profiles.Read(selection);
                 var query = new Query(id.ToString(), path.ToArray(), position, size, projection, start, count);
-                var (info, _, result) = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, query);
+                var (info, _, result, _) = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, query);
                 if (new Paging("inspect", info.Version, key).Validate(size, token, out _) is int invalid) return invalid;
                 if (result!.Error == "invalid_cursor") return Paging.InvalidCursor();
                 if (result.Error == "not_found" && info.Partial) return Partial();
