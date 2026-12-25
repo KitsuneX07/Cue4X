@@ -1,4 +1,3 @@
-using CUE4Parse.UE4.IO.Objects;
 using System.Text.RegularExpressions;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
@@ -119,8 +118,6 @@ public static class AssetExport
                     bytes = Standalone.Json(plan.File);
                 else if (format is "json" or "metadata")
                 {
-                    if (format == "metadata" && plan.File is FIoStoreEntry)
-                        return new Artifact(plan.Id, false, Code: "unsupported");
                     var package = plan.Package ?? mount.Provider.LoadPackage(plan.File);
                     bytes = format == "metadata"
                         ? PackageMetadata.Encode(package, ResourceId.Parse(plan.Id))
