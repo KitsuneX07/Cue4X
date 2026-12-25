@@ -524,3 +524,70 @@ pak('documents/Pages.pak', {
     'Target.locmeta': meta + string('en') + string('en/Words.locres') + ints(2) + string('en') + string('zh') + ints(1),
     'Broken.locres': ints(1, 0, 2147483647),
 })
+
+# Synthetic shader metadata documents for the pinned FShaderTypeHashes and
+# FShaderCodeArchive readers. Shader code bytes are distinct sentinels.
+def shader_types(groups):
+    return ints(len(groups)) + b''.join(
+        ints(len(group)) + b''.join(pack('<Q', value) for value in group)
+        for group in groups)
+
+shader_types_file = shader_types([[0x0123456789ABCDEF, 0xFEDCBA9876543210], [0xA5], []])
+
+# Version 2 pak archive with 20-byte hashes for UE4.27 and pre-5.8 presets.
+pak_old = ints(1) + bytes.fromhex('0102030405060708090A0B0C0D0E0F1011121314')
+pak_old += ints(2) + bytes.fromhex('A0A1A2A3A4A5A6A7A8A9AAABACADAEAFB0B1B2B3')
+pak_old += bytes.fromhex('C0C1C2C3C4C5C6C7C8C9CACBCCCDCECFD0D1D2D3')
+pak_old += ints(2) + pack('<4I', 0, 2, 0, 1) + pack('<4I', 2, 1, 1, 1)
+pak_old += ints(2) + pack('<QIIB', 0, 4, 8, 0) + pack('<QIIB', 4, 5, 5, 3)
+pak_old += ints(2) + pack('<qq', 0, 4) + pack('<qq', 4, 5)
+pak_old += ints(3) + ints(0, 1, 0)
+pak_old_code = bytes.fromhex('DEADBEEF0102030405')
+pak_old = ints(2) + pak_old + pak_old_code
+
+# Version 2 archive with 8-byte hashes for UE5.8 and newer.
+pak_new = ints(1) + bytes.fromhex('1122334455667788')
+pak_new += ints(1) + bytes.fromhex('99AABBCCDDEEFF00')
+pak_new += ints(1) + pack('<4I', 0, 1, 0, 0)
+pak_new += ints(1) + pack('<QIIB', 0, 4, 4, 1)
+pak_new += ints(0) + ints(1) + ints(0)
+pak_new = ints(2) + pak_new + bytes.fromhex('CAFEBABE')
+
+# Version 1 IoStore metadata with 8-byte hashes for UE5.8 and newer.
+io8 = ints(1) + bytes.fromhex('0F1E2D3C4B5A6978')
+io8 += ints(2) + bytes.fromhex('1020304050607080') + bytes.fromhex('90A0B0C0D0E0F001')
+io8 += ints(1) + bytes.fromhex('0102030405060708090A0B08')
+io8 += ints(1) + pack('<2I', 0, 2)
+io8 += ints(2) + pack('<q', 0) + pack('<q', 3 | (5 << 4) | (7 << 34))
+io8 += ints(1) + pack('<4I', 0, 2, 16, 12)
+io8 += ints(2) + ints(0, 1)
+io8 = ints(1) + io8
+
+# Version 1 IoStore metadata with 20-byte hashes for UE5.0 through UE5.7.
+io20 = ints(1) + bytes.fromhex('00112233445566778899AABBCCDDEEFF01234567')
+io20 += ints(1) + bytes.fromhex('89ABCDEF0123456789ABCDEF0123456789ABCDEF')
+io20 += ints(0) * 5
+io20 = ints(1) + io20
+
+pak('documents/Shaders.pak', {
+    'ShaderTypes.stinfo': shader_types_file,
+    'Empty.stinfo': b'',
+    'Truncated.stinfo': ints(1) + ints(2) + pack('<Q', 0x11),
+    'NegativeCount.stinfo': ints(-1),
+    'HugeCount.stinfo': ints(100001),
+    'Trailing.stinfo': shader_types_file + b'\0',
+    'PakArchive.ushaderbytecode': pak_old,
+    'PakTruncated.ushaderbytecode': pak_old[:-1],
+    'PakHugeCount.ushaderbytecode': ints(2) + ints(100001),
+    'PakVersion.ushaderbytecode': ints(3),
+    'PakArchive8.ushadercode': pak_new,
+    'PakTrailing.ushadercode': pak_new + b'\0',
+    'StoreArchive.ushaderbytecode': io20,
+    'StoreArchive8.ushadercode': io8,
+    'StoreTruncated.ushadercode': io8[:-1],
+    'StoreHugeCount.ushadercode': ints(1) + ints(100001),
+    'StoreTrailing.ushaderbytecode': io8 + b'\0',
+    'EmptyShaderArchive.ushaderbytecode': b'',
+    'GlobalShaderCache-TEST.bin': shader_types_file,
+    'Shader.upipelinecache': shader_types_file,
+})

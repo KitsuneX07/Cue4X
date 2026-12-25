@@ -16,7 +16,7 @@ internal static class Inspect
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
-        var command = new CliCommand("inspect", "Inspect a SoundWave object for audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, txt, ini, csv, yaml, yml, xml, lua, luac, json, locres, locmeta, AssetRegistry.bin v6, BinaryConfig.ini).",
+        var command = new CliCommand("inspect", "Inspect a SoundWave object for audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, txt, ini, csv, yaml, yml, xml, lua, luac, json, locres, locmeta, AssetRegistry.bin v6, BinaryConfig.ini, stinfo, ushaderbytecode, ushadercode).",
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
@@ -26,7 +26,7 @@ internal static class Inspect
                 partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
             })
         {
-            Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. Plain Lua source is inert text; compiled Lua bytecode is not decoded.",
+            Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. Plain Lua source is inert text; compiled Lua bytecode is not decoded. Shader readers expose metadata only and never decode shader code.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
                 "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
             Recovery = "Search again after data changes. Check mappings and payloads if decoding fails."
