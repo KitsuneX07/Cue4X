@@ -26,6 +26,7 @@ Unless the user requests a review or a stopping point, the lead agent is authori
 
 ## CLI contract
 
+- When designing or changing commands, resource IDs, or mounting behavior, follow the [CLI design](docs/cli.md) and its [domain terms](GLOSSARY.md).
 - Write JSON or JSONL results to stdout and diagnostics to stderr. Use zero for success and nonzero for failure.
 - Return compact summaries by default. Let agents page through large collections and request details by asset identifier.
 - Treat field names, types, and exit codes as public interfaces.

@@ -1,0 +1,146 @@
+# Cue4X CLI design
+
+This document defines the target CLI v1 contract. Check the installed binary's schema for implemented capabilities. Examples use fictional game data and shortened version tokens. See the [glossary](../GLOSSARY.md) for the distinction between packages, objects, and artifacts.
+
+## One task across three processes
+
+An agent wants the shield texture, but the package also contains a thumbnail. With `CUE4X_PROFILE` pointing to the game profile, the agent can search by path, select the object, and export it.
+
+```sh
+cue4x search T_Shield --limit 5
+```
+
+```json
+{"items":[{"id":"pkg:7c91:Demo/Content/UI/T_Shield.uasset","path":"Demo/Content/UI/T_Shield.uasset"}],"next":null}
+```
+
+```sh
+cue4x inspect 'pkg:7c91:Demo/Content/UI/T_Shield.uasset'
+```
+
+```json
+{"items":[{"id":"obj:7c91:Demo/Content/UI/T_Shield.uasset#0","name":"T_Shield","type":"Texture2D"},{"id":"obj:7c91:Demo/Content/UI/T_Shield.uasset#1","name":"Thumbnail","type":"Texture2D"}],"next":null}
+```
+
+```sh
+cue4x export 'obj:7c91:Demo/Content/UI/T_Shield.uasset#0' --format png --output ./out
+```
+
+```json
+{"items":[{"id":"obj:7c91:Demo/Content/UI/T_Shield.uasset#0","written":true,"path":"out/T_Shield.png","bytes":18342}]}
+```
+
+Each ID is a complete argument. An agent with an object ID can export it immediately. No prerequisite `info` call, active selection, or implicit choice of the first object is required.
+
+## Resource identity
+
+Treat IDs as opaque and pass them back verbatim as one argument. [Why the mount version matters](adr/0001-package-and-object-identity.md).
+
+| Target | Representation | Resolution |
+| --- | --- | --- |
+| Package | `pkg:<version>:<path>` | Exact visible provider path with forward slashes, original case and extension. |
+| Object | `obj:<version>:<path>#<slot>` | Zero-based decimal export slot in that package. |
+| Property or collection element | Object ID plus `--at <selector>` | Follow the selector returned by object inspection within that object. |
+| Reference | Target ID when resolvable | Otherwise return the original reference text and an unresolved reason. |
+
+Escape literal `%`, `#`, `:` and control bytes in the path with UTF-8 percent encoding. Decode once. Resolve paths only against the mounted index. Never interpret an ID as a host file path. Use the package stem for discovery when starting from a display name or a `/Game` alias. Exact commands require returned IDs.
+
+Enumerate visible [package entries](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/FileProvider/Objects/GameFile.cs#L14-L27) only. Keep maps and assets with the same stem distinct. Group duplicate paths using the provider's comparer and respect [archive read order](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/FileProvider/Vfs/FileProviderDictionary.cs#L201-L234). Expose the effective entry once. If two distinct sources tie for highest precedence, report `ambiguous_source` with their names and withhold that ID. Never break ties by mount timing.
+
+## Commands and cost
+
+Use verbs for user tasks. Keep resource types in results and format choices in arguments. A new texture class should not require a new command family.
+
+| Call | Work and result |
+| --- | --- |
+| `info` | Mount and report version, mounted and unavailable archive counts, mapping availability and bounded diagnostics. Successful mounting alone says nothing about property decoding. |
+| `search [text] [--under prefix]` | Filter visible package paths by literal substring and optional directory prefix at a segment boundary, both ordinal case-insensitive. Omit text to browse. Read only the index. |
+| `inspect <package-id>` | List export slots in ascending order with name and type when known. Prefer export metadata. Keep unknown types explicit as `null`. |
+| `inspect <object-id> [--at selector]` | Decode the selected object as needed. List one level of properties or elements, or return a selected scalar. Do not follow references automatically. |
+| `refs <package-id>` | Find incoming package imports recorded in mounted IoStore headers. Always return `scope:"iostore-imports"` and coverage counts. |
+| `export <object-id>... --format png --output DIR [--overwrite]` | Decode selected textures and write one PNG per object. Accept 1–20 IDs in input order. Other formats require explicit support in the command schema. |
+
+**Inspection.** A child row carries an `at` selector, a name or index, a type and a scalar value, reference, or child count when known. Selectors are slash-separated zero-based child ordinals in serialized order, e.g. `/3/0`. They are relative to the object root, independent of pagination and projection. Preserve repeated property names and distinguish a missing child from a null value. Represent maps as ordered key/value entries. If order cannot be reproduced, report the limitation instead of issuing unstable selectors.
+
+For example, an object page can contain the following rows. Reuse the object ID with `--at /1` to list the array elements. Page two still uses ordinals relative to the original collection.
+
+```json
+{"items":[{"at":"/0","name":"Label","type":"StrProperty","value":"Shield"},{"at":"/1","name":"Variants","type":"ArrayProperty","count":4}],"next":null}
+```
+
+**Coverage.** The pinned [ScanForPackageRefs](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/FileProvider/Vfs/AbstractVfsFileProvider.cs#L560-L580) can return an empty list for an unsupported target. Check the target and eligible headers first. Return `unsupported` if there is no applicable index. Report skipped sources as partial coverage. Even complete results within this scope make no claim about soft references or individual properties. Outgoing object references are visible through inspection.
+
+## Mount lifetime
+
+Use an explicit JSON profile. Resolve `--profile FILE` first, then `CUE4X_PROFILE`. A missing profile is an error for data commands. Resolve relative profile entries against the profile's directory and relative output paths against the caller's working directory.
+
+```json
+{"root":"./Demo/Content/Paks","game":"GAME_UE5_3","mappings":"./Demo.usmap"}
+```
+
+`root` and the CUE4Parse [game preset](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/UE4/Versions/EGame.cs) are required. `mappings` is an optional local file. For archives requiring user-supplied keys, accept an optional `keysFile` pointing to a private local GUID-to-key JSON map. Keep key values out of arguments, output, logs and version tokens. Report missing prerequisites without echoing raw configuration or upstream exceptions.
+
+1. Validate arguments before accessing game data. Open one provider per invocation, discover local archives and loose files, load supplied mappings, and mount available archives.
+2. Derive a repeatable version token from the profile's resolved root, game preset, reader version, mapping identity, sorted source inventory and mount outcomes. Include relative paths, sizes, modification times and precedence of data files including payloads. Ignore enumeration order, process IDs and secret values. Treat a detected change as `stale_id` or `stale_cursor` before reading a slot or writing output.
+3. Reuse the mount and loaded packages across a batch. Dispose on success, cancellation and failure. Keep no implicit state between invocations.
+
+This assumes the installation stays quiescent during a call. The metadata token cannot detect in-place replacement with identical metadata. It is a change detector, not proof of identical content. Record cold and repeated mount time separately from query and decode time before adding a persistent index or resident process.
+
+## Output and recovery
+
+Data commands write one compact UTF-8 JSON value plus a newline to stdout. No prompts, progress, color or library logs on stdout. Diagnostics use one JSON object on stderr for each failed invocation. Callers branch on exit status and `code`, never on message text.
+
+| Exit | Meaning | Examples of stable codes |
+| ---: | --- | --- |
+| 0 | Complete success, including zero search matches | Empty stderr |
+| 1 | Unexpected internal failure | `internal` |
+| 2 | Invalid request | `invalid_argument`, `invalid_field`, `invalid_cursor` |
+| 3 | Exact target absent in the available, complete scope | `not_found` |
+| 4 | Selection or write conflict | `stale_id`, `stale_cursor`, `ambiguous_source`, `output_exists` |
+| 5 | Data, capability or I/O unavailable | `profile_required`, `mount_failed`, `mapping_required`, `unsupported`, `decode_failed`, `io_error` |
+| 6 | Usable results with incomplete coverage or mixed batch outcomes | `partial` |
+
+For example, `search Shield --fields type` exits 2 with empty stdout and this diagnostic on stderr.
+
+```json
+{"code":"invalid_field","message":"Package search cannot provide object types.","field":"type","allowed":["id","path"],"hint":"Inspect a package ID to list its objects."}
+```
+
+- On failure without results, leave stdout empty. Include the offending field and a concrete recovery hint when known. A stale ID requires rediscovery. A stale cursor requires restarting the query.
+- When only part of the mount is available, return useful discovery results with `partial:true`, `coverage` counts (`scanned`, `skipped`) and exit 6, even for an empty page. With no usable mount, fail with exit 5. Never turn incomplete coverage into a definitive absence.
+
+### Export and retries
+
+1. Validate the whole request first. Reject malformed or stale IDs, unsafe paths, and duplicate destinations before any writes. Refuse export if missing sources could change the selected package. Derive a safe basename from each object name and confine artifacts to the output directory.
+2. Handle decoding, existing files and I/O per item. Stage each file locally and publish it atomically. Existing files require `--overwrite`. Report paths and byte counts only after publication. A successful write confirms bytes on disk, not visual correctness.
+3. For a mixed batch, exit 6 and return one row per input. Retry only failed rows after addressing their errors. If every item fails, return the first failure's exit class with per-item diagnostics on stderr. A lost receipt requires checking destinations before retrying.
+
+In this mixed batch the first line goes to stdout and the second to stderr.
+
+```jsonl
+{"partial":true,"items":[{"id":"obj:7c91:Demo/Content/UI/T_Shield.uasset#0","written":true,"path":"out/T_Shield.png","bytes":18342},{"id":"obj:7c91:Demo/Content/UI/T_Shield.uasset#1","written":false,"code":"output_exists"}]}
+{"code":"partial","message":"One destination already exists.","hint":"Retry only the failed object in a new output directory."}
+```
+
+### Bounded reads
+
+Paged results use `items` and `next`. Default to 20 rows, accept `--limit 1..100`, and use ordinal path order for package lists. Return `next:null` only at the end of available results. Repeat the same query with `--cursor TOKEN` to continue. Bind the opaque cursor to the mount version, command, filters, target, selector, projection and position. Reject malformed or mismatched cursors. Pagination alone never signals partial failure.
+
+Use `--fields` to project row fields on search, inspect and refs. Always retain IDs or selectors. Invalid fields fail before expensive work. Truncate long text previews at 256 Unicode scalar values with `truncated:true`. For a selected string, `--offset` and `--length` read a slice in the same units (default 256, maximum 4096) and return `nextOffset` or null. Keep identifiers intact and binary data out of stdout.
+
+## Discovery and implementation
+
+- `cue4x --help` gives a short task example and points to `cue4x help <command>`. Full help covers arguments, defaults, cost, examples and failure recovery. Help and `--version` are plain text.
+- `cue4x schema [command]` returns JSON without a profile or mount. The index lists implemented commands and contract major version. Per-command details include arguments, selectable fields, result shapes, supported conversions and error codes. Generate help and schema from shared command definitions. Additive fields are compatible. Changing existing meanings, types or exit codes requires a new contract major version.
+- The agent skill teaches selection, follow-up and retry decisions. It should link to live help for syntax. Advertise only working capabilities.
+- `Cue4X.Core` owns mounts, selection, traversal and conversion. Its interface returns bounded domain results and explicit outcomes. `Cue4X.Cli` owns command definitions, profile input, JSON formatting and process exits. Keep parser types and raw exception text out of the public contract.
+
+## Acceptance scenarios
+
+Test through the executable with independent stdout, stderr and exit assertions. Use a small redistributable fixture with two same-named objects, sidecar data and a second package.
+
+1. Discover the search syntax and schema with no game installed. Check that help examples parse and that invalid fields fail without a mount.
+2. Page through a patched index at limit one. Verify every effective path appears once, no payload appears, no package was decoded and a changed query rejects the cursor.
+3. Pass a returned ID to a fresh process. Select the second same-named object and inspect a repeated property. Change the source version and verify the old ID cannot write a file.
+4. Distinguish an empty search, an absent ID, an unsupported reference index and an incomplete scan by exit status and response shape.
+5. Export two textures in one mount with one occupied destination. Check unchanged existing bytes, decode the new PNG independently, and retry just the failed item.
