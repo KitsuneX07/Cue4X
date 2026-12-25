@@ -1,5 +1,8 @@
+using System.Text;
+using CUE4Parse.UE4.Assets.Exports.Verse;
 using CUE4Parse.UE4.Assets.Exports.Wwise;
 using CUE4Parse_Conversion.Dto;
+using CUE4Parse.GameTypes.ACE8.Assets.Exports;
 using CUE4Parse.GameTypes.KRD.Assets.Exports;
 
 namespace Cue4X.Core;
@@ -55,6 +58,42 @@ internal static class EmbeddedExport
                 {
                     token.ThrowIfCancellationRequested();
                     var obj = Inspection.Decode(package, slot);
+                    if (obj is UVerseDigest or ULuaScript)
+                    {
+                        string extension;
+                        byte[] data;
+                        if (obj is UVerseDigest digest)
+                        {
+                            extension = "verse";
+                            if (digest.ReadableCode is not { Length: > 0 } bytes) continue;
+                            if (bytes.Length > 64 * 1024 * 1024) throw new SelectionError("unsupported");
+                            if (!Text(bytes)) throw new SelectionError("decode_failed");
+                            data = bytes;
+                        }
+                        else
+                        {
+                            extension = "lua";
+                            var code = ((ULuaScript)obj).Code;
+                            if (string.IsNullOrEmpty(code)) continue;
+                            if (code.Length > 64 * 1024 * 1024 ||
+                                code.StartsWith("\x1bLua", StringComparison.Ordinal) ||
+                                code.StartsWith("\x1bLJ", StringComparison.Ordinal))
+                                throw new SelectionError("unsupported");
+                            if (code.Contains('\0')) throw new SelectionError("decode_failed");
+                            try { data = new UTF8Encoding(false, true).GetBytes(code); }
+                            catch (EncoderFallbackException) { throw new SelectionError("decode_failed"); }
+                            if (data.Length > 64 * 1024 * 1024) throw new SelectionError("unsupported");
+                        }
+                        Validate(obj.Name);
+                        var name = $"{obj.Name}.{extension}";
+                        for (var suffix = 2; !names.Add(name); suffix++)
+                            name = $"{obj.Name}_{suffix}.{extension}";
+                        Validate(name);
+                        var path = Path.Combine(directory, name);
+                        if (!paths.Add(path) || AssetExport.Linked(path)) throw new SelectionError("invalid_argument");
+                        files.Add(new(resource.Object(slot).ToString(), 0, path, () => data));
+                        continue;
+                    }
                     if (obj is USvgAsset svg)
                     {
                         var source = svg.GetOrDefault<string>("SourceFile");
@@ -120,6 +159,12 @@ internal static class EmbeddedExport
         {
             if (string.IsNullOrWhiteSpace(name) || AssetExport.Unsafe(name) || name.IndexOfAny(['~', '/', '\\', ':']) >= 0)
                 throw new SelectionError("invalid_argument");
+        }
+
+        static bool Text(byte[] bytes)
+        {
+            try { return !new UTF8Encoding(false, true).GetString(bytes).Contains('\0'); }
+            catch (DecoderFallbackException) { return false; }
         }
 
         void Check(string path)

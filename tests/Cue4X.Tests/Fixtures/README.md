@@ -72,6 +72,10 @@ Scene.pak contains a persistent level with two static actors. Block.pak contains
 inline Wwise bank and RIFF records, prefetch and media chunks, empty and unreadable data
 and a traversal name. Regenerate with `python tests/Cue4X.Tests/Fixtures/generate.py`.
 Only compare exported bytes. These fixtures are not intended for playback or execution.
+`embedded/Scripts.pak` contains synthetic UE4.27 `LuaScript` Code slots (Unicode
+and ANSI text, compiled Lua bytecode, NUL, empty and missing), `VerseDigest`
+DigestCode byte arrays (UTF-8 with BOM, invalid UTF-8, NUL, empty and missing)
+and a generic object with a Code property. Scripts are never executed.
 
 `raw/Raw.pak` carries synthetic `.ufont`, `.otf` and `.ttf` byte patterns and an
 extensionless `Blob` binary entry (bytes 0-255). Raw export copies these bytes
