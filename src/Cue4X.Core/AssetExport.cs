@@ -205,8 +205,16 @@ public static class AssetExport
             if (obj == null) throw new SelectionError("decode_failed");
             if (obj is not UTexture2D texture || texture.ExportType != "Texture2D")
                 throw new SelectionError("unsupported");
-            var level = texture.GetFirstMipIndex();
-            if (bounded)
+            var vt = texture.PlatformData.VTData;
+            var level = vt == null ? texture.GetFirstMipIndex() : VirtualTexture.Levels(texture, null)[0];
+            if (bounded && vt != null)
+            {
+                var width = vt.Width >> level;
+                var height = vt.Height >> level;
+                if (width > 8192 || height > 8192 || (long)width * height > 16777216)
+                    throw new SelectionError("decode_failed");
+            }
+            else if (bounded)
             {
                 var mip = texture.PlatformData.Mips[level];
                 if (mip.SizeX <= 0 || mip.SizeY <= 0 || (long)mip.SizeX * mip.SizeY > 16777216 ||

@@ -1,3 +1,7 @@
+using Cue4X.Core;
+using CUE4Parse.FileProvider;
+using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Versions;
 using System.Text.Json;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -7,6 +11,120 @@ namespace Cue4X.Tests;
 
 public partial class CliTests
 {
+    [Theory]
+    [InlineData(true, "UE5_8")]
+    [InlineData(false, "UE6_0")]
+    public async Task VirtualLevels(bool independent, string version)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit == 0 && args[0] == "preview") return JsonLine(result.Stdout);
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+        async Task<string> ObjectId(string name)
+        {
+            var package = (await Check(0, null, "search", name))[0].GetProperty("id").GetString()!;
+            return (await Check(0, null, "inspect", package))[0].GetProperty("id").GetString()!;
+        }
+
+        try
+        {
+            File.WriteAllText(profile, $$"""{"game":"GAME_{{version}}","root":"data"}""");
+            var fixtures = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+                "../../../../../external/CUE4Parse/CUE4Parse.Tests/Fixtures", version));
+            var tagged = Path.Combine(fixtures, "IoStore", "Tagged");
+            foreach (var file in Directory.GetFiles(tagged, "global.u*").Concat(
+                Directory.GetFiles(Path.Combine(tagged, "Uncompressed"), "*.u*")))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+
+            // Mutate only the in-memory offset table of a private fixture provider.
+            using var provider = new DefaultFileProvider(root, SearchOption.TopDirectoryOnly,
+                new VersionContainer(Enum.Parse<EGame>("GAME_" + version)));
+            provider.Initialize();
+            provider.Mount();
+            var entry = provider.Files.Keys.Single(path => path.EndsWith("/T_Virtual.uasset"));
+            var texture = Assert.IsType<UTexture2D>(provider.LoadPackage(entry).GetExport(0));
+            var vt = texture.PlatformData.VTData!;
+            vt.TileOffsetData![0].Offsets[0] = uint.MaxValue;
+            Assert.Equal(new[] { 1, 2 }, VirtualTexture.Levels(texture, "all"));
+            Assert.Equal(1, Assert.Single(VirtualTexture.Levels(texture, null)));
+            Assert.Equal("unsupported", Assert.Throws<SelectionError>(() => VirtualTexture.Levels(texture, "0")).Code);
+            Array.Fill(vt.BaseOffsetPerMip!, uint.MaxValue);
+            Assert.Equal("unsupported", Assert.Throws<SelectionError>(() => VirtualTexture.Levels(texture, "all")).Code);
+
+            foreach (var (name, side) in new[] { ("T_Virtual", 512), ("T_UDIM", 256) })
+            {
+                var id = await ObjectId(name);
+                var preview = await Check(0, null, "preview", id);
+                using var original = Image.Load<Rgba32>(preview.GetProperty("path").GetString()!);
+                Assert.Equal((side, side), (original.Width, original.Height));
+                // Compare each UDIM quadrant in source order, including the vertical axis.
+                void Compare(Image<Rgba32> actual)
+                {
+                    var blocks = side == 512 ? 1 : 4;
+                    for (var block = 0; block < blocks; block++)
+                    {
+                        var file = blocks == 1 ? "streaming.png" : $"udim.{1001 + block % 2 + 10 * (block / 2)}.png";
+                        using var source = Image.Load<Rgba32>(Path.Combine(fixtures, "SourceTextures", file));
+                        var sum = new long[4];
+                        for (var y = 0; y < source.Height; y++)
+                        for (var x = 0; x < source.Width; x++)
+                        {
+                            var pixel = actual[x + block % 2 * 128, y + block / 2 * 128];
+                            var delta = System.Numerics.Vector4.Abs(pixel.ToVector4() - source[x, y].ToVector4()) * 255;
+                            for (var c = 0; c < 4; c++)
+                            {
+                                var error = (int)Math.Round(delta[c]);
+                                Assert.True(error <= (blocks == 1 ? 40 : 70));
+                                sum[c] += error;
+                            }
+                        }
+                        Assert.All(sum, value => Assert.True(value <= source.Width * source.Height * (blocks == 1 ? 1.5 : 2)));
+                    }
+                }
+                Compare(original);
+                foreach (var format in new[] { "png", "jpeg", "webp", "tga" })
+                {
+                    var item = (await Check(0, null, "export", id, "--format", format, "--output", name + format))[0];
+                    using var decoded = Image.Load<Rgba32>(item.GetProperty("path").GetString()!);
+                    Assert.Equal((side, side), (decoded.Width, decoded.Height));
+                    if (format is "png" or "tga") Compare(decoded);
+                }
+                await Check(0, null, "export", id, "--format", "png", "--mip", "1", "--output", "single" + name);
+                var row = (await Check(0, null, "export", id, "--format", "png", "--output", name, "--mip", "all"))[0];
+                var artifacts = row.GetProperty("artifacts");
+                Assert.Equal(side == 512 ? 3 : 2, artifacts.GetArrayLength());
+                var level = 0;
+                foreach (var artifact in artifacts.EnumerateArray())
+                {
+                    Assert.Equal(level, artifact.GetProperty("mip").GetInt32());
+                    using var image = Image.Load<Rgba32>(artifact.GetProperty("path").GetString()!);
+                    Assert.Equal((side >> level, side >> level), (image.Width, image.Height));
+                    level++;
+                }
+                await Check(5, "unsupported", "export", id, "--format", "png", "--output", "tail", "--mip", level.ToString());
+                await Check(3, "not_found", "export", id, "--format", "png", "--output", "tail", "--mip", "32");
+                var tail = Path.Combine(directory.FullName, "tail");
+                if (Directory.Exists(tail)) Assert.Empty(Directory.EnumerateFileSystemEntries(tail));
+            }
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
