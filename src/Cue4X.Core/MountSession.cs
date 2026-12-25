@@ -15,7 +15,7 @@ public sealed class MountSession : IDisposable
         {
             using var snapshot = GameMount.Scan(profile, cancellation);
             var next = (snapshot.Token, profile.Mappings);
-            if (current == null || profile.KeysFile != null || identity != next)
+            if (current == null || profile.HasKeys || identity != next)
             {
                 Dispose();
                 current = GameMount.Open(snapshot, cancellation);
@@ -26,7 +26,7 @@ public sealed class MountSession : IDisposable
                 Hits++;
 
             var result = query(current, () => index ??= new ResourceIndex(current));
-            if (current.Info.Partial || profile.KeysFile != null)
+            if (current.Info.Partial || profile.HasKeys)
                 Dispose();
             return result;
         }

@@ -36,6 +36,33 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
 
     public MappingEndpoint? MappingsEndpoint { get; private init; }
 
+    public MappingEndpoint? KeysEndpoint { get; private init; }
+    public string? KeyCache { get; private init; }
+
+    internal AuthorizedCache? Cached { get; init; }
+    internal bool HasKeys => KeysFile != null || KeysEndpoint != null;
+
+    internal Dictionary<Guid, string> Keys() => KeysFile != null
+        ? ProfileCheck.ReadKeys(KeysFile)
+        : (Cached ?? AuthorizedCache.Load(KeyCache!)).Keys;
+
+    internal byte[]? MappingBytes()
+    {
+        if (Mappings != null)
+            return File.ReadAllBytes(Mappings);
+        if (MappingsEndpoint == null)
+            return null;
+        return (Cached ?? AuthorizedCache.Load(KeyCache!)).Mapping ?? throw new InvalidDataException();
+    }
+
+    public LocalProfile LocalInputs() => this with
+    {
+        Mappings = MappingsEndpoint == null ? Mappings : null,
+        MappingsEndpoint = null,
+        KeysEndpoint = null,
+        KeyCache = null
+    };
+
     public static LocalProfile ReadSaved(string file) => Parse(file, File.ReadAllText(file), true);
 
     public static LocalProfile Parse(string file, string json, bool named = false)
@@ -46,7 +73,15 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
             AllowDuplicateProperties = false
         });
         var data = document.RootElement;
-        Fields(data, "profile", "root", "game", "texturePlatform", "versioning", "mappings", "keysFile", "mappingsEndpoint");
+        Fields(data, "profile", "root", "game", "texturePlatform", "versioning", "mappings", "keysFile", "mappingsEndpoint", "keysEndpoint");
+        MappingEndpoint? keys = null;
+        if (data.TryGetProperty("keysEndpoint", out var source))
+        {
+            if (!named || data.TryGetProperty("keysFile", out _) || source.ValueKind != JsonValueKind.Object ||
+                source.EnumerateObject().Any(p => p.Name is not ("url" or "path")))
+                throw new InvalidSetting("keysEndpoint");
+            keys = AuthorizedCache.Endpoint(Text(source, "url"), Text(source, "path"));
+        }
         MappingEndpoint? endpoint = null;
         if (data.TryGetProperty("mappingsEndpoint", out var remote))
         {
@@ -93,8 +128,13 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
             customVersions: custom, optionOverrides: options, mapStructTypesOverrides: maps);
         var root = Input("root");
         return new LocalProfile(root, game, versions,
-            data.TryGetProperty("mappings", out _) ? Input("mappings") : endpoint?.Cache(file, root, game),
-            data.TryGetProperty("keysFile", out _) ? Input("keysFile") : null) { MappingsEndpoint = endpoint };
+            data.TryGetProperty("mappings", out _) ? Input("mappings") : keys != null ? null : endpoint?.Cache(file, root, game),
+            data.TryGetProperty("keysFile", out _) ? Input("keysFile") : null)
+        {
+            MappingsEndpoint = endpoint,
+            KeysEndpoint = keys,
+            KeyCache = keys == null ? null : AuthorizedCache.Location(file, root, game, keys, endpoint)
+        };
     }
 
     private static Dictionary<string, T>? Overrides<T>(JsonElement settings, string field, Func<JsonElement, T> parse)

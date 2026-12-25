@@ -78,7 +78,9 @@ public sealed class GameMount : IDisposable
         var scope = Convert.ToHexString(hash.GetCurrentHash());
         Include(Path.TrimEndingDirectorySeparator(root.FullName));
         Include(typeof(DefaultFileProvider).Assembly.ManifestModule.ModuleVersionId);
-        var mapping = profile.Mappings == null ? null : File.ReadAllBytes(profile.Mappings);
+        if (profile.KeyCache != null)
+            profile = profile with { Cached = AuthorizedCache.Load(profile.KeyCache) };
+        var mapping = profile.MappingBytes();
         if (mapping != null)
             Include(SHA256.HashData(mapping));
 
@@ -158,9 +160,9 @@ public sealed class GameMount : IDisposable
         Provider.Files.AddFiles(loose);
         cancellation.ThrowIfCancellationRequested();
         Provider.Mount();
-        if (profile.KeysFile != null)
+        if (profile.HasKeys)
         {
-            var keys = ProfileCheck.ReadKeys(profile.KeysFile);
+            var keys = profile.Keys();
             Provider.SubmitKeys(keys.Select(pair => KeyValuePair.Create(
                 new FGuid(pair.Key.ToString("N")), new FAesKey(Convert.FromHexString(pair.Value)))));
         }
