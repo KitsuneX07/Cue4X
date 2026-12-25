@@ -18,6 +18,11 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
              'Class', kind, asset, 'Score', 'IntProperty', fmt]
 
+    if kind == 'Texture2D' and asset == 'Tiles':
+        names.extend(['PaperSprite', 'PaperFlipbook', 'A', 'B', 'Loop', 'MissingSheet', 'Blank', 'BadRate', 'BadSize',
+                      'BakedSourceTexture', 'ObjectProperty', 'BakedSourceUV', 'BakedSourceDimension', 'StructProperty',
+                      'Vector2D', 'FramesPerSecond', 'FloatProperty', 'KeyFrames', 'ArrayProperty',
+                      'PaperFlipbookKeyFrame', 'Sprite', 'FrameRun'])
     if kind in ('World', 'BlueprintGeneratedClass'):
         names.extend(['Level', 'StaticMeshActor', 'StaticMeshComponent', 'PersistentLevel',
                       'Default__Block_C', 'Left', 'Right', 'Part', 'RootComponent', 'StaticMesh', 'ObjectProperty',
@@ -62,6 +67,9 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             imports += name(names[1]) + name('Class') + ints(-1) + name(cls)
         imports += name(names[1]) + name('Package') + ints(0) + name('/Game/Tile')
         imports += name(names[3]) + name('StaticMesh') + ints(-6) + name('Tile')
+    if asset == 'Tiles':
+        for cls in ['PaperSprite', 'PaperFlipbook']:
+            imports += name(names[1]) + name('Class') + ints(-1) + name(cls)
     import_offset = 256 + len(table)
     export_offset = import_offset + len(imports)
     header_size = export_offset + 104 * len(colors)
@@ -108,7 +116,22 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             payload += obj
             continue
         obj = b''
-        if kind == 'WwiseAssetLibrary':
+        if asset == 'Tiles' and red < 10:
+            def field(key, tag, data, extra=b''):
+                return name(key) + name(tag) + ints(len(data), 0) + extra + bytes(1) + data
+            if red in (1, 2, 4, 7):
+                obj = field('BakedSourceTexture', 'ObjectProperty', ints(0 if red == 4 else 1))
+                obj += field('BakedSourceUV', 'StructProperty', pack('<ff', red, 1), name('Vector2D') + bytes(16))
+                obj += field('BakedSourceDimension', 'StructProperty', pack('<ff', 0 if red == 7 else 1, 2), name('Vector2D') + bytes(16))
+            else:
+                obj = field('FramesPerSecond', 'FloatProperty', pack('<f', 0 if red == 6 else 10))
+                rows = b''.join(field('Sprite', 'ObjectProperty', ints(sprite)) +
+                                field('FrameRun', 'IntProperty', ints(run)) + name('None')
+                                for sprite, run in [(2, 1), (0 if red == 5 else 3, 2), (2, 3)])
+                struct = field('KeyFrames', 'StructProperty', rows, name('PaperFlipbookKeyFrame') + bytes(16))
+                obj += field('KeyFrames', 'ArrayProperty', ints(3) + struct, name('StructProperty'))
+            obj += name('None') + ints(0)
+        elif kind == 'WwiseAssetLibrary':
             def entry(path):
                 strategy = name('PackagingStrategy') + name('ByteProperty') + ints(8, 0) + name('EWwisePackagingStrategy') + bytes(1) + name('EWwisePackagingStrategy::BulkData')
                 return strategy + name('PathName') + name('NameProperty') + ints(8, 0) + bytes(1) + name(path) + name('None')
@@ -243,9 +266,10 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
                 w, h = width >> level, height >> level
                 pixels = b''.join(bytes([3, 2, red + layer * 30 + level, 255]) * (w * h)
                                   for layer in range(slices))
-                if asset == 'Gradient':
+                if asset in ('Gradient', 'Tiles'):
                     pixels = bytes(c for y in range(height) for x in range(width)
-                                   for c in (40, 20 + y * 8, red + x * 5, min(255, x * 12)))
+                                   for c in (40, 20 + y * 8, x * 60 if asset == 'Tiles' else red + x * 5,
+                                             255 if asset == 'Tiles' and y == 1 else min(255, x * 12)))
                 if asset == 'Gap' and level == 0:
                     pixels = b''
                 platform += ints(1, 64, len(pixels), len(pixels)) + pack('<q', 0) + pixels
@@ -254,7 +278,11 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             obj += pack('<q', offset + len(obj) + 8 + len(platform)) + platform + name('None')
         label = ['Base', 'Child', 'Broken', 'Cycle'][len(exports) // 104] if kind == 'MaterialInstanceConstant' else asset
         sequence = kind == 'Skeleton' and red
-        exports += ints(-3 if sequence else -2, 0, 0, 0) + name(['', 'Move', 'Missing', 'NoCodec'][red] if sequence else label) + ints(3)
+        if asset == 'Tiles' and red < 10:
+            label = ['', 'A', 'B', 'Loop', 'MissingSheet', 'Blank', 'BadRate', 'BadSize'][red]
+            exports += ints(-3 if red in (1, 2, 4, 7) else -4, 0, 0, 0) + name(label) + ints(3)
+        else:
+            exports += ints(-3 if sequence else -2, 0, 0, 0) + name(['', 'Move', 'Missing', 'NoCodec'][red] if sequence else label) + ints(3)
         exports += pack('<qq', len(obj), offset) + bytes(40) + ints(-1, 0, 0, 0, 0)
         payload += obj
     return {asset + '.uasset': summary.ljust(256, b'\0') + table + imports + exports,
@@ -274,6 +302,8 @@ def pak(filename, files):
 
 
 Path(__file__).with_name('textures').mkdir(exist_ok=True)
+Path(__file__).with_name('paper').mkdir(exist_ok=True)
+pak('paper/Tiles.pak', package('Tiles', [100, 1, 2, 3, 4, 5, 6, 7], 4, 4))
 pak('textures/Levels.pak', package('Steps', [10], 16, 16) |
     package('Layers', [20], 16, 16, 'Texture2DArray') |
     package('Sky', [30], 16, 16, 'TextureCube') | package('Gap', [40], 16, 16))
