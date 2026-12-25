@@ -1,3 +1,6 @@
+using CUE4Parse.FileProvider;
+using CUE4Parse.UE4.Versions;
+using Cue4X.Core;
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
@@ -27,6 +30,102 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             Assert.Contains("lua, luac", help);
             Assert.Contains("lua, luac", schema);
             Assert.Contains("compiled Lua bytecode", schema);
+        }
+    }
+
+    [Fact]
+    public void RegistryBounds()
+    {
+        using var provider = new DefaultFileProvider(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Registry", "UE5_8"),
+            SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_UE5_8), StringComparer.OrdinalIgnoreCase);
+        provider.Initialize();
+        Assert.Equal(1, provider.Mount());
+        var bytes = provider["CUE4ParseFixtures/AssetRegistry.bin"].Read();
+        void Validate(byte[] data) => Standalone.Validate(data, "bin", EGame.GAME_UE5_8);
+        var store = bytes.AsSpan().IndexOf(Convert.FromHexString("79563412"));
+        var assets = bytes.AsSpan().IndexOf(Convert.FromHexString("21436587")) + 4;
+        Assert.True(store > 24 && assets > store);
+        foreach (var offset in new[] { 24, 28, store + 4, store + 64, assets, assets + 24 })
+        {
+            var corrupt = bytes.ToArray();
+            BinaryPrimitives.WriteInt32LittleEndian(corrupt.AsSpan(offset), int.MaxValue);
+            Assert.Throws<InvalidDataException>(() => Validate(corrupt));
+        }
+        Assert.Throws<EndOfStreamException>(() => Validate(bytes[..^1]));
+        Assert.Throws<InvalidDataException>(() => Validate([.. bytes, 0]));
+        bytes[16] = 25;
+        Assert.Throws<SelectionError>(() => Validate(bytes));
+    }
+
+    [Theory]
+    [InlineData(true, "UE5_8", 306)]
+    [InlineData(false, "UE6_0", 321)]
+    public async Task ModernRegistry(bool independent, string engine, int expectedAssets)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6)
+            {
+                var response = JsonLine(result.Stdout);
+                return response.TryGetProperty("selected", out var selected) ? selected : response.GetProperty("items");
+            }
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+
+        static JsonElement Read(JsonElement item) =>
+            JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(item.GetProperty("path").GetString()!));
+
+        try
+        {
+            File.WriteAllText(profile, $$"""{"game":"GAME_{{engine}}","root":"data"}""");
+            var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+            File.Copy(Path.Combine(fixtures, "documents/Modern.pak"), Path.Combine(root.FullName, "Modern.pak"));
+            File.Copy(Path.Combine(fixtures, "Registry", engine, "CUE4ParseFixtures-Minimal-Uncompressed.pak"),
+                Path.Combine(root.FullName, "Registry.pak"));
+            var files = (await Check(0, null, "search", "--kind", "file", "--limit", "100")).EnumerateArray()
+                .Where(item => Path.GetFileName(item.GetProperty("path").GetString()) is
+                    "AssetRegistry.bin" or "ModernBinaryConfig.ini" or "BrokenBinaryConfig.ini" or "ShortAssetRegistry.bin")
+                .ToDictionary(item => Path.GetFileName(item.GetProperty("path").GetString()!), item => item.GetProperty("id").GetString()!);
+            async Task<JsonElement> Save(string id) =>
+                Read((await Check(0, null, "export", id, "--format", "json", "--output", "out"))[0]);
+
+            var registry = files["AssetRegistry.bin"];
+            await Check(0, null, "inspect", registry, "--at", "/1/0/4");
+            var state = await Save(registry);
+            Assert.Equal(24, state.GetProperty("version").GetInt32());
+            var assets = state.GetProperty("assets");
+            Assert.Equal(expectedAssets, assets.GetArrayLength());
+            var primary = assets.EnumerateArray().Single(asset =>
+                asset.GetProperty("packageName").GetString() == "/Game/Fixtures/Properties/DA_PrimaryAsset");
+            Assert.Equal("Primary_Registry_0x13579BDF", primary.GetProperty("tags").GetProperty("RegistryMarker").GetString());
+            Assert.NotEmpty(state.GetProperty("dependencies").EnumerateArray());
+            Assert.NotEmpty(state.GetProperty("packages").EnumerateArray());
+            var binary = files["ModernBinaryConfig.ini"];
+            await Check(0, null, "inspect", binary);
+            var branches = (await Save(binary)).GetProperty("KnownFiles").GetProperty("Branches");
+            Assert.Equal("Base.ini", branches[0].GetProperty("Hierarchy").GetProperty("ConfigFileHierarchyMap").GetProperty("7").GetString());
+            var section = branches[0].GetProperty("InMemoryFile").GetProperty("ConfigFileMap").GetProperty("Display");
+            Assert.Equal("Night", section.GetProperty("ConfigSectionMap").GetProperty("Mode")[0].GetProperty("SavedValue").GetString());
+            foreach (var bad in new[] { files["BrokenBinaryConfig.ini"], files["ShortAssetRegistry.bin"] })
+            {
+                await Check(5, "decode_failed", "inspect", bad);
+                await Check(5, "decode_failed", "export", bad, "--format", "json", "--output", "out");
+            }
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
         }
     }
 

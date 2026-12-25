@@ -103,10 +103,14 @@ internal static class Standalone
 
     private static JsonDocument Registry(FArchive reader)
     {
+        FAssetRegistryVersion.TrySerializeVersion(reader, out var format);
+        reader.Position = 0;
         var registry = new FAssetRegistryState(reader);
+        if (format == FAssetRegistryVersionType.MemoryMappedTagDataStore && reader.Position != reader.Length)
+            throw new InvalidDataException();
         return JsonSerializer.SerializeToDocument(new
         {
-            version = (int)FAssetRegistryVersionType.AddedCookedMD5Hash,
+            version = (int)format,
             assets = registry.PreallocatedAssetDataBuffers.Select(asset => new
             {
                 packageName = asset.PackageName.Text, packagePath = asset.PackagePath.Text,
@@ -140,10 +144,11 @@ internal static class Standalone
         {
             if (file.Size is < 0 or > MaxBytes) throw new SelectionError("unsupported");
             using var source = file.CreateReader();
-            if (source.Game != EGame.GAME_UE4_27) throw new SelectionError("unsupported");
+            if (source.Game is not (EGame.GAME_UE4_27 or EGame.GAME_UE5_8 or EGame.GAME_UE6_0))
+                throw new SelectionError("unsupported");
             var bytes = source.ReadBytes(checked((int)file.Size));
             using var reader = new FByteArchive(file.Name, bytes, source.Versions);
-            Validate(bytes, extension);
+            Validate(bytes, extension, source.Game);
             if (extension == "bin") return Registry(reader);
             var cache = new FConfigCacheIni(reader);
             if (reader.Length - reader.Position is not (0 or 4) || !Enum.IsDefined(cache.Type))
@@ -659,7 +664,158 @@ internal static class Standalone
     }
 
     // Check lengths, dictionary capacities and lookup indices before the native-style archive reads.
-    private static void Validate(byte[] data, string extension)
+    private static void ValidateRegistry24(BinaryReader reader, byte[] data, Func<int> count, Action readString)
+    {
+        var stream = reader.BaseStream;
+        void Skip(long bytes)
+        {
+            if (bytes < 0 || bytes > stream.Length - stream.Position) throw new InvalidDataException();
+            stream.Position += bytes;
+        }
+        void Align() => Skip((16 - stream.Position % 16) % 16);
+        if (reader.ReadInt32() != 1) throw new SelectionError("unsupported");
+        var names = count();
+        if (names == 0) throw new SelectionError("unsupported");
+        var nameBytes = reader.ReadInt32();
+        Skip(8 + 8L * names);
+        var lengths = new int[names];
+        for (var i = 0; i < names; i++)
+        {
+            var header = BinaryPrimitives.ReverseEndianness(reader.ReadUInt16());
+            lengths[i] = (header & 32767) * (header >= 32768 ? 2 : 1);
+        }
+        if (lengths.Sum(length => (long)length) != nameBytes) throw new InvalidDataException();
+        Skip(nameBytes);
+        long expanded = 0;
+        void Name(bool numbered = true)
+        {
+            var index = reader.ReadUInt32();
+            if (numbered && index >= 0x80000000)
+            {
+                index &= 0x7fffffff;
+                if (reader.ReadInt32() < 0) throw new InvalidDataException();
+            }
+            if (index >= names) throw new InvalidDataException();
+            expanded += lengths[index];
+            if (expanded > MaxBytes) throw new SelectionError("unsupported");
+        }
+
+        // Memory-mapped tag store, text-first order. Only the cooked ANSI layout is verified.
+        Align();
+        if (reader.ReadUInt32() != 0x12345679) throw new SelectionError("unsupported");
+        var sizes = new int[11];
+        for (var i = 0; i < sizes.Length; i++) sizes[i] = count();
+        if (sizes[4] != 0 || sizes[6] != 0 || sizes[8] != 0 || reader.ReadInt32() != 0)
+            throw new SelectionError("unsupported");
+        for (var table = 0; table < 4; table++)
+        {
+            Align();
+            var fields = table < 2 ? 1 : 4;
+            for (var i = 0; i < sizes[table] * fields; i++) Name(table % 2 == 1);
+        }
+        Align();
+        var offsets = new int[sizes[5]];
+        for (var i = 0; i < offsets.Length; i++) offsets[i] = reader.ReadInt32();
+        Align();
+        var start = (int)stream.Position;
+        Skip(sizes[7]);
+        var strings = new int[offsets.Length];
+        for (var i = 0; i < offsets.Length; i++)
+        {
+            var end = i + 1 < offsets.Length ? offsets[i + 1] : sizes[7];
+            if (offsets[i] < 0 || end <= offsets[i] || end > sizes[7] || data[start + end - 1] != 0)
+                throw new InvalidDataException();
+            strings[i] = end - offsets[i];
+        }
+        Align();
+        int[] valueCounts = [sizes[5], sizes[6], sizes[0], sizes[1], sizes[2], sizes[3], sizes[4]];
+        var pairs = new int[sizes[9] + sizes[10]];
+        for (var i = 0; i < pairs.Length; i++)
+        {
+            if (i == sizes[9]) Align();
+            Name(i >= sizes[9]);
+            var value = reader.ReadUInt32();
+            var type = (int)(value & 7);
+            var index = value >> 3;
+            if (type == 7 || index >= valueCounts[type]) throw new InvalidDataException();
+            pairs[i] = type == 0 ? strings[index] : 0;
+        }
+        if (sizes[10] == 0) Align(); // Empty numbered pair table still has an aligned start.
+        if (reader.ReadUInt32() != 0x87654321) throw new InvalidDataException();
+
+        long totalTags = 0;
+        var assets = count();
+        for (var i = 0; i < assets; i++)
+        {
+            for (var k = 0; k < 5; k++) Name();
+            var handle = reader.ReadUInt64();
+            var first = (uint)handle;
+            var tags = (ushort)(handle >> 32);
+            totalTags += tags;
+            if (totalTags > MaxCount) throw new SelectionError("unsupported");
+            var numberless = handle >> 63 != 0;
+            if (first + (long)tags > sizes[numberless ? 9 : 10]) throw new InvalidDataException();
+            for (var j = 0; j < tags; j++)
+            {
+                expanded += pairs[first + j + (numberless ? 0 : sizes[9])];
+                if (expanded > MaxBytes) throw new SelectionError("unsupported");
+            }
+            var bundles = count();
+            for (var j = 0; j < bundles; j++)
+            {
+                Name();
+                var paths = count();
+                for (var k = 0; k < paths; k++)
+                {
+                    Name();
+                    Name();
+                    readString();
+                }
+            }
+            Skip(4L * count() + 4);
+        }
+
+        var size = reader.ReadInt64();
+        if (size < 4 || size > stream.Length - stream.Position) throw new InvalidDataException();
+        var sectionEnd = stream.Position + size;
+        var nodes = count();
+        void Edges(int bits)
+        {
+            var edges = count();
+            for (var k = 0; k < edges; k++)
+                if ((uint)reader.ReadInt32() >= nodes) throw new InvalidDataException();
+            Skip(4L * ((edges * bits + 31) / 32));
+        }
+        for (var i = 0; i < nodes; i++)
+        {
+            var mask = reader.ReadByte();
+            if (mask > 15) throw new InvalidDataException();
+            for (var bit = 1; bit <= 8; bit *= 2)
+                if ((mask & bit) != 0) Name();
+            Edges(5);
+            Edges(0);
+            Edges(3);
+            Edges(0);
+        }
+        if (stream.Position != sectionEnd) throw new InvalidDataException();
+        var packages = count();
+        for (var i = 0; i < packages; i++)
+        {
+            Name();
+            Skip(28); // Disk size and saved hash
+            var hasHash = reader.ReadUInt32();
+            if (hasHash > 1) throw new InvalidDataException();
+            if (hasHash == 1) Skip(16);
+            Skip(32L * count() + 16); // Chunk hashes and version fields
+            Skip(20L * count());
+            var imports = count();
+            for (var k = 0; k < imports; k++) Name();
+            readString();
+        }
+        if (stream.Position != stream.Length) throw new InvalidDataException();
+    }
+
+    internal static void Validate(byte[] data, string extension, EGame game = EGame.GAME_UE4_27)
     {
         using var reader = new BinaryReader(new MemoryStream(data));
         var stream = reader.BaseStream;
@@ -685,7 +841,13 @@ internal static class Standalone
             if (data.Length < 20) throw new InvalidDataException();
             using var archive = new FByteArchive("registry", data);
             FAssetRegistryVersion.TrySerializeVersion(archive, out var format);
-            if (format != FAssetRegistryVersionType.AddedCookedMD5Hash)
+            if (format == FAssetRegistryVersionType.MemoryMappedTagDataStore && game is EGame.GAME_UE5_8 or EGame.GAME_UE6_0)
+            {
+                stream.Position = 20;
+                ValidateRegistry24(reader, data, Count, FString);
+                return;
+            }
+            if (game != EGame.GAME_UE4_27 || format != FAssetRegistryVersionType.AddedCookedMD5Hash)
                 throw new SelectionError("unsupported");
             stream.Position = 20;
             var offset = reader.ReadInt64();
@@ -786,9 +948,15 @@ internal static class Standalone
                 for (var k = 0; k < layers; k++)
                 {
                     reader.ReadInt32();
-                    FString();
+                    if (game == EGame.GAME_UE4_27) FString();
+                    else
+                    {
+                        var length = reader.ReadInt32();
+                        if (length < 0 || length > stream.Length - stream.Position) throw new InvalidDataException();
+                        stream.Position += length;
+                    }
                 }
-                reader.ReadInt32();
+                if (game == EGame.GAME_UE4_27) reader.ReadInt32(); // KeyGen
                 FileMap();
                 FileMap();
                 FString();
