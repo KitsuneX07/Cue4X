@@ -18,6 +18,10 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
              'Class', kind, asset, 'Score', 'IntProperty', fmt]
 
+    if kind in ('World', 'BlueprintGeneratedClass'):
+        names.extend(['Level', 'StaticMeshActor', 'StaticMeshComponent', 'PersistentLevel',
+                      'Default__Block_C', 'Left', 'Right', 'Part', 'RootComponent', 'StaticMesh', 'ObjectProperty',
+                      'RelativeLocation', 'StructProperty', 'Vector', '/Game/Tile', 'Tile'])
     if kind == 'WwiseAssetLibrary':
         names.extend(['PackagingStrategy', 'ByteProperty', 'EWwisePackagingStrategy', 'EWwisePackagingStrategy::BulkData', 'PathName', 'NameProperty', 'Tone.wem', '../Escape.wem'])
     if kind == 'SwfMovie':
@@ -53,6 +57,11 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
         imports += name(names[3]) + name('Texture2D') + ints(-3) + name('Swatch')
     if kind == 'Skeleton':
         imports += name(names[1]) + name('Class') + ints(-1) + name('AnimSequence')
+    if kind in ('World', 'BlueprintGeneratedClass'):
+        for cls in ['Level', 'StaticMeshActor', 'StaticMeshComponent']:
+            imports += name(names[1]) + name('Class') + ints(-1) + name(cls)
+        imports += name(names[1]) + name('Package') + ints(0) + name('/Game/Tile')
+        imports += name(names[3]) + name('StaticMesh') + ints(-6) + name('Tile')
     import_offset = 256 + len(table)
     export_offset = import_offset + len(imports)
     header_size = export_offset + 104 * len(colors)
@@ -74,6 +83,30 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
 
     for red in colors:
         offset = header_size + len(payload)
+        if kind in ('World', 'BlueprintGeneratedClass'):
+            cls, outer, label = [(-2, 0, asset), (-3, 1, 'PersistentLevel'), (-4, 2, 'Left'),
+                                 (-5, 3, 'Part'), (-4, 2, 'Right'), (-5, 5, 'Part')][red]
+            end = name('None') + ints(0)
+            if kind == 'BlueprintGeneratedClass':
+                cls, outer, label = [(-2, 0, asset), (1, 0, 'Default__Block_C'), (-5, 2, 'Part')][red]
+            if kind == 'BlueprintGeneratedClass' and red == 0:
+                obj = end + bytes(20) + bytes(40) + ints(1, 2)
+            elif kind == 'BlueprintGeneratedClass' and red == 1:
+                obj = name('RootComponent') + name('ObjectProperty') + ints(4, 0) + bytes(1) + ints(3) + end
+            elif red == 0:
+                obj = end + ints(2, 0, 0)
+            elif red == 1:
+                obj = end + ints(2, 3, 5) + bytes(112)
+            elif kind == 'World' and red in (2, 4):
+                obj = name('RootComponent') + name('ObjectProperty') + ints(4, 0) + bytes(1) + ints(red + 2) + end
+            else:
+                obj = name('StaticMesh') + name('ObjectProperty') + ints(4, 0) + bytes(1) + ints(-7)
+                obj += name('RelativeLocation') + name('StructProperty') + ints(12, 0) + name('Vector')
+                obj += bytes(17) + pack('<3f', red * 10, 20, 0) + end
+            exports += ints(cls, 0, 0, outer) + name(label) + ints(49 if cls == 1 else 3)
+            exports += pack('<qq', len(obj), offset) + bytes(40) + ints(-1, 0, 0, 0, 0)
+            payload += obj
+            continue
         obj = b''
         if kind == 'WwiseAssetLibrary':
             def entry(path):
@@ -242,6 +275,9 @@ pak('embedded/Inside.pak', package('Toolbox', [3, 5, 0], kind='HoudiniAsset') |
     package('Empty', [0], kind='HoudiniAsset') | package('Other', [1], kind='Object'))
 
 Path(__file__).with_name('meshes').mkdir(exist_ok=True)
+pak('meshes/Block.pak', package('Block_C', range(3), kind='BlueprintGeneratedClass'))
+pak('meshes/Tile.pak', package('Tile', [100], kind='StaticMesh'))
+pak('meshes/Scene.pak', package('Stage', range(6), kind='World'))
 pak('meshes/Motion.pak', package('Bones', [0, 1, 2, 3], kind='Skeleton'))
 pak('meshes/Meshes.pak', package('Rig', [100], kind='SkeletalMesh') |
     package('Triangle', [100, 200], kind='StaticMesh') |

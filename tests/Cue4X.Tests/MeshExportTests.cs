@@ -11,6 +11,9 @@ public partial class CliTests
         var schema = JsonLine(await Success("schema", "export"));
         var help = await Success("help", "export");
         Assert.Contains("--lod", help);
+        Assert.Contains("World", help);
+        Assert.Contains("BlueprintGeneratedClass", help);
+        Assert.Contains("mesh for World", schema.ToString());
         foreach (var format in new[] { "glb", "psk", "pskx", "uemodel", "usda" })
         {
             Assert.Contains(format, schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));

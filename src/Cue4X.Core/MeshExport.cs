@@ -11,6 +11,19 @@ namespace Cue4X.Core;
 
 internal static class MeshExport
 {
+    internal static byte[] SceneMesh(UStaticMesh mesh, ETexturePlatform platform)
+    {
+        var options = new ExportOptions(meshQuality: EMeshQuality.Highest, texturePlatform: platform,
+            exportMaterials: false, exportMorphTargets: false, socketFormat: ESocketFormat.None);
+        using var dto = new StaticMeshDto(mesh, options);
+        if (dto.LODs.Count != 1 || dto.LODs[0].IsNanite) throw new SelectionError("unsupported");
+        if (dto.LODs[0].Vertices.Length == 0 || dto.LODs[0].Indices.Length == 0) throw new SelectionError("decode_failed");
+        var data = new UsdMeshFormat().BuildStaticMesh("Geometry", "Geometry", options, dto).Single().Data;
+        // A scene companion must be standalone, including when names come from package data.
+        if (data.Length == 0 || data.Contains((byte)'@')) throw new SelectionError("decode_failed");
+        return data;
+    }
+
     internal static Artifact Write(string id, UObject obj, ETexturePlatform platform, string format, string? lod,
         string path, string directory, string root, bool overwrite, HashSet<string> paths, CancellationToken token)
     {
