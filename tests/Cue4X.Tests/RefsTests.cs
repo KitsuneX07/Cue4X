@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class RefsTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
     public async Task IncomingImportsUseEffectiveIoStoreHeaders()
@@ -64,7 +64,7 @@ public partial class CliTests
     }
 
     // UE5.0 directory and package store. Dummy export chunks deliberately carry no properties.
-    private static void WriteStore(DirectoryInfo root, string name, ulong container, string[] packages, bool indexed = true, bool optionalSegment = false)
+    internal static void WriteStore(DirectoryInfo root, string name, ulong container, string[] packages, bool indexed = true, bool optionalSegment = false)
     {
         static void Text(BinaryWriter writer, string value)
         {

@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class MeshExportTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
     public async Task MeshExportDiscovery()

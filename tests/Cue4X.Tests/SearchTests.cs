@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public partial class CliTests
+public sealed class SearchTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
     public async Task SearchPagesEffectivePathsAcrossProcesses()
