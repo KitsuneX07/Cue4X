@@ -45,7 +45,7 @@ public sealed record PackageImports(IReadOnlyList<ResourceId> Matches, int Scann
         return new(matches, scanned, skipped);
     }
 
-    private static Dictionary<FPackageId, FFilePackageStoreEntry> ReadHeader(IoStoreReader reader)
+    internal static Dictionary<FPackageId, FFilePackageStoreEntry> ReadHeader(IoStoreReader reader)
     {
         try
         {
