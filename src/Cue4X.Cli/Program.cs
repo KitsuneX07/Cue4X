@@ -31,6 +31,7 @@ static int Run(string[] args)
     root.Add(Games.Create());
     root.Add(Profiles.Create());
     root.Add(Info.Create());
+    root.Add(Search.Create());
     root.SetAction(_ => Discovery.Help(root));
     helpCommand.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], false));
     schema.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], true));

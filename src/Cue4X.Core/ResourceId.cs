@@ -27,10 +27,10 @@ public sealed record ResourceId
 
     public ResourceId Object(int slot) => new(Version, Path, IsPackage, slot);
 
-    internal static bool ValidVersion(string version) =>
+    public static bool ValidVersion(string version) =>
         version.Length == 64 && version.All(char.IsAsciiHexDigitUpper);
 
-    private static bool ValidPath(string path) =>
+    public static bool ValidPath(string path) =>
         !path.Contains('\\') && !path.Contains('\0') &&
         !(path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':') &&
         path.Split('/').All(part => part is not ("" or "." or "..")) &&

@@ -115,7 +115,7 @@ Setup and data commands write one compact UTF-8 JSON value plus a newline to std
 For example, `search Shield --fields type` exits 2 with empty stdout and this diagnostic on stderr.
 
 ```json
-{"code":"invalid_field","message":"Package search cannot provide object types.","field":"type","allowed":["id","path"],"hint":"Inspect a package ID to list its objects."}
+{"code":"invalid_field","message":"Unknown search field.","field":"type","hint":"Choose id, path or kind."}
 ```
 
 - On failure without results, leave stdout empty. Include the offending field and a concrete recovery hint when known. A stale ID requires rediscovery. A stale cursor requires restarting the query.
@@ -156,3 +156,9 @@ Test through the executable with independent stdout, stderr and exit assertions.
 3. Pass a returned ID to a fresh process. Select the second same-named object and inspect a repeated property. Change the source version and verify the old ID cannot write a file.
 4. Distinguish an empty search, an absent ID, an unsupported reference index and an incomplete scan by exit status and response shape.
 5. Export two textures in one mount with one occupied destination. Check unchanged existing bytes, decode the new PNG independently, and retry just the failed item.
+
+### Search filters
+
+Run `cue4x search --kind all --children` at the root, then pass a returned directory path to `--under` without a trailing slash. Directories retain path and kind and have no ID. Resource rows retain id with any comma-separated projection of id, path and kind. Choose package (default), directory, file or all with `--kind`. Combine filters by intersection. `--ext` accepts a final extension with optional dot and excludes directories. Literal matching treats punctuation literally. `--match glob` matches the entire path with * and ? spanning separators. `--match regex` uses non-backtracking expressions with a 100 ms per-path timeout. Matching ignores case.
+
+Coverage counts scanned archives and loose files, skipped archives and conflicting paths across the mount. Conflicts are omitted and set partial, with exit 4 (ambiguous_source) unless missing archives take precedence (exit 6). Repeat filters and projection on continuation.
