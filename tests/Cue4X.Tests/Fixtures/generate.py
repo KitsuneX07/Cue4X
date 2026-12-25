@@ -578,6 +578,16 @@ registry = header + body + table
 section = string('Display') + ints(1) + string('Mode') + string('Night') + ints(0)
 branch = ints(0, 1) + section + bytes(24 + 8 + 56) + string('Engine') + ints(0)
 config = ints(0) + branch + bytes(104 * 9) + ints(0, 1) + bytes(1) + string('Win64') + bytes(12)
+# UE5.8+ hierarchy paths are length-prefixed UTF-8 and omit KeyGen.
+layer = ints(1, 7, 8) + b'Base.ini'
+modern = ints(0, 0, 1) + section + bytes(24) + layer + bytes(56) + string('Engine') + ints(0)
+modern += bytes(100 * 9) + ints(0, 1) + bytes(1) + string('Win64') + bytes(12)
+pak('documents/Modern.pak', {
+    'ModernBinaryConfig.ini': modern,
+    'BrokenBinaryConfig.ini': modern[:8],
+    'ShortAssetRegistry.bin': header[:16] + ints(24, 1, 2),
+})
+
 pak('documents/Pages.pak', {
     'SampleAssetRegistry.bin': registry,
     'FutureAssetRegistry.bin': header[:16] + ints(99),
