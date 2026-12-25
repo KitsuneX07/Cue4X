@@ -25,6 +25,7 @@ stores one pixel. An independent PNG reader should return RGBA
 the fields needed by the pinned reader. Unreal Editor round trips are
 outside this fixture's scope.
 
+PairWave.pak stores the same impulse as PCM_Main and OGG_Alt in one Duet SoundWave.
 Audio.pak uses a mono 8 kHz, 800-frame impulse (16000 then 799 zeros).
 Run generate.py with FFmpeg including libvorbis on PATH to rebuild it.
 Pulse contains the same inline PCM16 WAV as Click.wav. Impulse.ogg encodes

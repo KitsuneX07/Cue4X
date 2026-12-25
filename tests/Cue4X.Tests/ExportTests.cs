@@ -306,6 +306,8 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             Assert.True(result.Exit == exit, result.Stderr);
             if (code == null) Assert.Empty(result.Stderr);
             else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit == 0 && (args[0] == "preview" || args[0] == "inspect" && args[1].StartsWith("obj:")))
+                return JsonLine(result.Stdout);
             if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
             Assert.Empty(result.Stdout);
             return default;
@@ -319,6 +321,7 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
             var pak = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Audio.pak"));
             File.WriteAllBytes(Path.Combine(root.FullName, "Audio.pak"), pak);
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "PairWave.pak"), Path.Combine(root.FullName, "PairWave.pak"));
             var package = (await Check(0, null, "search", "Pulse"))[0].GetProperty("id").GetString()!;
             var sound = (await Check(0, null, "inspect", package))[0].GetProperty("id").GetString()!;
             var click = await Track("Click");
@@ -330,7 +333,26 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             await Check(4, "stale_id", ["export", click, ogg[..5] + new string('0', 64) + ogg[69..], ..wav]);
             await Check(5, "decode_failed", ["export", broken, ..wav]);
             await Check(5, "unsupported", ["export", unsupported, ..wav]);
+            var duetPackage = (await Check(0, null, "search", "Duet"))[0].GetProperty("id").GetString()!;
+            var duet = (await Check(0, null, "inspect", duetPackage))[0].GetProperty("id").GetString()!;
+            var keys = (await Check(0, null, "inspect", duet)).GetProperty("audioFormats");
+            Assert.Equal(new[] { "OGG_Alt", "PCM_Main" }, keys.Deserialize<string[]>());
+            await Check(4, "ambiguous_source", ["export", duet, ..wav]);
+            await Check(3, "not_found", ["export", duet, "--audio-format", "PCM", ..wav]);
+            await Check(4, "ambiguous_source", "preview", duet);
+            await Check(3, "not_found", "preview", duet, "--audio-format", "missing");
             Assert.False(Directory.Exists(output));
+            var receipt = (await Check(0, null, ["export", duet, "--audio-format", "PCM_Main", ..wav]))[0];
+            var native = File.ReadAllBytes(receipt.GetProperty("path").GetString()!);
+            Assert.Equal(native.Length, receipt.GetProperty("bytes").GetInt32());
+            Assert.Equal(pak.AsSpan(pak.AsSpan().IndexOf("RIFF"u8), 1644).ToArray(), native);
+            var clip = await Check(0, null, "preview", duet, "--audio-format", "PCM_Main", "--duration-ms", "25");
+            Assert.Equal(200, clip.GetProperty("frames").GetInt32());
+            Assert.Equal(native[44..444], File.ReadAllBytes(clip.GetProperty("path").GetString()!)[44..]);
+            var originalOgg = (await Check(0, null, "export", duet, "--audio-format", "OGG_Alt", "--format", "audio", "--output", "out"))[0];
+            var payload = File.ReadAllBytes(originalOgg.GetProperty("path").GetString()!);
+            Assert.True(payload.AsSpan().StartsWith("OggS"u8));
+            Assert.True(pak.AsSpan().IndexOf(payload) >= 0);
             var rows = await Check(0, null, ["export", sound, click, ogg, ..wav]);
             Assert.Equal(3, rows.GetArrayLength());
             foreach (var row in rows.EnumerateArray())

@@ -56,7 +56,7 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     if kind == 'StringTable':
         names.extend(['Context', 'Links', 'MapProperty', 'ObjectProperty', 'Numbers', 'ArrayProperty'])
     if wave:
-        names.extend(['bStreaming', 'BoolProperty', 'PCM'])
+        names.extend(['bStreaming', 'BoolProperty', *wave])
     if 50 in colors:
         names.extend(['Sibling', 'ObjectProperty'])
 
@@ -317,8 +317,10 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             obj += ints(1) + string('Greeting') + ints(1) + name('Context') + string('Menu')
         elif wave:
             obj += name('bStreaming') + name('BoolProperty') + bytes(10)
-            obj += name('None') + ints(0, 1, 1) + name('PCM')
-            obj += ints(64, len(wave), len(wave)) + bytes(8) + wave + bytes(16)
+            obj += name('None') + ints(0, 1, len(wave))
+            for key, audio in wave.items():
+                obj += name(key) + ints(64, len(audio), len(audio)) + bytes(8) + audio
+            obj += bytes(16)
         else:
             for index in range(2):
                 obj += name('Score') + name('IntProperty') + ints(4, index)
@@ -453,7 +455,8 @@ wave = b'RIFF' + ints(36 + len(pcm)) + b'WAVEfmt ' + ints(16)
 wave += pack('<HHIIHH', 1, 1, 8000, 16000, 2, 16) + b'data' + ints(len(pcm)) + pcm
 ogg = subprocess.check_output(['ffmpeg', '-loglevel', 'error', '-f', 'wav', '-i', '-',
                                '-fflags', '+bitexact', '-c:a', 'libvorbis', '-f', 'ogg', '-'], input=wave)
-pak('Audio.pak', package('Pulse', [0], kind='SoundWave', wave=wave) | {
+pak('PairWave.pak', package('Duet', [0], kind='SoundWave', wave={'PCM_Main': wave, 'OGG_Alt': ogg}))
+pak('Audio.pak', package('Pulse', [0], kind='SoundWave', wave={'PCM': wave}) | {
     'Click.wav': wave, 'Impulse.ogg': ogg, 'Broken.wav': wave[:-4],
     'Unsupported.wav': wave[:20] + pack('<H', 0x161) + wave[22:]})
 
