@@ -1,3 +1,5 @@
+using CUE4Parse.UE4.Assets.Exports.Paper2D;
+using CUE4Parse_Conversion.Textures.Paper2D;
 using System.Text.RegularExpressions;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
@@ -318,7 +320,23 @@ public static class AssetExport
                 throw new SelectionError("mapping_required");
             var obj = package.GetExport(slot);
             if (obj == null) throw new SelectionError("decode_failed");
-            if (obj is not UTexture2D texture || texture.ExportType != "Texture2D")
+            if (bounded && obj is UPaperSprite or UPaperFlipbook)
+            {
+                if (obj is UPaperFlipbook book)
+                {
+                    if (book.KeyFrames.Length == 0 || book.KeyFrames[0].FrameRun <= 0)
+                        throw new SelectionError("decode_failed");
+                    obj = book.KeyFrames[0].LoadSprite() ?? throw new SelectionError("decode_failed");
+                }
+                var sprite = (UPaperSprite)obj;
+                var sheet = TextureExport.Validate(sprite, 16777216);
+                CheckMip(sheet, sheet.GetFirstMipIndex());
+                return Encode(sprite.Decode(options));
+            }
+            if (obj is not UTexture texture || !(texture is UTexture2D && texture.ExportType == "Texture2D" ||
+                bounded && texture.PlatformData.VTData == null &&
+                (texture is UTexture2DArray && texture.ExportType == "Texture2DArray" ||
+                 texture is UTextureCube && texture.ExportType == "TextureCube")))
                 throw new SelectionError("unsupported");
             var vt = texture.PlatformData.VTData;
             var level = vt == null ? texture.GetFirstMipIndex() : VirtualTexture.Levels(texture, null)[0];
@@ -331,17 +349,38 @@ public static class AssetExport
             }
             else if (bounded)
             {
+                CheckMip(texture, level);
+            }
+            if (texture is UTexture2DArray array)
+            {
+                var slices = array.DecodeTextureArray(level, options);
+                if (slices == null || slices.Length != array.PlatformData.GetNumSlices())
+                    throw new SelectionError("decode_failed");
+                return Encode(slices[0]);
+            }
+            var decoded = texture.DecodeMip(level, options) ?? throw new SelectionError("decode_failed");
+            return Encode(texture is UTextureCube ? TextureExport.Panorama(decoded, texture.PlatformData.Mips[level]) : decoded);
+
+            static void CheckMip(UTexture texture, int level)
+            {
                 var mip = texture.PlatformData.Mips[level];
-                if (mip.SizeX <= 0 || mip.SizeY <= 0 || (long)mip.SizeX * mip.SizeY > 16777216 ||
-                    mip.SizeX > 8192 || mip.SizeY > 8192 || mip.SizeZ != 1)
+                var layers = texture is UTextureCube ? 6 : mip.SizeZ;
+                if (layers is < 1 or > 2048 || texture is UTexture2DArray && layers != texture.PlatformData.GetNumSlices() ||
+                    texture is UTextureCube && (texture.PlatformData.GetNumSlices() != 6 || mip.SizeZ is not (1 or 6) ||
+                        mip.SizeX != mip.SizeY || mip.SizeX > 2048) ||
+                    mip.SizeX <= 0 || mip.SizeY <= 0 || (long)mip.SizeX * mip.SizeY > 16777216 / layers ||
+                    mip.SizeX > 8192 || mip.SizeY > 8192 || texture is UTexture2D && mip.SizeZ != 1)
                     throw new SelectionError("decode_failed");
             }
-            var image = texture.DecodeMip(level, options);
-            if (image == null) throw new SelectionError("decode_failed");
-            var bytes = image.Encode(options, out var extension);
-            if (extension.TrimStart('.') != expectedExtension || bytes.Length == 0)
-                throw new SelectionError("decode_failed");
-            return bytes;
+
+            byte[] Encode(CTexture? image)
+            {
+                if (image == null) throw new SelectionError("decode_failed");
+                var bytes = image.Encode(options, out var extension);
+                if (extension.TrimStart('.') != expectedExtension || bytes.Length == 0)
+                    throw new SelectionError("decode_failed");
+                return bytes;
+            }
         }
         catch (SelectionError) { throw; }
         catch (Exception) { throw new SelectionError("decode_failed"); }

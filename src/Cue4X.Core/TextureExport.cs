@@ -120,21 +120,6 @@ internal static class TextureExport
             catch (Exception) { throw new SelectionError("decode_failed"); }
         }
 
-        static void Validate(UPaperSprite sprite)
-        {
-            var sheet = sprite.BakedSourceTexture?.Load<UTexture2D>();
-            var uv = sprite.BakedSourceUV;
-            var size = sprite.BakedSourceDimension;
-            var width = sheet?.ImportedSize.X > 0 ? sheet.ImportedSize.X : sheet?.PlatformData.SizeX ?? 0;
-            var height = sheet?.ImportedSize.Y > 0 ? sheet.ImportedSize.Y : sheet?.PlatformData.SizeY ?? 0;
-            if (sheet == null || sheet.PlatformData.VTData != null ||
-                sheet.PlatformData.SizeX <= 0 || sheet.PlatformData.SizeY <= 0 ||
-                (long)sheet.PlatformData.SizeX * sheet.PlatformData.SizeY > 67108864 ||
-                !(uv.X >= 0 && uv.Y >= 0 && size.X >= 1 && size.Y >= 1 &&
-                uv.X + size.X <= width && uv.Y + size.Y <= height))
-                throw new SelectionError("decode_failed");
-        }
-
         byte[] Encode(Target target)
         {
             try
@@ -167,19 +152,7 @@ internal static class TextureExport
                 }
                 if (texture is UTextureCube)
                 {
-                    // The projection reads the stacked faces through an unmanaged pointer.
-                    var stride = image.PixelFormat switch
-                    {
-                        EPixelFormat.PF_R8G8B8A8 or EPixelFormat.PF_B8G8R8A8 or EPixelFormat.PF_A8R8G8B8 => 4,
-                        EPixelFormat.PF_R8 => 1,
-                        EPixelFormat.PF_G16 => 2,
-                        EPixelFormat.PF_G16R16 => 4,
-                        _ => throw new SelectionError("unsupported")
-                    };
-                    var data = texture.PlatformData.Mips[target.Level];
-                    if (image.Width != data.SizeX || image.Height != 6 * data.SizeY ||
-                        image.Data.LongLength < (long)data.SizeX * data.SizeY * 6 * stride) throw new SelectionError("decode_failed");
-                    image = image.ToPanorama();
+                    image = Panorama(image, texture.PlatformData.Mips[target.Level]);
                 }
                 if (extension == "hdr")
                 {
@@ -199,5 +172,37 @@ internal static class TextureExport
             catch (NotImplementedException) { throw new SelectionError("unsupported"); }
             catch (Exception) { throw new SelectionError("decode_failed"); }
         }
+    }
+
+    internal static UTexture2D Validate(UPaperSprite sprite, int limit = 67108864)
+    {
+        var sheet = sprite.BakedSourceTexture?.Load<UTexture2D>();
+        var uv = sprite.BakedSourceUV;
+        var size = sprite.BakedSourceDimension;
+        var width = sheet?.ImportedSize.X > 0 ? sheet.ImportedSize.X : sheet?.PlatformData.SizeX ?? 0;
+        var height = sheet?.ImportedSize.Y > 0 ? sheet.ImportedSize.Y : sheet?.PlatformData.SizeY ?? 0;
+        if (sheet == null || sheet.PlatformData.VTData != null ||
+            sheet.PlatformData.SizeX <= 0 || sheet.PlatformData.SizeY <= 0 ||
+            (long)sheet.PlatformData.SizeX * sheet.PlatformData.SizeY > limit ||
+            !(uv.X >= 0 && uv.Y >= 0 && size.X >= 1 && size.Y >= 1 &&
+            uv.X + size.X <= width && uv.Y + size.Y <= height))
+            throw new SelectionError("decode_failed");
+        return sheet;
+    }
+
+    internal static CTexture Panorama(CTexture image, FTexture2DMipMap data)
+    {
+        // The projection reads the stacked faces through an unmanaged pointer.
+        var stride = image.PixelFormat switch
+        {
+            EPixelFormat.PF_R8G8B8A8 or EPixelFormat.PF_B8G8R8A8 or EPixelFormat.PF_A8R8G8B8 => 4,
+            EPixelFormat.PF_R8 => 1,
+            EPixelFormat.PF_G16 => 2,
+            EPixelFormat.PF_G16R16 => 4,
+            _ => throw new SelectionError("unsupported")
+        };
+        if (image.Width != data.SizeX || image.Height != 6 * data.SizeY ||
+            image.Data.LongLength < (long)data.SizeX * data.SizeY * 6 * stride) throw new SelectionError("decode_failed");
+        return image.ToPanorama();
     }
 }

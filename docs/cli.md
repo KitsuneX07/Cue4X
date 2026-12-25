@@ -86,7 +86,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `inspect <object-id> [--at selector]` | Decode the selected object as needed. List one level of properties or elements, or return a selected scalar. Do not follow references automatically. |
 | `refs <package-id>` | Find incoming package imports recorded in mounted IoStore headers. Always return `scope:"iostore-imports"` and coverage counts. |
 | `preview <audio-id> [--audio-format KEY] [--duration-ms N]` | Write the first 1–30000 ms of one track as PCM16 WAV (default 5000 ms). |
-| `preview <image-id>... [--size N]` | One Texture2D at first available mip or fit within N pixels without enlargement (64–512). For 2–16 IDs, render a numbered row-major sheet (default 256 per cell). |
+| `preview <image-id>... [--size N]` | One image at source size or fit within N pixels without enlargement (64–512). For 2–16 IDs, render a numbered row-major sheet (default 256 per cell). |
 | `export <id>... --format media --output DIR [--overwrite]` | Extract FMOD PCM16 ranges as .pcm or indexed Wwise BNK/PCK ranges as opaque .wem files. |
 | `export <id>... --format embedded --output DIR [--overwrite]` | Extract original object payloads or embedded script text from one exact slot or every applicable slot of a package. |
 | `export <id>... --format cpp --output DIR [--overwrite]` | Write UTF-8 Blueprint pseudocode for a package (`Name.cpp`, class exports in slot order) or one class object (`Name.<slot>.cpp`). |
@@ -187,7 +187,7 @@ $sheet = cue4x preview $ids[0] $ids[1] | ConvertFrom-Json
 cue4x export $sheet.items[1].id --format png --output ./out
 ```
 
-Choose a package with two textures. Each item reports number, id and original width and height or a failure code. The page reports PNG width, height, bytes and path. Limit each first available mip to 16,777,216 pixels and 8192 per side. The previews directory beside profiles holds up to 256 MiB.
+Each object contributes one PNG image. Texture2D uses the first available mip. Texture2DArray shows slice 0 of that mip and TextureCube projects its six faces into a panorama. PaperSprite uses the baked atlas crop at the first available sheet mip. PaperFlipbook shows only the first key frame’s sprite. Use export for animation, additional slices or explicit mip selection. The preview pixel budget includes all decoded slices or faces. Each item reports number, id and original width and height or a failure code. The page reports PNG width, height, bytes and path. Limit each first available mip to 16,777,216 pixels and 8192 per side. The previews directory beside profiles holds up to 256 MiB.
 
 Validate all IDs before publishing. Malformed, stale or missing selections fail the request. Preserve one-based numbers even on decode failures (empty cells). Mixed results return partial (6). Total failure emits diagnostics only. Read the absolute PNG path promptly. Each call creates a fresh per-user cache entry, eligible for removal after one day or under quota pressure. Pass the chosen item's original id to export.
 
