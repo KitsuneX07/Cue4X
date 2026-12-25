@@ -18,6 +18,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
              'Class', kind, asset, 'Score', 'IntProperty', fmt]
 
+    if kind == 'SkeletalMesh':
+        names.extend(['root', 'tip'])
     if kind == 'DataTable':
         names.extend(['RowStruct', 'ObjectProperty', 'First', 'Second'])
     if kind == 'StringTable':
@@ -44,12 +46,53 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     summary += bytes(24 + 16 + 4 + 28 + 16 + 4 + 8 + 4)
     summary += ints(-1, header_size)
     exports = payload = b''
+
+    def vertices(size):
+        data = ints(12, 3, 12, 3)
+        data += pack('<9f', 0, 0, 0, size, 0, 0, 0, 100, 0)
+        data += bytes([1, 0]) + ints(1, 3, 0, 0, 8, 3)
+        data += bytes([127, 0, 0, 127, 0, 0, 127, 127]) * 3
+        data += ints(4, 3) + pack('<6e', 0, 0, 1, 0, 0, 1)
+        return data
+
     for red in colors:
         offset = header_size + len(payload)
         obj = b''
         if kind == 'Probe':
             # Last fragment, one nonzero property, then absent object GUID.
             obj = pack('<Hii', 0x300, red, 0)
+        elif kind == 'SkeletalMesh':
+            # Two bones with identity bind rotations, one section and one inline LOD.
+            obj = name('None') + ints(0) + bytes([1, 0]) + pack('<7f', 50, 50, 0, 50, 50, 0, 71)
+            obj += ints(1, 0) + name('None') + bytes(28)
+            obj += ints(2) + name('root') + ints(-1) + name('tip') + ints(0, 2)
+            for x in (0, 100):
+                obj += pack('<10f', 0, 0, 0, 1, x, 0, 0, 1, 1, 1)
+            obj += ints(2) + name('root') + ints(0) + name('tip') + ints(1, 1, 1)
+            bones = pack('<iHH', 2, 0, 1)
+            obj += bytes([1, 1]) + ints(0, 1) + bones + ints(1)
+            obj += bytes([1, 1]) + pack('<hiiiB', 0, 0, 1, 0, 0) + ints(1, 0, 0)
+            obj += bones + ints(3, 1) + pack('<h', -1) + bytes(24) + bones
+            buffers = bytes([1, 1, 2]) + ints(2, 3) + pack('<3H', 0, 1, 2) + vertices(red)
+            buffers += bytes([1, 0]) + ints(0, 4, 12, 3, 0, 1, 24)
+            for joint in (0, 1, 0):
+                buffers += bytes([joint, 0, 0, 0, 255, 0, 0, 0])
+            # Empty lookup, weight profiles, ray tracing and object references.
+            buffers += bytes([1, 0]) + ints(0, 4, 0, 0, 0)
+            obj += ints(len(buffers)) + buffers + bytes([1, 1]) + ints(0)
+        elif kind == 'StaticMesh':
+            # Cooked UE4.27 triangle, no body, navigation, sockets or material dependencies.
+            obj = name('None') + ints(0) + bytes([1, 0]) + ints(1, 0, 0) + bytes(16) + ints(0)
+            obj += ints(2)
+            # Two inline LODs with different edge lengths and the same topology.
+            for size in (red, red // 2):
+                obj += bytes([1, 0]) + ints(1, 0, 0, 1, 0, 2, 1, 1, 0, 1, 0, 0, 1)
+                obj += bytes([1, 13]) + vertices(size)
+                obj += bytes([1, 0]) + ints(0, 0)
+                obj += (ints(0, 1, 6) + pack('<3H', 0, 1, 2) + ints(0)) * 2
+                obj += bytes(36)  # Two samplers and buffer sizes.
+            obj += bytes([2, 1, 1]) + pack('<7f', 50, 50, 0, 50, 50, 0, 71)
+            obj += ints(0) + ints(1, 0) * 8 + ints(0, 0, 1, 0) + name('None') + bytes(24)
         elif kind == 'DataTable':
             if red:
                 obj += name('RowStruct') + name('ObjectProperty') + ints(4, 0) + b'\0' + ints(-2)
@@ -108,6 +151,11 @@ def pak(filename, files):
     footer = pack('<IIqq', 0x5A6F12E1, 3, len(data), len(index)) + sha1(index).digest()
     (Path(__file__).parent / filename).write_bytes(data + index + footer)
 
+
+Path(__file__).with_name('meshes').mkdir(exist_ok=True)
+pak('meshes/Meshes.pak', package('Rig', [100], kind='SkeletalMesh') |
+    package('Triangle', [100, 200], kind='StaticMesh') |
+    package('Other', [1], kind='Object'))
 
 Path(__file__).with_name('tables').mkdir(exist_ok=True)
 pak('tables/Tables.pak', package('Records', [71], kind='DataTable') |
