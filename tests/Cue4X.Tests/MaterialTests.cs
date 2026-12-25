@@ -1,0 +1,97 @@
+using System.Text.Json;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
+using Xunit;
+
+namespace Cue4X.Tests;
+
+public partial class CliTests
+{
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MaterialParameters(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+        async Task<string> ObjectId(string name, int slot)
+        {
+            var package = (await Check(0, null, "search", name))[0].GetProperty("id").GetString()!;
+            return (await Check(0, null, "inspect", package))[slot].GetProperty("id").GetString()!;
+        }
+
+        Assert.Contains("material-png", await Success("help", "export"));
+        Assert.Contains("material-png", JsonLine(await Success("schema", "export")).GetProperty("conversions")
+            .EnumerateArray().Select(item => item.GetString()));
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", "materials"), "*.pak"))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+            var child = await ObjectId("Instances", 1);
+            var parent = await ObjectId("Instances", 0);
+            var swatch = await ObjectId("Swatch", 0);
+            string[] options = ["--format", "material-png", "--output", "out"];
+            var items = await Check(0, null, ["export", child, parent, ..options]);
+            var artifacts = items[0].GetProperty("artifacts");
+            Assert.Equal(2, artifacts.GetArrayLength());
+            var path = artifacts[1].GetProperty("path").GetString()!;
+            Assert.Equal(path, items[1].GetProperty("artifacts")[1].GetProperty("path").GetString());
+            using var image = Image.Load<Rgba32>(path);
+            Assert.Equal(new Rgba32(81, 2, 3, 255), image[0, 0]);
+            var json = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(artifacts[0].GetProperty("path").GetString()!));
+            var values = json.GetProperty("parameters").EnumerateArray().ToDictionary(p => p.GetProperty("name").GetString()!);
+            Assert.Equal(.125, values["Tint"].GetProperty("value")[3].GetDouble());
+            Assert.Equal(.75, values["Opacity"].GetProperty("value").GetDouble());
+            Assert.Equal(.5, values["Roughness"].GetProperty("value").GetDouble());
+            Assert.Equal(parent, values["Roughness"].GetProperty("source").GetString());
+            foreach (var key in new[] { "Mask", "Alpha" })
+            {
+                Assert.Equal(swatch, values[key].GetProperty("value").GetString());
+                Assert.Equal(Path.GetFileName(path), values[key].GetProperty("file").GetString());
+            }
+            await Check(4, "output_exists", ["export", child, ..options]);
+            await Check(0, null, ["export", child, "--overwrite", ..options]);
+            var broken = await ObjectId("Instances", 2);
+            var cycle = await ObjectId("Instances", 3);
+            var failed = await Check(6, "partial", ["export", broken, cycle, swatch, child, "--overwrite", ..options]);
+            Assert.All(failed.EnumerateArray().Take(3), item => Assert.False(item.GetProperty("written").GetBoolean()));
+            Assert.True(failed[3].GetProperty("written").GetBoolean());
+            var result = await Check(0, null, "export", child, "--format", "material", "--output", "params");
+            Assert.Single(result[0].GetProperty("artifacts").EnumerateArray());
+            Assert.Empty(Directory.GetFiles(Path.Combine(directory.FullName, "params"), "*.png"));
+            File.WriteAllLines(Path.Combine(directory.FullName, "ids.txt"), [child, child, broken]);
+            var batch = await Check(6, "partial", "export", "--ids-file", "ids.txt", "--format", "material-png", "--output", "batch");
+            Assert.True(batch[0].GetProperty("written").GetBoolean());
+            Assert.Equal("invalid_argument", batch[1].GetProperty("code").GetString());
+            Assert.Equal("not_found", batch[2].GetProperty("code").GetString());
+            if (independent)
+            {
+                File.Delete(Path.Combine(root.FullName, "Swatch.pak"));
+                var refreshed = await ObjectId("Instances", 1);
+                await Check(3, "not_found", "export", refreshed, "--format", "material", "--output", "missing");
+                File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "materials", "duplicate", "Swatch.pak"),
+                    Path.Combine(root.FullName, "Swatch.pak"));
+                var duplicate = await ObjectId("Instances", 1);
+                await Check(4, "ambiguous_source", "export", duplicate, "--format", "material-png", "--output", "duplicate");
+            }
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+}

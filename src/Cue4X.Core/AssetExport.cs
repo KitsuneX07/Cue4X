@@ -25,7 +25,7 @@ public static class AssetExport
             "jpeg" => ETextureFormat.Jpeg,
             "webp" => ETextureFormat.Webp,
             "tga" => ETextureFormat.Tga,
-            "raw" or "audio" or "wav" or "glb" or "json" or "metadata" => (ETextureFormat?)null,
+            "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "json" or "metadata" => (ETextureFormat?)null,
             _ => throw new SelectionError("invalid_argument")
         };
         if (quality.HasValue && (format is not ("jpeg" or "webp") || quality is < 1 or > 100))
@@ -44,6 +44,9 @@ public static class AssetExport
         for (var source = new DirectoryInfo(profile.Root); source != null; source = source.Parent)
             if (Linked(source.FullName) || source.Name.Contains('~')) throw new SelectionError("invalid_argument");
         var paths = destinations ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (format is "material" or "material-png")
+            return new MaterialExport(mount, index, profile, directory, overwrite, paths, token, format == "material-png")
+                .Write(ids);
         if (format == "raw")
             return RawExport.Write(mount.Provider, index, ids, directory, profile.Root, overwrite, paths, token);
         var plans = new List<(string Id, IPackage? Package, int Slot, GameFile File, string Path)>();
