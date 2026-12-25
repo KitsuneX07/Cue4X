@@ -53,7 +53,7 @@ internal static class RawExport
         return plans.Select(plan => Publish(plan.Id, plan.Members, directory, root, overwrite, token)).ToArray();
     }
 
-    internal sealed record Output(string Path, Func<byte[]> Read, string Role = "companion");
+    internal sealed record Output(string Path, Func<byte[]> Read, string Role = "companion", int? Mip = null, int? Slice = null);
 
     internal static Artifact Publish(string id, Output[] members, string directory, string root, bool overwrite, CancellationToken token)
     {
@@ -87,11 +87,11 @@ internal static class RawExport
                 try { File.Move(staged[i], path, overwrite); }
                 catch (IOException) when (!overwrite && File.Exists(path)) { throw new SelectionError("output_exists"); }
                 staged[i] = "";
-                published.Add(new MemberReceipt(i == 0 ? "primary" : members[i].Role, path, size));
+                published.Add(new MemberReceipt(i == 0 ? "primary" : members[i].Role, path, size, Mip: members[i].Mip, Slice: members[i].Slice));
             }
             var primary = published[^1];
             return new Artifact(id, true, primary.Path, primary.Bytes,
-                Artifacts: published.Count == 1 ? null : [primary, .. published.SkipLast(1)]);
+                Artifacts: published.Count == 1 && primary.Mip == null ? null : [primary, .. published.SkipLast(1)]);
         }
         catch (Exception error)
         {
