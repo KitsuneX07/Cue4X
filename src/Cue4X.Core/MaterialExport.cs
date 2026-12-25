@@ -156,6 +156,7 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
         void Include(string path, string role, Func<byte[]> read)
         {
             if (AssetExport.Linked(path)) throw new SelectionError("invalid_argument");
+            if (outputs.Any(output => output.Path == path) || shared.Any(member => member.Path == path)) return;
             if (meshFiles.TryGetValue(path, out var receipt))
             {
                 shared.Add(receipt);

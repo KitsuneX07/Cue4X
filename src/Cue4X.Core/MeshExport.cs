@@ -43,7 +43,8 @@ internal static class MeshExport
         }
     }
 
-    internal static byte[] SceneMesh(UObject mesh, ETexturePlatform platform)
+    internal static byte[] SceneMesh(UObject mesh, ETexturePlatform platform, string source,
+        MaterialExport? materials, List<RawExport.Output> outputs, List<MemberReceipt> shared)
     {
         var options = new ExportOptions(meshQuality: EMeshQuality.Highest, texturePlatform: platform,
             exportMaterials: false, exportMorphTargets: false, socketFormat: ESocketFormat.None);
@@ -52,9 +53,12 @@ internal static class MeshExport
             : new StaticMeshDto((UStaticMesh)mesh, options);
         if (dto.LODs.Count != 1 || dto.LODs[0].IsNanite) throw new SelectionError("unsupported");
         if (dto.LODs[0].Vertices.Length == 0 || dto.LODs[0].Indices.Length == 0) throw new SelectionError("decode_failed");
-        var data = new UsdMeshFormat().BuildStaticMesh("Geometry", "Geometry", options, dto).Single().Data;
+        var bindings = mesh is UStaticMesh && materials != null
+            ? materials.Bind(source, dto.Materials, dto.LODs[0].Sections.Select(section => section.MaterialIndex), outputs, shared)
+            : null;
+        var data = new UsdMeshFormat().BuildStaticMesh("Geometry", "Geometry", options, dto, bindings).Single().Data;
         // A scene companion must be standalone, including when names come from package data.
-        if (data.Length == 0 || data.Contains((byte)'@')) throw new SelectionError("decode_failed");
+        if (data.Length == 0 || bindings == null && data.Contains((byte)'@')) throw new SelectionError("decode_failed");
         return data;
     }
 

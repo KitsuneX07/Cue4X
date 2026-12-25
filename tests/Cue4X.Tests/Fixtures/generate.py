@@ -22,7 +22,7 @@ def rawstring(value):
     return ints(len(value) + 1) + value + b'\0'
 
 
-def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
+def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None, scene_mesh='Tile'):
     fmt = 'PF_FloatRGBA' if asset in ('Radiance', 'Truncated') else 'PF_B8G8R8A8'
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
              'Class', kind, asset, 'Score', 'IntProperty', fmt]
@@ -36,7 +36,9 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     if kind in ('World', 'BlueprintGeneratedClass'):
         names.extend(['Level', 'StaticMeshActor', 'StaticMeshComponent', 'PersistentLevel',
                       'Default__Block_C', 'Left', 'Right', 'Part', 'RootComponent', 'StaticMesh', 'ObjectProperty',
-                      'RelativeLocation', 'StructProperty', 'Vector', '/Game/Tile', 'Tile'])
+                      'RelativeLocation', 'StructProperty', 'Vector', f'/Game/{scene_mesh}', scene_mesh])
+        if asset == 'Overridden':
+            names.extend(['OverrideMaterials', 'ArrayProperty'])
     if kind == 'WwiseAssetLibrary':
         names.extend(['PackagingStrategy', 'ByteProperty', 'EWwisePackagingStrategy', 'EWwisePackagingStrategy::BulkData', 'PathName', 'NameProperty', 'Tone.wem', '../Escape.wem'])
     if kind == 'SvgAsset':
@@ -101,8 +103,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     if kind in ('World', 'BlueprintGeneratedClass'):
         for cls in ['Level', 'StaticMeshActor', 'StaticMeshComponent']:
             imports += name(names[1]) + name('Class') + ints(-1) + name(cls)
-        imports += name(names[1]) + name('Package') + ints(0) + name('/Game/Tile')
-        imports += name(names[3]) + name('StaticMesh') + ints(-6) + name('Tile')
+        imports += name(names[1]) + name('Package') + ints(0) + name(f'/Game/{scene_mesh}')
+        imports += name(names[3]) + name('StaticMesh') + ints(-6) + name(scene_mesh)
     if asset == 'Tiles':
         for cls in ['PaperSprite', 'PaperFlipbook']:
             imports += name(names[1]) + name('Class') + ints(-1) + name(cls)
@@ -152,6 +154,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
                 obj = name('RootComponent') + name('ObjectProperty') + ints(4, 0) + bytes(1) + ints(red + 2) + end
             else:
                 obj = name('StaticMesh') + name('ObjectProperty') + ints(4, 0) + bytes(1) + ints(-7)
+                if asset == 'Overridden' and red == 5:
+                    obj += name('OverrideMaterials') + name('ArrayProperty') + ints(8, 0) + name('ObjectProperty') + bytes(1) + ints(1, -7)
                 obj += name('RelativeLocation') + name('StructProperty') + ints(12, 0) + name('Vector')
                 obj += bytes(17) + pack('<3f', red * 10, 20, 0) + end
             exports += ints(cls, 0, 0, outer) + name(label) + ints(49 if cls == 1 else 3)
@@ -481,6 +485,9 @@ pak('embedded/Inside.pak', package('Toolbox', [3, 5, 0], kind='HoudiniAsset') |
 Path(__file__).with_name('meshes').mkdir(exist_ok=True)
 pak('meshes/Block.pak', package('Block_C', range(3), kind='BlueprintGeneratedClass'))
 pak('meshes/Tile.pak', package('Tile', [100], kind='StaticMesh'))
+pak('meshes/Preview.pak', package('Gallery', range(6), kind='World', scene_mesh='Bound') |
+    package('Preview_C', range(3), kind='BlueprintGeneratedClass', scene_mesh='Bound') |
+    package('Overridden', range(6), kind='World', scene_mesh='Bound'))
 pak('meshes/Scene.pak', package('Stage', range(6), kind='World'))
 pak('meshes/Packed.pak', package('Packed', [0, 4, 5], kind='Skeleton'))
 pak('meshes/Segments.pak', package('Rigs', [0, 1, 6, 7, 8, 9, 10, 11], kind='Skeleton'))
