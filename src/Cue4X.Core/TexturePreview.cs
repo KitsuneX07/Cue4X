@@ -34,7 +34,7 @@ public static class TexturePreview
             try
             {
                 var package = mount.Provider.LoadPackage(slots[i].File);
-                png = TextureExport.Decode(package, slots[i].Slot!.Value, options, true);
+                png = AssetExport.Decode(package, slots[i].Slot!.Value, options, true);
             }
             catch (SelectionError error)
             {
@@ -85,9 +85,9 @@ public static class TexturePreview
 
     internal static string Store(string cache, string root, byte[] png)
     {
-        TextureExport.CheckDirectory(cache, root);
+        AssetExport.CheckDirectory(cache, root);
         Directory.CreateDirectory(cache);
-        TextureExport.CheckDirectory(cache, root);
+        AssetExport.CheckDirectory(cache, root);
         using var gate = new Mutex(false, "Cue4X.Preview." + Convert.ToHexString(
             System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(cache.ToUpperInvariant()))));
         try { gate.WaitOne(); }
@@ -104,7 +104,7 @@ public static class TexturePreview
                 else remaining -= file.Length;
             }
             var path = Path.Combine(cache, $"preview-{Guid.NewGuid():N}.png");
-            TextureExport.Publish(cache, path, png, false);
+            AssetExport.Publish(cache, path, png, false);
             return path;
         }
         finally { gate.ReleaseMutex(); }

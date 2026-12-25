@@ -1,4 +1,5 @@
 """Write original, uncompressed UE4.27 packages in version 3 Paks."""
+import subprocess
 from hashlib import sha1
 from pathlib import Path
 from struct import pack
@@ -12,11 +13,13 @@ def string(value):
     return ints(len(value) + 1) + value.encode('ascii') + b'\0'
 
 
-def package(asset, colors, width=1, height=1, kind='Texture2D'):
+def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     fmt = 'PF_B8G8R8A8'
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
              'Class', kind, asset, 'Score', 'IntProperty', fmt]
 
+    if wave:
+        names.extend(['bStreaming', 'BoolProperty', 'PCM'])
     if 50 in colors:
         names.extend(['Sibling', 'ObjectProperty'])
 
@@ -40,20 +43,25 @@ def package(asset, colors, width=1, height=1, kind='Texture2D'):
     for red in colors:
         offset = header_size + len(payload)
         obj = b''
-        for index in range(2):
-            obj += name('Score') + name('IntProperty') + ints(4, index)
-            obj += b'\0' + ints(red + index)
-        if red == 50:
-            obj += name('Sibling') + name('ObjectProperty') + ints(4, 0) + b'\0' + ints(1)
-        # End tags, absent object GUID, two strip flags and cooked marker.
-        obj += name('None') + ints(0) + bytes([1, 0, 1, 0]) + ints(1)
-        obj += name(fmt)
-        length = width * height * 4
-        platform = ints(width, height, 1) + string(fmt) + ints(0, 1)
-        # One inline cooked mip, then the virtual texture flag.
-        platform += ints(1, 64, length, length) + pack('<q', 0) + bytes([3, 2, red, 255]) * (width * height)
-        platform += ints(width, height, 1, 0)
-        obj += pack('<q', offset + len(obj) + 8 + len(platform)) + platform + name('None')
+        if wave:
+            obj += name('bStreaming') + name('BoolProperty') + bytes(10)
+            obj += name('None') + ints(0, 1, 1) + name('PCM')
+            obj += ints(64, len(wave), len(wave)) + bytes(8) + wave + bytes(16)
+        else:
+            for index in range(2):
+                obj += name('Score') + name('IntProperty') + ints(4, index)
+                obj += b'\0' + ints(red + index)
+            if red == 50:
+                obj += name('Sibling') + name('ObjectProperty') + ints(4, 0) + b'\0' + ints(1)
+            # End tags, absent object GUID, two strip flags and cooked marker.
+            obj += name('None') + ints(0) + bytes([1, 0, 1, 0]) + ints(1)
+            obj += name(fmt)
+            length = width * height * 4
+            platform = ints(width, height, 1) + string(fmt) + ints(0, 1)
+            # One inline cooked mip, then the virtual texture flag.
+            platform += ints(1, 64, length, length) + pack('<q', 0) + bytes([3, 2, red, 255]) * (width * height)
+            platform += ints(width, height, 1, 0)
+            obj += pack('<q', offset + len(obj) + 8 + len(platform)) + platform + name('None')
         exports += ints(-2, 0, 0, 0) + name(asset) + ints(3)
         exports += pack('<qq', len(obj), offset) + bytes(40) + ints(-1, 0, 0, 0, 0)
         payload += obj
@@ -77,3 +85,14 @@ pak('Base.pak', package('Shield', [10, 20]) | package('Badge', [30]))
 pak('Base_1_P.pak', package('Shield', [40, 50]))
 Path(__file__).with_name('preview').mkdir(exist_ok=True)
 pak('preview/Preview.pak', package('Banner', [90], 128, 64) | package('Other', [60], kind='Object'))
+
+# A single impulse followed by silence. FFmpeg is only used to generate the fixture.
+
+pcm = pack('<h', 16000) + bytes(1598)
+wave = b'RIFF' + ints(36 + len(pcm)) + b'WAVEfmt ' + ints(16)
+wave += pack('<HHIIHH', 1, 1, 8000, 16000, 2, 16) + b'data' + ints(len(pcm)) + pcm
+ogg = subprocess.check_output(['ffmpeg', '-loglevel', 'error', '-f', 'wav', '-i', '-',
+                               '-fflags', '+bitexact', '-c:a', 'libvorbis', '-f', 'ogg', '-'], input=wave)
+pak('Audio.pak', package('Pulse', [0], kind='SoundWave', wave=wave) | {
+    'Click.wav': wave, 'Impulse.ogg': ogg, 'Broken.wav': wave[:-4],
+    'Unsupported.wav': wave[:20] + pack('<H', 0x161) + wave[22:]})

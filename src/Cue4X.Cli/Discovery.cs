@@ -9,6 +9,7 @@ internal sealed class CliCommand(string name, string description, string example
     public object Result => result;
     public string Cost { get; init; } = "Local, no profile or mount.";
     public string Recovery { get; init; } = "Run cue4x --help to list commands.";
+    public string[] Conversions { get; init; } = [];
     public string[] Errors { get; init; } = ["invalid_argument", "internal"];
 }
 
@@ -47,7 +48,7 @@ internal static class Discovery
                 @default = o.HasDefaultValue ? o.GetDefaultValue() : null
             }),
             fields = Array.Empty<string>(),
-            conversions = Array.Empty<string>(),
+            task.Conversions,
             task.Result, task.Errors, task.Cost, task.Example, task.Recovery
         });
     }
