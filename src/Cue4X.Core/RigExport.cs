@@ -1,17 +1,34 @@
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.Animation;
+using CUE4Parse.UE4.Objects.Engine.Animation;
 using CUE4Parse_Conversion;
 using CUE4Parse_Conversion.Animations;
 using CUE4Parse_Conversion.Dto;
 using CUE4Parse_Conversion.Formats.Animations;
 using CUE4Parse_Conversion.Formats.Meshes;
+using CUE4Parse_Conversion.Formats.PoseAsset;
 using CUE4Parse_Conversion.Options;
+using CUE4Parse_Conversion.PoseAsset;
 using CUE4Parse_Conversion.Writers.ActorX.Structs.Animations;
 
 namespace Cue4X.Core;
 
 internal static class RigExport
 {
+    internal static byte[] Pose(UObject obj, ExportOptions options)
+    {
+        if (obj is not UPoseAsset asset) throw new SelectionError("unsupported");
+        var container = asset.PoseContainer;
+        if (container == null) throw new SelectionError("decode_failed");
+        if (!asset.bAdditivePose) throw new SelectionError("unsupported");
+        if (container.Poses is not { Length: > 0 } poses || container.GetPoseNames().Count() != poses.Length ||
+            poses.Any(pose => pose.CurveData.Length != container.Curves.Length) ||
+            !asset.TryConvert(out var converted) || converted.Poses.All(pose => pose.Keys.Count == 0) ||
+            converted.Poses.Where((pose, i) => pose.Keys.Count != poses[i].LocalSpacePose.Length).Any())
+            throw new SelectionError("decode_failed");
+        return new UEFormatPoseFormat().Build(obj.Name, obj.GetPathName(), options, converted).Data;
+    }
+
     internal static byte[] Encode(UObject obj, string format, ExportOptions options)
     {
         if (obj is USkeleton skeleton && format is "pskx" or "uemodel")

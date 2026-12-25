@@ -1,4 +1,5 @@
 using CUE4Parse.FileProvider;
+using CUE4Parse.UE4.Objects.Engine.Animation;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse_Conversion.Animations;
@@ -9,13 +10,104 @@ namespace Cue4X.Tests;
 
 public partial class CliTests
 {
+    // Only for the pinned tagged, uncompressed fixture. Reuse the Skeleton tag for a
+    // true BoolProperty and borrow three name bytes from unused curve metadata.
+    private static void MakeAdditive(DirectoryInfo root, DirectoryInfo synthetic, byte[] package, string[] names)
+    {
+        foreach (var file in root.GetFiles()) file.CopyTo(Path.Combine(synthetic.FullName, file.Name));
+        var path = synthetic.GetFiles("*.ucas").Single(file => file.Name != "global.ucas").FullName;
+        var bytes = File.ReadAllBytes(path);
+        var offset = bytes.AsSpan().IndexOf(package);
+        Assert.True(offset >= 0);
+        var start = package.AsSpan().IndexOf("/Script/CoreUObject"u8);
+        var headers = start - names.Length * 2;
+        names[Array.IndexOf(names, "Skeleton")] = "bAdditivePose";
+        names[Array.IndexOf(names, "ObjectProperty")] = "BoolProperty";
+        names[Array.IndexOf(names, "CurveTypeFlags")] = "UnusedFlags";
+        var table = System.Text.Encoding.UTF8.GetBytes(string.Concat(names));
+        Assert.Equal(package.AsSpan().IndexOf("/Game/Fixtures/Animations/PA_Fixture"u8) + names.Last().Length, start + table.Length);
+        for (var i = 0; i < names.Length; i++) package[headers + 2 * i + 1] = (byte)names[i].Length;
+        table.CopyTo(package, start);
+        Assert.Equal(4, BitConverter.ToInt32(package, package.Length - 41));
+        package[^41] = 0;
+        package[^37] = 0x11; // BoolTrue and HasArrayIndex keep the None terminator in place.
+        Array.Clear(package, package.Length - 36, 4);
+
+        // First tagged Translation vector, relative to identity at the origin.
+        var translation = package.AsSpan().IndexOf(Convert.FromHexString("24000000000000002000000000000000010000002500000000000000010000000000000000000000000000001800000008"));
+        Assert.True(translation >= 0);
+        BitConverter.GetBytes(12.5d).CopyTo(package, translation + 49);
+        package.CopyTo(bytes, offset);
+        File.WriteAllBytes(path, bytes);
+    }
+
+    private static void VerifyPose(string path, FPoseDataContainer container)
+    {
+        using var reader = new BinaryReader(File.OpenRead(path));
+        string Text() => System.Text.Encoding.UTF8.GetString(reader.ReadBytes(reader.ReadInt32()));
+        Assert.Equal("UEFORMAT"u8.ToArray(), reader.ReadBytes(8));
+        Assert.Equal("UEPOSE", Text());
+        reader.ReadByte();
+        Assert.Equal("PA_Fixture", Text());
+        Assert.Contains("PA_Fixture", Text());
+        Assert.False(reader.ReadBoolean());
+        Assert.Equal(2, reader.ReadInt32());
+        Assert.Equal("POSES", Text());
+        var size = reader.ReadInt32();
+        var end = reader.BaseStream.Position + size;
+        Assert.Equal(31, reader.ReadInt32());
+        Assert.Equal(new[] { "Root", "Joint_1", "Joint_2" }, container.Tracks.Select(t => t.Text));
+        Assert.Equal("FixtureCurve", Assert.Single(container.Curves).CurveName.Text);
+        Assert.Equal(new[] { 30, 31, 31 }, container.TrackPoseInfluenceIndices.Select(track => track!.Influences.Length));
+        for (var i = 0; i < 31; i++)
+        {
+            Assert.Equal($"Pose_{i}", Text());
+            var pose = container.Poses![i];
+            var indices = container.TrackPoseInfluenceIndices.SelectMany((track, bone) =>
+                track!.Influences.Where(value => value.PoseIndex == i).Select(value => (bone, value.BoneTransformIndex))).ToArray();
+            Assert.Equal(pose.LocalSpacePose.Length, indices.Length);
+            Assert.Equal(indices.Length, reader.ReadInt32());
+            foreach (var (bone, index) in indices)
+            {
+                Assert.Equal(container.Tracks[bone].Text, Text());
+                var transform = pose.LocalSpacePose[index];
+                var t = transform.Translation;
+                var r = transform.Rotation;
+                if (!r.IsNormalized) r.Normalize();
+                var s = transform.Scale3D;
+                var x = i == 0 && index == 0 ? 12.5f : t.X;
+                foreach (var value in new[] { x, t.Y, t.Z, r.X, r.Y, r.Z, r.W, s.X, s.Y, s.Z })
+                    Assert.Equal(value, reader.ReadSingle());
+            }
+            var curve = Assert.Single(pose.CurveData);
+            if (i == 0) Assert.Equal(-1f, curve);
+            if (i == 30) Assert.Equal(0.25f, curve);
+            if (Math.Abs(curve) < 0.001f) Assert.Equal(0, reader.ReadInt32());
+            else
+            {
+                Assert.Equal(1, reader.ReadInt32());
+                Assert.Equal(0, reader.ReadInt32());
+                Assert.Equal(curve, reader.ReadSingle());
+            }
+        }
+        Assert.Equal(end, reader.BaseStream.Position);
+        Assert.Equal("CURVES", Text());
+        Assert.Equal(20, reader.ReadInt32());
+        Assert.Equal(1, reader.ReadInt32());
+        Assert.Equal("FixtureCurve", Text());
+        Assert.Equal(reader.BaseStream.Length, reader.BaseStream.Position);
+    }
+
     [Fact]
     public async Task MotionExportDiscovery()
     {
         var schema = JsonLine(await Success("schema", "export"));
+        Assert.Contains("PoseAsset", schema.GetProperty("description").GetString());
+        Assert.Contains("uepose", schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
         Assert.Contains("psa", schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
         Assert.Contains("AnimSequence", schema.GetProperty("description").GetString());
         Assert.Contains("AnimMontage", schema.GetProperty("description").GetString());
+        Assert.Contains("additive PoseAsset", await Success("help", "export"));
         Assert.Contains("AnimComposite", await Success("help", "export"));
         Assert.Contains("raw or UE-compressed tracks", await Success("help", "export"));
     }
@@ -27,6 +119,8 @@ public partial class CliTests
     [InlineData(false, "Motion", "Bones", "UE4_27")]
     [InlineData(true, "Packed", "Packed", "UE4_24")]
     [InlineData(false, "Packed", "Packed", "UE4_24")]
+    [InlineData(true, "IoStore", "PA_Fixture", "UE5_8")]
+    [InlineData(false, "IoStore", "PA_Fixture", "UE5_8")]
     [InlineData(true, "IoStore", "AS_Fixture", "UE5_8")]
     [InlineData(false, "IoStore", "AS_Fixture", "UE5_8")]
     public async Task ExportMotion(bool independent, string fixture, string asset, string version)
@@ -55,6 +149,44 @@ public partial class CliTests
                 var id = (await Check(0, null, "search", asset))[0].GetProperty("id").GetString()!;
                 var items = await Check(0, null, "inspect", id);
                 var clip = items.EnumerateArray().Single(item => item.GetProperty("name").GetString() == asset);
+                if (asset == "PA_Fixture")
+                {
+                    using var provider = new DefaultFileProvider(root, SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_UE5_8));
+                    provider.Initialize();
+                    provider.Mount();
+                    var entry = provider.Files.Keys.Single(path => path.EndsWith("/PA_Fixture.uasset"));
+                    var posePackage = provider.LoadPackage(entry);
+                    var source = Assert.IsType<UPoseAsset>(posePackage.GetExport("PA_Fixture"));
+                    var container = source.PoseContainer;
+                    Assert.False(source.bAdditivePose);
+                    var poseId = clip.GetProperty("id").GetString()!;
+                    string[] options = ["--format", "uepose", "--output", "out"];
+                    await Check(5, "unsupported", ["export", poseId, .. options]);
+                    await Check(2, "invalid_argument", ["export", id, .. options]);
+                    await Check(2, "invalid_argument", ["export", poseId, .. options, "--lod", "all"]);
+                    Assert.False(File.Exists(Path.Combine(directory.FullName, "out", "PA_Fixture.uepose")));
+
+                    var synthetic = directory.CreateSubdirectory("synthetic");
+                    MakeAdditive(root, synthetic, provider.Files[entry].Read(), posePackage.NameMap.Select(n => n.Name).ToArray());
+                    profile = Path.Combine(directory.FullName, "synthetic.json");
+                    File.WriteAllText(profile, """{"game":"GAME_UE5_8","root":"synthetic"}""");
+                    var packageId = (await Check(0, null, "search", asset))[0].GetProperty("id").GetString()!;
+                    var selected = (await Check(0, null, "inspect", packageId)).EnumerateArray().Single(item => item.GetProperty("name").GetString() == asset);
+                    var selectedId = selected.GetProperty("id").GetString()!;
+                    var row = (await Check(0, null, "export", selectedId, "--format", "uepose", "--output", "out"))[0];
+                    Assert.Equal(selectedId, row.GetProperty("id").GetString());
+                    var output = row.GetProperty("path").GetString()!;
+                    Assert.EndsWith("PA_Fixture.uepose", output);
+                    Assert.Equal(new FileInfo(output).Length, row.GetProperty("bytes").GetInt64());
+                    VerifyPose(output, container);
+                    await Check(4, "output_exists", ["export", selectedId, .. options]);
+                    var sequence = (await Check(0, null, "search", "AS_Fixture"))[0].GetProperty("id").GetString()!;
+                    var other = (await Check(0, null, "inspect", sequence)).EnumerateArray().Single(item => item.GetProperty("name").GetString() == "AS_Fixture");
+                    var mixed = await Check(6, "partial", ["export", selectedId, other.GetProperty("id").GetString()!, .. options, "--overwrite"]);
+                    Assert.True(mixed[0].GetProperty("written").GetBoolean());
+                    Assert.Equal("unsupported", mixed[1].GetProperty("code").GetString());
+                    return;
+                }
                 foreach (var format in new[] { "psa", "ueanim", "usda" })
                     await Check(5, "codec_unavailable", "export", clip.GetProperty("id").GetString()!, "--format", format, "--output", "out");
                 return;
