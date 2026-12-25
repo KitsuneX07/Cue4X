@@ -18,6 +18,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
              'Class', kind, asset, 'Score', 'IntProperty', fmt]
 
+    if kind == 'Skeleton':
+        names.extend(['root', 'tip', 'AnimSequence', 'Move', 'Missing', 'NoCodec', 'ObjectProperty', 'NumFrames', 'SequenceLength', 'FloatProperty'])
     if kind == 'SkeletalMesh':
         names.extend(['root', 'tip'])
     if kind == 'MaterialInstanceConstant':
@@ -45,6 +47,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     if kind == 'MaterialInstanceConstant':
         imports += name(names[1]) + name('Package') + ints(0) + name('/Game/Swatch')
         imports += name(names[3]) + name('Texture2D') + ints(-3) + name('Swatch')
+    if kind == 'Skeleton':
+        imports += name(names[1]) + name('Class') + ints(-1) + name('AnimSequence')
     import_offset = 256 + len(table)
     export_offset = import_offset + len(imports)
     header_size = export_offset + 104 * len(colors)
@@ -93,6 +97,24 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
         elif kind == 'Probe':
             # Last fragment, one nonzero property, then absent object GUID.
             obj = pack('<Hii', 0x300, red, 0)
+        elif kind == 'Skeleton' and red == 0:
+            obj = name('None') + ints(0, 2) + name('root') + ints(-1) + name('tip') + ints(0, 2)
+            for x in (0, 100):
+                obj += pack('<10f', 0, 0, 0, 1, x, 0, 0, 1, 1, 1)
+            obj += ints(2) + name('root') + ints(0) + name('tip') + ints(1, 0) + bytes(16) + ints(0, 1)
+        elif kind == 'Skeleton':
+            if red in (1, 3):
+                obj += name('Skeleton') + name('ObjectProperty') + ints(4, 0) + bytes(1) + ints(1)
+            obj += name('NumFrames') + name('IntProperty') + ints(4, 0) + bytes(1) + ints(3)
+            obj += name('SequenceLength') + name('FloatProperty') + ints(4, 0) + bytes(1) + pack('<f', 1)
+            obj += name('None') + bytes(20) + bytes([int(red == 3), 0])
+            if red != 3:
+                obj += ints(2)
+                for x in (0, 100):
+                    obj += ints(12, 3) + pack('<9f', x, 0, 0, x+5, 0, 0, x+10, 0, 0)
+                    obj += ints(16, 1) + pack('<4f', 0, 0, 0, 1) + ints(12, 1) + pack('<3f', 1, 1, 1)
+                obj += ints(0)
+            obj += ints(1, 0, 2, 0, 1) + bytes(32)
         elif kind == 'SkeletalMesh':
             # Two bones with identity bind rotations, one section and one inline LOD.
             obj = name('None') + ints(0) + bytes([1, 0]) + pack('<7f', 50, 50, 0, 50, 50, 0, 71)
@@ -166,7 +188,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             platform += ints(width, height, 1, 0)
             obj += pack('<q', offset + len(obj) + 8 + len(platform)) + platform + name('None')
         label = ['Base', 'Child', 'Broken', 'Cycle'][len(exports) // 104] if kind == 'MaterialInstanceConstant' else asset
-        exports += ints(-2, 0, 0, 0) + name(label) + ints(3)
+        sequence = kind == 'Skeleton' and red
+        exports += ints(-3 if sequence else -2, 0, 0, 0) + name(['', 'Move', 'Missing', 'NoCodec'][red] if sequence else label) + ints(3)
         exports += pack('<qq', len(obj), offset) + bytes(40) + ints(-1, 0, 0, 0, 0)
         payload += obj
     return {asset + '.uasset': summary.ljust(256, b'\0') + table + imports + exports,
@@ -186,6 +209,7 @@ def pak(filename, files):
 
 
 Path(__file__).with_name('meshes').mkdir(exist_ok=True)
+pak('meshes/Motion.pak', package('Bones', [0, 1, 2, 3], kind='Skeleton'))
 pak('meshes/Meshes.pak', package('Rig', [100], kind='SkeletalMesh') |
     package('Triangle', [100, 200], kind='StaticMesh') |
     package('Other', [1], kind='Object'))

@@ -49,3 +49,8 @@ The materials directory contains original UE4.27 instances and a separate
 one-pixel Swatch package. Child overrides Base opacity and inherits roughness,
 linear tint and two references to Swatch. Broken and Cycle exercise invalid
 and self-referencing parents. Regenerate with generate.py.
+
+`meshes/Motion.pak` contains an original UE4.27 Skeleton (root and tip) and
+a one-second AnimSequence with three raw frames. The tip moves from 100 to
+105 to 110 cm on X. Slots 2 and 3 omit the skeleton reference and animation
+data respectively for dependency checks.
