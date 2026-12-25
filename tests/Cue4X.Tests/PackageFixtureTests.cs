@@ -15,11 +15,10 @@ public class PackageFixtureTests
         var directory = Directory.CreateTempSubdirectory();
         try
         {
-            foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures"), "*.pak"))
-            {
-                if (patched || Path.GetFileName(file) == "Base.pak")
-                    File.Copy(file, Path.Combine(directory.FullName, Path.GetFileName(file)));
-            }
+            var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+            File.Copy(Path.Combine(fixtures, "Base.pak"), Path.Combine(directory.FullName, "Base.pak"));
+            if (patched)
+                File.Copy(Path.Combine(fixtures, "Base_1_P.pak"), Path.Combine(directory.FullName, "Base_1_P.pak"));
 
             using var provider = new DefaultFileProvider(directory, SearchOption.TopDirectoryOnly,
                 new VersionContainer(EGame.GAME_UE4_27));
