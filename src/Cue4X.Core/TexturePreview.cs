@@ -18,7 +18,8 @@ public static class TexturePreview
         if (ids.Length is < 1 or > 16 || size is < 64 or > 512)
             throw new SelectionError("invalid_argument");
 
-        var slots = ids.Select(id => index.ResolveObject(id, file => mount.Provider.LoadPackage(file).ExportMapLength)).ToArray();
+        var slots = ids.Select(id => ResourceId.Parse(id).IsBitmap ? index.Resolve(id) :
+            index.ResolveObject(id, file => mount.Provider.LoadPackage(file).ExportMapLength)).ToArray();
         var options = new ExportOptions(texturePlatform: profile.Versions.Platform, exportHdrTexturesAsHdr: false);
         var items = new List<PreviewItem>();
         var edge = size ?? 256;
@@ -33,8 +34,10 @@ public static class TexturePreview
             byte[] png;
             try
             {
-                var package = mount.Provider.LoadPackage(slots[i].File);
-                png = AssetExport.Decode(package, slots[i].Slot!.Value, options, true);
+                var selection = slots[i];
+                png = selection.Slot is int slot
+                    ? AssetExport.Decode(mount.Provider.LoadPackage(selection.File), slot, options, true)
+                    : BitmapFile.Encode(selection.File, options);
             }
             catch (SelectionError error)
             {

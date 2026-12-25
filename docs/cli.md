@@ -86,7 +86,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `inspect <object-id> [--at selector]` | Decode the selected object as needed. List one level of properties or elements, or return a selected scalar. Do not follow references automatically. |
 | `refs <package-id>` | Find incoming package imports recorded in mounted IoStore headers. Always return `scope:"iostore-imports"` and coverage counts. |
 | `preview <audio-id> [--duration-ms N]` | Write the first 1–30000 ms of one track as PCM16 WAV (default 5000 ms). |
-| `preview <object-id>... [--size N]` | One Texture2D at first available mip or fit within N pixels without enlargement (64–512). For 2–16 IDs, render a numbered row-major sheet (default 256 per cell). |
+| `preview <image-id>... [--size N]` | One Texture2D at first available mip or fit within N pixels without enlargement (64–512). For 2–16 IDs, render a numbered row-major sheet (default 256 per cell). |
 | `export <id>... --format media --output DIR [--overwrite]` | Extract FMOD PCM16 ranges as .pcm or indexed Wwise BNK/PCK ranges as opaque .wem files. |
 | `export <id>... --format embedded --output DIR [--overwrite]` | Extract original object payloads from one exact slot or every applicable slot of a package. |
 | `export <id>... --format metadata --output DIR [--overwrite]` | Write a legacy package summary and ordered import and export maps. |
@@ -298,6 +298,8 @@ Use `--lod 1` for source LOD 1 or `--lod all` for all available conventional lev
 The UE4.27 fixtures exercise both LODs of a static triangle and a two-bone skinned triangle. Nanite fallback returns `unsupported`. The pinned ActorX writer changes extension above 65,536 skinned vertices. These levels remain unsupported pending a large fixture and independent wide-index validation. Material and texture export, animation, morph targets, sockets and scene assembly are outside this mesh workflow. Validate external material slots, multiple sections and complex rigs with representative assets before relying on their bindings.
 
 Use the exact PaperSprite object ID to crop its baked atlas region to a static PNG or WebP. Mount the source Texture2D with the sprite. A PaperFlipbook object produces one animated file per ID (APNG with `.png`, animated WebP or GIF). Each key frame holds for FrameRun / FramesPerSecond seconds, including repeated sprites. GIF rounds to centiseconds and has palette colors and binary transparency. WebP rounds to milliseconds. Use APNG for fractional timing and alpha. These exports take no mip selection. Missing sources, blank keys, fewer than two keys, invalid crops and unrepresentable delay ranges fail with `decode_failed`. The animation canvas budget is 67,108,864 pixels across all keys.
+
+For standalone PNG, JPG, JPEG and BMP, use file IDs from `search --kind file` directly in preview or alongside texture object IDs. Export with `png`, `jpeg`, `webp` or `tga` without mip selection. Use `raw` to preserve source bytes. Static bitmap inputs are limited to 64 MiB, 8192 pixels per side and 16,777,216 pixels total. Decoding uses stored pixel order without EXIF rotation.
 
 For Texture2D, export the first available mip. PNG keeps its existing lossless compression (level 3). TGA writes lossless 32-bit RLE. Both preserve alpha. JPEG writes a lossy .jpg and discards alpha. WebP preserves alpha and uses lossless compression at 100 or lossy RGB below 100. Fully transparent WebP pixels may lose hidden RGB. Only JPEG and WebP accept integer `--quality` from 1 to 100 inclusive (default 100).
 
