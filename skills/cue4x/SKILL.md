@@ -1,0 +1,32 @@
+---
+name: cue4x
+description: Use Cue4X to search authorized Unreal Engine archives, inspect packages and references, compare numbered textures, and export selected images or audio.
+---
+
+# Cue4X
+
+Start with the user's authorized data directory, build information, target and allowed output location. Ask for missing inputs. Never scan for installations, import FModel settings or fetch data automatically. Keep game data read-only. Keep configuration, caches and output outside that tree. Use private local files for authorized keys. Omit secrets, private paths and sensitive content from transcripts and reports. Keep previews and exports local unless sharing is explicitly authorized.
+
+Use the user's CLI executable. In a source checkout follow the README build steps and substitute `dotnet run --no-build --project src/Cue4X.Cli --` for `cue4x` from the repository root. Use absolute paths when changing working directories. Check `cue4x --help` for available operations and query the live contract (for example, `cue4x schema search`) before choosing arguments, projections or conversions. Parse JSON stdout even on failure, read stderr diagnostics separately and check the exit code.
+
+## Establish coverage
+
+1. Search the offline preset catalog by title or known engine version. For example, `cue4x games search UE4_27` looks up a version. Prefer a matching specialized ID. Fall back to a generic preset only with evidence for that engine version. Resolve ambiguous builds with the user.
+2. Use an authorized profile confined to the supplied root or write a private temporary JSON file with `root` and the exact returned `game` ID. Relative inputs resolve beside that file. Add local `mappings` and `keysFile` paths only as supplied. Run `cue4x profile check ./demo.json` offline, substituting your file. Set CUE4X_PROFILE to its absolute path for subsequent calls in this task.
+3. Run `cue4x info` to test the actual mount. Check mounted archives, loose files, unavailable sources, mappings and version. If loading fails, verify the preset, companion files and authorized inputs before proceeding. Search sees effective paths after patch overrides. Ambiguous paths can be omitted. Report skipped sources and conflicts even on empty pages. An incomplete mount cannot establish absence.
+
+## Narrow the selection
+
+Translate the user's concept into likely path fragments and synonyms yourself. Start with a small package page such as `cue4x search Shield --limit 5`. Browse immediate children or narrow by directory before widening the query. Follow `next` with the same options and cursor until enough evidence is available. Pass each returned ID unchanged as one quoted argument. On stale IDs or cursors, recheck the mount, restart discovery and confirm the selection again.
+
+Inspect a matching package ID to distinguish exports by type, name and slot, including duplicate names. Inspect an object ID for specific properties, paging or drilling into a value as needed. Follow outgoing links there. For incoming dependencies use `refs` on the package ID. Report scanned and skipped counts with the results. Only indexed IoStore package imports count here. Soft references and property-level usage require separate evidence. An unsupported index leaves incoming usage unknown.
+
+## Choose and export
+
+- Preview a short list of Texture2D object IDs together. Open the returned local image with your image viewer and judge the visual match yourself. Map the requested printed number to the same response's item by `number`, checking for failures. Keep gaps in numbering. If you cannot see the image or the choice is ambiguous, ask for a number from that sheet. Export only the corresponding object ID as PNG.
+- For a non-streaming SoundWave use its inspected object ID. For a standalone WAV or Ogg use the file ID from a file search. Check for mono or stereo PCM16 or Vorbis support. Choose `audio` to preserve the payload in an .audio file or `wav` for PCM16 playback. Report unsupported codecs or damaged inputs.
+- Give export a fresh output directory. Verify each successful ID, written flag, path and byte count against the file. On partial success (6), retain successes and isolate failed IDs by code. For an occupied path, retry only the failed selection in a fresh directory. Require explicit permission to overwrite. Stop if correction needs new inputs. Report what was written and what failed.
+
+## Background search
+
+For a slow search, submit one page with `cue4x search --async` and keep its job ID. The local daemon must be available. Poll `jobs status` with that ID at intervals, cancel unwanted work with `jobs cancel`, and read completed pages with `jobs result`. Follow `resultNext` within that snapshot. Use `next` on a new search with the original filters to advance through the mount. Wait on pending jobs. If the daemon loses the job or it expires, verify the profile and resubmit only if still needed.
