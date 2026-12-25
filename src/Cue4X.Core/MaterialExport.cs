@@ -83,13 +83,13 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
                 foreach (var item in Overrides(instance.StaticParameters?.StaticSwitchParameters))
                     Add("staticSwitch", item.Name, item.ParameterInfo, item.Value);
                 if (instance.Parent == null || instance.Parent.IsNull) break;
-                (source, package, slot) = dependencies.ResolveMaterial(instance.Parent, source);
+                (source, package, slot) = dependencies.ResolveAsset(instance.Parent, source);
             }
 
             foreach (var (key, (pointer, origin)) in references)
             {
                 token.ThrowIfCancellationRequested();
-                var (target, owner, position) = dependencies.ResolveMaterial(pointer, origin);
+                var (target, owner, position) = dependencies.ResolveAsset(pointer, origin);
                 if (Inspection.Decode(owner, position) is not UTexture2D { ExportType: "Texture2D" })
                     throw new SelectionError("unsupported");
                 if (textures.Count >= 128 && !textures.ContainsKey(target)) throw new SelectionError("unsupported");
