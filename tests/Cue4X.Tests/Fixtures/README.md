@@ -1,0 +1,26 @@
+# Cooked package fixtures
+
+These synthetic Paks and their Python generator are original contributions
+distributed under the repository license. They contain no game or engine
+assets. Run `python tests/Cue4X.Tests/Fixtures/generate.py` with Python 3.9+
+from the repository root to replace both archives deterministically.
+Run `dotnet test tests/Cue4X.Tests --filter PackageFixtureTests` to read them
+with the pinned CUE4Parse provider using GAME_UE4_27.
+
+Mount Base.pak alone, then add Base_1_P.pak in a fresh provider. Under
+Fixture/Content the effective files are Shield and Badge, each with a
+.uasset header and .uexp sidecar. Only the two headers identify packages.
+The patch replaces both Shield files. Use zero-based export positions.
+
+| Package | Position | Texture name | Base red | Patched red |
+| --- | --- | --- | --- | --- |
+| Shield | 0 | Shield | 10 | 40 |
+| Shield | 1 | Shield | 20 | 50 |
+| Badge | 0 | Badge | 30 | 30 |
+
+Each Texture2D has two Score IntProperty tags at array indices 0 and 1
+with values red and red + 1. The single uncompressed PF_B8G8R8A8 mip
+stores one pixel. An independent PNG reader should return RGBA
+(red, 2, 3, 255) at (0, 0) in a 1 x 1 image. The generator writes only
+the fields needed by the pinned reader. Unreal Editor round trips are
+outside this fixture's scope.
