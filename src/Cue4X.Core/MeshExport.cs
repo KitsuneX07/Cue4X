@@ -48,10 +48,17 @@ internal static class MeshExport
         }
     }
 
-    internal static Artifact Write(string id, UObject obj, ETexturePlatform platform, string format, string? lod, ESocketFormat socketFormat,
+    internal static Artifact Write(string id, UObject obj, ETexturePlatform platform, string format, string? lod, ESocketFormat socketFormat, string? nanite,
         string path, string directory, string root, bool overwrite, HashSet<string> paths, CancellationToken token)
     {
-        var options = new ExportOptions(meshQuality: lod == null ? EMeshQuality.Highest : EMeshQuality.All,
+        var mode = nanite switch
+        {
+            "only" => ENaniteMeshFormat.NaniteOnly,
+            "first" => ENaniteMeshFormat.NaniteFirst,
+            "last" => ENaniteMeshFormat.NaniteLast,
+            _ => ENaniteMeshFormat.NoNanite
+        };
+        var options = new ExportOptions(naniteMeshFormat: mode, meshQuality: lod == null ? EMeshQuality.Highest : EMeshQuality.All,
             texturePlatform: platform, exportMaterials: false, exportMorphTargets: false, socketFormat: socketFormat);
         if (obj is ALandscapeProxy or ULandscapeComponent)
         {
@@ -65,6 +72,15 @@ internal static class MeshExport
         if (obj is UStaticMesh { ExportType: "StaticMesh" } mesh)
         {
             if (options.ExportSockets && format == "uemodel") throw new SelectionError("unsupported");
+            if (mode != ENaniteMeshFormat.NoNanite)
+            {
+                if (mesh.RenderData?.NaniteResources is not { PageStreamingStates.Length: > 0 } data)
+                    throw new SelectionError("unsupported");
+                // The converter skips failed pages and unloads successful ones before returning.
+                data.LoadAllPages();
+                if (data.LoadedPages.Length != data.PageStreamingStates.Length || data.LoadedPages.Any(page => page == null))
+                    throw new SelectionError("decode_failed");
+            }
             using var dto = new StaticMeshDto(mesh, options);
             return Export(dto, writer => writer.BuildStaticMesh(mesh.Name, mesh.GetPathName(), options, dto));
         }
@@ -82,13 +98,16 @@ internal static class MeshExport
         {
             ValidateSockets(dto, format);
             if (dto.LODs.Count == 0) throw new SelectionError("decode_failed");
-            if (dto.LODs.Any(level => level.IsNanite)) throw new SelectionError("unsupported");
+            if (dto.LODs.Any(level => level.IsNanite) != (mode != ENaniteMeshFormat.NoNanite))
+                throw new SelectionError(mode == ENaniteMeshFormat.NoNanite ? "unsupported" : "decode_failed");
             var selected = dto.LODs.ToArray();
+            if (mode is ENaniteMeshFormat.NaniteFirst or ENaniteMeshFormat.NaniteLast && selected.All(level => level.IsNanite))
+                throw new SelectionError("not_found");
             if (lod is not (null or "all"))
             {
                 var index = uint.Parse(lod, System.Globalization.CultureInfo.InvariantCulture);
-                selected = selected.Where(level => level.SourceLodIndex == index).ToArray();
-                if (selected.Length == 0) throw new SelectionError("not_found");
+                selected = selected.Where(level => level.IsNanite || level.SourceLodIndex == index).ToArray();
+                if (!selected.Any(level => !level.IsNanite)) throw new SelectionError("not_found");
             }
             // The pinned ActorX writer switches large skinned levels to PSKX.
             if (format == "psk" && (obj is not USkeletalMesh || selected.Any(level => level.Vertices.Length > 65536)))
@@ -97,10 +116,11 @@ internal static class MeshExport
             var outputs = new List<RawExport.Output>();
             foreach (var level in selected)
             {
-                var destination = lod == null ? path : Path.ChangeExtension(path, $"LOD{level.SourceLodIndex}.{format}");
-                if (lod != null && (!paths.Add(destination) || AssetExport.Linked(destination) ||
+                var destination = level.IsNanite ? Path.ChangeExtension(path, $"Nanite.{format}")
+                    : lod == null ? path : Path.ChangeExtension(path, $"LOD{level.SourceLodIndex}.{format}");
+                if (destination != path && (!paths.Add(destination) || AssetExport.Linked(destination) ||
                     Path.GetFileName(destination).Length > 255)) throw new SelectionError("invalid_argument");
-                outputs.Add(new(destination, () => Encode(level), "lod"));
+                outputs.Add(new(destination, () => Encode(level), level.IsNanite ? "nanite" : "lod"));
             }
             return RawExport.Publish(id, outputs.ToArray(), directory, root, overwrite, token);
 
