@@ -1,0 +1,26 @@
+using System.Text.Json;
+
+namespace Cue4X.Cli;
+
+internal enum Exit
+{
+    Success = 0,
+    Internal = 1,
+    InvalidRequest = 2,
+    NotFound = 3,
+    Conflict = 4,
+    Unavailable = 5,
+    Partial = 6
+}
+
+internal static class Output
+{
+    public static int Invalid(string message) =>
+        Error(Exit.InvalidRequest, "invalid_argument", message, "Run cue4x --help to see available commands.");
+
+    public static int Error(Exit exit, string code, string message, string hint)
+    {
+        Console.Error.WriteLine(JsonSerializer.Serialize(new { code, message, hint }));
+        return (int)exit;
+    }
+}

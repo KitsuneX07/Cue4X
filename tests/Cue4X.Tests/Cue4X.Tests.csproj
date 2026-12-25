@@ -6,6 +6,7 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <ProjectReference Include="../../src/Cue4X.Cli/Cue4X.Cli.csproj" />
     <ProjectReference Include="../../src/Cue4X.Core/Cue4X.Core.csproj" />
   </ItemGroup>
 </Project>

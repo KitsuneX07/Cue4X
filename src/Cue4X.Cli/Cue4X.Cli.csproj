@@ -4,6 +4,7 @@
     <AssemblyName>cue4x</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="System.CommandLine" />
     <ProjectReference Include="../Cue4X.Core/Cue4X.Core.csproj" />
   </ItemGroup>
 </Project>
