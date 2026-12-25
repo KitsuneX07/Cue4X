@@ -56,6 +56,11 @@ a one-second AnimSequence with three raw frames. The tip moves from 100 to
 105 to 110 cm on X. Slots 2 and 3 omit the skeleton reference and animation
 data respectively for dependency checks.
 
+`meshes/Segments.pak` contains the original UE4.27 Rigs package. Move and Step
+share a two-bone skeleton. Step adds 20 cm to both tracks. Duo (AnimMontage)
+and Pair (AnimComposite) play Move then Step at seconds 0 and 1. Repeat uses
+Move twice, Lost has a null second reference and Overlap starts both clips at zero.
+
 `meshes/Packed.pak` reproduces the same motion with UE4.24 constant key
 lerp tracks and no raw keys. The second sequence repeats the root index
 in its compressed track map to exercise malformed input.

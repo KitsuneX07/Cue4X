@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.UE4.Assets.Exports.Sound;
+using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Objects.Engine;
@@ -140,10 +141,13 @@ public static class AssetExport
                         }
                         if (format == "abc")
                             bytes = GroomExport.Encode(obj, options, token);
-                        else if (format == "usda" && obj.ExportType == "AnimSequence" ||
+                        else if (format == "usda" && obj is UAnimSequence or UAnimMontage or UAnimComposite ||
                                  format is "psa" or "ueanim" || obj.ExportType == "Skeleton" && format is "pskx" or "uemodel")
                         {
                             if (lod != null) throw new SelectionError("invalid_argument");
+                            if (obj is UAnimCompositeBase animation)
+                                return RigExport.WriteSegments(animation, format, options, plan.Id, plan.Path,
+                                    directory, profile.Root, overwrite, paths, token);
                             bytes = RigExport.Encode(obj, format, options);
                         }
                         else

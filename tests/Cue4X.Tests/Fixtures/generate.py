@@ -34,6 +34,11 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     if asset == 'Packed':
         names.extend(['Stride', 'Broken'])
     if kind == 'Skeleton':
+        if asset == 'Rigs':
+            names.extend(['AnimMontage', 'AnimComposite', 'Step', 'Duo', 'Repeat', 'Lost', 'Pair', 'Overlap',
+                          'StructProperty', 'ArrayProperty', 'SlotAnimTracks', 'SlotAnimationTrack',
+                          'AnimTrack', 'AnimationTrack', 'AnimSegments', 'AnimSegment', 'AnimReference',
+                          'StartPos', 'AnimEndTime', 'AnimPlayRate', 'LoopingCount'])
         names.extend(['root', 'tip', 'AnimSequence', 'Move', 'Missing', 'NoCodec', 'ObjectProperty', 'NumFrames', 'SequenceLength', 'FloatProperty'])
     if kind == 'SkeletalMesh':
         names.extend(['root', 'tip'])
@@ -64,6 +69,9 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
         imports += name(names[3]) + name('Texture2D') + ints(-3) + name('Swatch')
     if kind == 'Skeleton':
         imports += name(names[1]) + name('Class') + ints(-1) + name('AnimSequence')
+    if asset == 'Rigs':
+        for cls in ('AnimMontage', 'AnimComposite'):
+            imports += name(names[1]) + name('Class') + ints(-1) + name(cls)
     if kind in ('World', 'BlueprintGeneratedClass'):
         for cls in ['Level', 'StaticMeshActor', 'StaticMeshComponent']:
             imports += name(names[1]) + name('Class') + ints(-1) + name(cls)
@@ -195,20 +203,46 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             for x in (0, 100):
                 obj += pack('<10f', 0, 0, 0, 1, x, 0, 0, 1, 1, 1)
             obj += ints(2) + name('root') + ints(0) + name('tip') + ints(1, 0) + bytes(16) + ints(0, 1)
+        elif asset == 'Rigs' and red >= 7:
+            def field(key, tag, data, extra=b''):
+                return name(key) + name(tag) + ints(len(data), 0) + extra + bytes(1) + data
+
+            def struct(key, cls, data):
+                return field(key, 'StructProperty', data, name(cls) + bytes(16))
+
+            def segment(ref, start):
+                return (field('AnimReference', 'ObjectProperty', ints(ref)) +
+                        field('StartPos', 'FloatProperty', pack('<f', start)) +
+                        field('AnimEndTime', 'FloatProperty', pack('<f', 1)) +
+                        field('AnimPlayRate', 'FloatProperty', pack('<f', 1)) +
+                        field('LoopingCount', 'IntProperty', ints(1)) + name('None'))
+
+            second = {7: 3, 8: 2, 9: 0, 10: 3, 11: 3}[red]
+            rows = segment(2, 0) + segment(second, 0 if red == 11 else 1)
+            track = field('AnimSegments', 'ArrayProperty', ints(2) + struct('AnimSegments', 'AnimSegment', rows),
+                          name('StructProperty')) + name('None')
+            obj = field('Skeleton', 'ObjectProperty', ints(1))
+            if red == 10:
+                obj += struct('AnimationTrack', 'AnimTrack', track)
+            else:
+                slot = struct('AnimTrack', 'AnimTrack', track) + name('None')
+                obj += field('SlotAnimTracks', 'ArrayProperty', ints(1) + struct('SlotAnimTracks', 'SlotAnimationTrack', slot),
+                             name('StructProperty'))
+            obj += name('None') + ints(0)
         elif kind == 'Skeleton':
-            if red in (1, 3, 4, 5):
+            if red in (1, 3, 4, 5, 6):
                 obj += name('Skeleton') + name('ObjectProperty') + ints(4, 0) + bytes(1) + ints(1)
             obj += name('NumFrames') + name('IntProperty') + ints(4, 0) + bytes(1) + ints(3)
             obj += name('SequenceLength') + name('FloatProperty') + ints(4, 0) + bytes(1) + pack('<f', 1)
-            obj += name('None') + bytes(20) + bytes([int(red >= 3), 0])
-            if red < 3:
+            obj += name('None') + bytes(20) + bytes([int(3 <= red <= 5), 0])
+            if red < 3 or red == 6:
                 obj += ints(2)
-                for x in (0, 100):
+                for x in ((20, 120) if red == 6 else (0, 100)):
                     obj += ints(12, 3) + pack('<9f', x, 0, 0, x+5, 0, 0, x+10, 0, 0)
                     obj += ints(16, 1) + pack('<4f', 0, 0, 0, 1) + ints(12, 1) + pack('<3f', 1, 1, 1)
                 obj += ints(0)
             obj += ints(1, 0, 2, 0, 0 if red == 5 else 1)
-            if red >= 4:
+            if red in (4, 5):
                 # UE4.24 inline constant key lerp. Each track has three positions and one XYZ quaternion.
                 stream = ints(0, 3, 36, 1, 48, 3, 84, 1)
                 for x in (0, 100):
@@ -300,7 +334,11 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             obj += pack('<q', offset + len(obj) + 8 + len(platform)) + platform + name('None')
         label = ['Base', 'Child', 'Broken', 'Cycle'][len(exports) // 104] if kind == 'MaterialInstanceConstant' else asset
         sequence = kind == 'Skeleton' and red
-        if asset == 'Tiles' and red < 10:
+        if asset == 'Rigs' and red >= 6:
+            label = ['Step', 'Duo', 'Repeat', 'Lost', 'Pair', 'Overlap'][red - 6]
+            cls = {6: -3, 10: -5}.get(red, -4)
+            exports += ints(cls, 0, 0, 0) + name(label) + ints(3)
+        elif asset == 'Tiles' and red < 10:
             label = ['', 'A', 'B', 'Loop', 'MissingSheet', 'Blank', 'BadRate', 'BadSize'][red]
             exports += ints(-3 if red in (1, 2, 4, 7) else -4, 0, 0, 0) + name(label) + ints(3)
         else:
@@ -365,6 +403,7 @@ pak('meshes/Block.pak', package('Block_C', range(3), kind='BlueprintGeneratedCla
 pak('meshes/Tile.pak', package('Tile', [100], kind='StaticMesh'))
 pak('meshes/Scene.pak', package('Stage', range(6), kind='World'))
 pak('meshes/Packed.pak', package('Packed', [0, 4, 5], kind='Skeleton'))
+pak('meshes/Segments.pak', package('Rigs', [0, 1, 6, 7, 8, 9, 10, 11], kind='Skeleton'))
 pak('meshes/Motion.pak', package('Bones', [0, 1, 2, 3], kind='Skeleton'))
 pak('meshes/Meshes.pak', package('Rig', [100], kind='SkeletalMesh') |
     package('Triangle', [100, 200], kind='StaticMesh') |
