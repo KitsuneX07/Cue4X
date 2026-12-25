@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Xunit;
+using Cue4X.Core;
+using NAudio.Wave;
 
 namespace Cue4X.Tests;
 
@@ -13,9 +15,11 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
         Assert.Contains("media", schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
         Assert.Contains("mediaId", schema.ToString());
         Assert.Contains("fsb/pcm16", exportSchema);
+        Assert.Contains("fsb/fadpcm", exportSchema);
         Assert.Contains("awb/adx", exportSchema);
         var exportHelp = await Success("help", "export");
         Assert.Contains("PCM16", exportHelp);
+        Assert.Contains("IMA ADPCM", exportHelp);
         Assert.Contains("BNK", exportHelp);
         var inspectHelp = await Success("help", "inspect");
         Assert.Contains("awb", inspectHelp);
@@ -24,6 +28,77 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
         var inspectSchema = await Success("schema", "inspect");
         Assert.Contains("channels", inspectSchema);
         Assert.Contains("bank row", inspectSchema);
+    }
+
+    // Two synthetic 48 kHz mono blocks with different predictors and nonzero alignment fill.
+    private static byte[] Blocks(bool ima)
+    {
+        var size = ima ? 36 : 140;
+        var stride = (size + 31) & ~31;
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write("FSB5"u8);
+        writer.Write(1);
+        writer.Write(2);
+        writer.Write(16);
+        writer.Write(0);
+        writer.Write(stride + size);
+        writer.Write(ima ? 7 : 16);
+        writer.Write(new byte[32]);
+        var header = (ima ? 64UL : 256UL) << 34 | 18;
+        writer.Write(header);
+        writer.Write(header | (ulong)stride << 2);
+        foreach (var value in new byte[] { 1, 2 })
+        {
+            var block = new byte[size];
+            if (ima) block[0] = value;
+            else Array.Fill(block, (byte)(value * 17), 12, 128);
+            writer.Write(block);
+            if (value == 1) writer.Write(Enumerable.Repeat((byte)255, stride - size).ToArray());
+        }
+        return stream.ToArray();
+    }
+
+    private static void Wave(byte[] bytes, int count, int value)
+    {
+        using var reader = new WaveFileReader(new MemoryStream(bytes));
+        Assert.Equal(48000, reader.WaveFormat.SampleRate);
+        Assert.Equal(1, reader.WaveFormat.Channels);
+        Assert.Equal(16, reader.WaveFormat.BitsPerSample);
+        Assert.Equal((long)count, reader.SampleCount);
+        for (var i = 0; i < count; i++)
+            Assert.Equal(value / 32768f, Assert.Single(reader.ReadNextSampleFrame()!));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CompressedBlocks(bool ima)
+    {
+        var bytes = Blocks(ima);
+        var bank = new FmodBank(bytes);
+        Assert.Equal(2, bank.Entries.Count);
+        for (var i = 0; i < 2; i++)
+        {
+            var entry = bank.Entries[i];
+            Assert.Equal(ima ? 36 : 140, entry.Bytes);
+            Assert.Equal(76 + i * (ima ? 64 : 160), entry.Offset);
+            Wave(bank.Read(entry), ima ? 64 : 256, i + 1);
+        }
+        void Reject(string code) => Assert.Equal(code, Assert.Throws<SelectionError>(() => new FmodBank(bytes)).Code);
+        bytes[69] = 0;
+        Reject("decode_failed");
+        bytes[69] = 255;
+        Reject("decode_failed");
+        if (ima)
+        {
+            bytes[69] = 1;
+            bytes[78] = 89;
+            Reject("decode_failed");
+        }
+        bytes[24] = 99;
+        Reject("unsupported");
+        Assert.Throws<SelectionError>(() => new FmodBank(bytes[..20]));
     }
 
     [Theory]
@@ -94,6 +169,8 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             ];
             void Save(string name, byte[] content) => File.WriteAllBytes(Path.Combine(root.FullName, name), content);
             Save("Pulse.fsb", solo);
+            Save("Blocks.fsb", Blocks(true));
+            Save("Cut.fsb", Blocks(false)[..^1]);
             Save("Pair.bank", studio);
             Save("Empty.bank", "RIFF\u0004\0\0\0FEV "u8.ToArray());
             Save("Short.bank", studio[..^1]);
@@ -197,6 +274,16 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             await Check(5, "decode_failed", ["export", missing, .. options]);
             await Check(4, "stale_id", ["export", toolbox[..5] + new string('0', 64) + toolbox[69..], .. options]);
             Assert.False(Directory.Exists(output));
+            var compressedTracks = (await Check(0, null, "export", Track("Blocks.fsb"), "--format", "media", "--output", "compressedTracks"))[0].GetProperty("artifacts");
+            Assert.Equal(2, compressedTracks.GetArrayLength());
+            for (var i = 0; i < 2; i++)
+            {
+                Assert.Equal("fsb/imaadpcm", compressedTracks[i].GetProperty("source").GetString());
+                var path = compressedTracks[i].GetProperty("path").GetString()!;
+                Assert.EndsWith($".{i}.wav", path);
+                Wave(File.ReadAllBytes(path), 64, i + 1);
+            }
+            await Check(5, "decode_failed", ["export", Track("Cut.fsb"), .. options]);
             var single = Track("Pulse.fsb");
             var duo = Track("Pair.bank");
             rows = await Check(0, null, "inspect", single);
