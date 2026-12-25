@@ -26,12 +26,24 @@ internal static class Standalone
     private static bool Lua(GameFile file) =>
         file.Extension.ToLowerInvariant() is "lua" or "luac";
 
+    // Unguarded lazy-text cases from pinned FModel 0c760df; project or preset guarded cases stay unsupported.
+    private static bool PlainText(GameFile file) =>
+        file.Extension.ToLowerInvariant() is
+            "apx" or "archive" or "bat" or "bf" or "bl" or "bm" or "br" or "cfg" or "code-workspace" or
+            "cpp" or "cptake" or "crn" or "cs" or "css" or "csv" or "cube" or "dat" or "ddr" or
+            "dnearchive" or "doc" or "gitattributes" or "gitignore" or "glslfx" or "h" or "html" or "ide" or
+            "ini" or "ipl" or "js" or "json5" or "license" or "log" or "lsd" or "lua" or "luac" or
+            "manifest" or "md" or "ocio" or "pem" or "playstats" or "po" or "projectstore" or "py" or
+            "scss" or "spi1d" or "sql" or "stumeta" or "template" or "tgc" or "tps" or "tsv" or "txt" or
+            "udn" or "uefnproject" or "uparam" or "uplugin" or "upluginmanifest" or "uproject" or "uref" or
+            "usda" or "uwt" or "vdf" or "verse" or "vmodule" or "wvh" or "xml" or "yaml" or "yml" or "zon";
+
     private static bool LuaBytecode(ReadOnlySpan<byte> data) =>
         data.StartsWith("\x1bLua"u8) || data.StartsWith("\x1bLJ"u8);
 
     public static Inspection Open(GameFile file)
     {
-        if (!BinaryConfig(file) && file.Extension.ToLowerInvariant() is "txt" or "ini" or "csv" or "yaml" or "yml" or "xml" or "lua" or "luac")
+        if (!BinaryConfig(file) && PlainText(file))
         {
             var data = Read(file);
             if (Lua(file) && LuaBytecode(data)) throw new SelectionError("unsupported");

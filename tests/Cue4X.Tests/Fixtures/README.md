@@ -89,6 +89,12 @@ bytecode and non-UTF-8 Lua counterexamples, a version 3 LOCRES with one Menu/Pla
 entry and a version 2 LOCMETA with two cultures. The generator writes placeholder
 key hashes and a UTF-16 translation.
 
+documents/Text.pak contains synthetic text entries for the pinned FModel lazy-text
+extensions: UTF-8 Markdown with Unicode slicing boundaries, UTF-16 LE and BE BOM
+text, JSON5, Verse, USDA, UPROJECT, UPLUGIN, Python, HTML, CSS, CS, SQL and TSV
+sources, a NUL byte counterexample and invalid UTF-8. They are inert data only and
+are never executed.
+
 documents/Shaders.pak contains synthetic shader metadata documents only. ShaderTypes.stinfo
 has three groups with two, one and zero 64-bit hashes. PakArchive.ushaderbytecode is a
 version 2 archive with 20-byte hashes for UE4.27 and pre-5.8 presets, two shader map and
