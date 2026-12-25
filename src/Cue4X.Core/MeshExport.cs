@@ -2,6 +2,7 @@ using CUE4Parse.UE4.Assets.Exports.Actor;
 using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse_Conversion;
@@ -13,6 +14,35 @@ namespace Cue4X.Core;
 
 internal static class MeshExport
 {
+    internal static void ApplyCollectionTransforms(MeshVertex[] vertices, int[] bones, FTransform[] local, int[] parents)
+    {
+        if (bones.Length != vertices.Length || parents.Length != local.Length)
+            throw new SelectionError("decode_failed");
+        for (var i = 0; i < vertices.Length; i++)
+        {
+            var vertex = vertices[i];
+            var position = vertex.Position;
+            var normal = new FVector(vertex.Normal.X, vertex.Normal.Y, vertex.Normal.Z);
+            var tangent = new FVector(vertex.Tangent.X, vertex.Tangent.Y, vertex.Tangent.Z);
+            var bone = bones[i];
+            if (bone == -1) throw new SelectionError("decode_failed");
+            // Cooked positions are piece-local. Apply the child first, then its ancestors.
+            for (var depth = 0; bone != -1; bone = parents[bone], depth++)
+            {
+                if ((uint)bone >= local.Length || depth >= local.Length) throw new SelectionError("decode_failed");
+                var transform = local[bone];
+                var scale = transform.Scale3D;
+                if (!transform.IsRotationNormalized || !(scale.X > 0 && scale.Y > 0 && scale.Z > 0))
+                    throw new SelectionError("unsupported");
+                position = transform.TransformPosition(position);
+                normal = transform.Rotation.RotateVector(normal / scale).GetSafeNormal();
+                tangent = transform.TransformVector(tangent).GetSafeNormal();
+            }
+            vertices[i] = new MeshVertex(position, new FVector4(normal, vertex.Normal.W),
+                new FVector4(tangent, vertex.Tangent.W), vertex.Uv);
+        }
+    }
+
     internal static byte[] SceneMesh(UObject mesh, ETexturePlatform platform)
     {
         var options = new ExportOptions(meshQuality: EMeshQuality.Highest, texturePlatform: platform,
@@ -68,6 +98,26 @@ internal static class MeshExport
             if (terrain.LODs.Count != 1 || terrain.LODs[0].Vertices.Length == 0 || terrain.LODs[0].Indices.Length == 0)
                 throw new SelectionError("decode_failed");
             return Export(terrain, writer => writer.BuildStaticMesh(obj.Name, obj.GetPathName(), options, terrain));
+        }
+        if (obj is CUE4Parse.UE4.Assets.Exports.GeometryCollection.UGeometryCollection { ExportType: "GeometryCollection" } collection)
+        {
+            if (format == "psk") throw new SelectionError("unsupported");
+            var arrays = collection.GeometryCollection ?? throw new SelectionError("unsupported");
+            using var geometry = new StaticMeshDto(collection, options);
+            if (geometry.LODs.Count != 1 || geometry.LODs[0].IsNanite) throw new SelectionError("unsupported");
+            var level = geometry.LODs[0];
+            if (level.Vertices.Length == 0 || level.Sections.Length == 0 ||
+                level.Indices.Any(i => i >= level.Vertices.Length) ||
+                level.Sections.Any(s => !s.IsValid || s.NumFaces <= 0 || s.FirstIndex < 0 ||
+                    s.FirstIndex + 3L * s.NumFaces > level.Indices.Length))
+                throw new SelectionError("decode_failed");
+            var bones = collection.RenderData?.MeshResources?.BoneMapVertexBuffer.BoneMap;
+            ApplyCollectionTransforms(level.Vertices, bones == null
+                ? arrays.GetAttributeValue<int>("BoneMap", "Vertices")
+                : Array.ConvertAll(bones, i => (int)i),
+                arrays.GetAttributeValue<FTransform>("Transform", "Transform"),
+                arrays.GetAttributeValue<int>("Parent", "Transform"));
+            return Export(geometry, writer => writer.BuildStaticMesh(obj.Name, obj.GetPathName(), options, geometry));
         }
         if (obj is UStaticMesh { ExportType: "StaticMesh" } mesh)
         {
