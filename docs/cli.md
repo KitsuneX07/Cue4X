@@ -23,6 +23,24 @@ cue4x inspect 'pkg:7c91:Demo/Content/UI/T_Shield.uasset'
 ```
 
 ```sh
+cue4x inspect 'obj:7c91:Demo/Content/UI/T_Shield.uasset#1' --fields name,value --limit 1
+```
+
+```json
+{"items":[{"at":"/0","name":"Score","value":50}],"next":"..."}
+```
+
+Repeat the same projection with `--cursor` and the returned token. If the next row is also named `Score`, use its own selector.
+
+```sh
+cue4x inspect 'obj:7c91:Demo/Content/UI/T_Shield.uasset#1' --at /1
+```
+
+```json
+{"selected":{"at":"/1","name":"Score","type":"IntProperty","value":51}}
+```
+
+```sh
 cue4x export 'obj:7c91:Demo/Content/UI/T_Shield.uasset#0' --format png --output ./out
 ```
 

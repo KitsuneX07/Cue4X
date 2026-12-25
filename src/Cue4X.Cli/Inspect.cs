@@ -1,0 +1,187 @@
+using System.CommandLine;
+using System.Text.Json;
+using Cue4X.Core;
+
+namespace Cue4X.Cli;
+
+internal static class Inspect
+{
+    public static Command Create()
+    {
+        var target = new Argument<string>("id") { Description = "Package ID from search or object ID from a package page." };
+        var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
+        var at = new Option<string>("--at") { Description = "Object child ordinals, e.g. /1/0. Copy at from a row." };
+        var fields = new Option<string>("--fields") { Description = "Comma-separated name,type and package id,slot or object at,value,count,truncated. Retains id or at." };
+        var offset = new Option<int?>("--offset") { Description = "Selected string start in Unicode scalars (default 0)." };
+        var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
+        var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
+        var (limit, cursor) = Paging.Options();
+        var command = new CliCommand("inspect", "List package exports or inspect one level of an object.",
+            "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
+            new
+            {
+                items = new[] { new { id = "object ID (package rows)", slot = "integer", at = "selector (object rows)",
+                    name = "string|null", type = "string|null", count = "integer", value = "scalar|null|reference", truncated = "boolean" } },
+                next = "string|null", selected = new { at = "selector", value = "scalar|null|reference", nextOffset = "integer|null (strings)" },
+                partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
+            })
+        {
+            Cost = "Mount and read export metadata. Object IDs decode the selected export.",
+            Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
+                "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "daemon_unavailable", "partial"],
+            Recovery = "Search again after data changes. Check mappings and payloads if decoding fails."
+        };
+        command.Add(independent);
+        command.Add(target);
+        command.Add(profile);
+        command.Add(at);
+        command.Add(fields);
+        command.Add(offset);
+        command.Add(length);
+        command.Add(limit);
+        command.Add(cursor);
+        command.SetAction((p, cancellation) => Task.FromResult(Profiles.Execute(() =>
+        {
+            var selection = p.GetValue(profile) ?? Environment.GetEnvironmentVariable("CUE4X_PROFILE");
+            var selector = p.GetValue(at);
+            var start = p.GetValue(offset);
+            var count = p.GetValue(length);
+            var token = p.GetValue(cursor);
+            var size = p.GetValue(limit);
+            try
+            {
+                var id = ResourceId.Parse(p.GetValue(target)!);
+                var package = id.Slot == null;
+                var slicing = start.HasValue || count.HasValue;
+                if (!id.IsPackage || package && (selector != null || slicing) || start < 0 || count is < 1 or > 4096 ||
+                    slicing && (selector == null || token != null || p.GetResult(limit) is { Implicit: false }))
+                    throw new SelectionError("invalid_argument");
+
+                var path = new List<int>();
+                if (selector != null)
+                {
+                    if (selector.Length > 2816 || !selector.StartsWith('/')) throw new SelectionError("invalid_argument");
+                    foreach (var segment in selector[1..].Split('/'))
+                    {
+                        if (!int.TryParse(segment, out var ordinal) || ordinal < 0 || ordinal.ToString() != segment)
+                            throw new SelectionError("invalid_argument");
+                        if (path.Count >= 256) throw new SelectionError("invalid_argument");
+                        path.Add(ordinal);
+                    }
+                }
+                string[] allowed = package ? ["id", "slot", "name", "type"] : ["at", "name", "type", "count", "value", "truncated"];
+                var projection = p.GetValue(fields)?.Split(',').Distinct().ToArray() ?? allowed;
+                foreach (var field in projection)
+                    if (!allowed.Contains(field))
+                        return Output.Error(Exit.InvalidRequest, "invalid_field", "Unknown inspect field.", string.Join(",", allowed), field);
+
+                var key = JsonSerializer.Serialize(new { target = id.ToString(), selector, projection });
+                if (token != null && !ResourceId.ValidVersion(token.Split('.')[0])) return Paging.InvalidCursor();
+                var paging = new Paging("inspect", id.Version, key);
+                if (paging.Validate(size, token, out var position) is int failure) return failure;
+                if (string.IsNullOrWhiteSpace(selection))
+                    return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile or set CUE4X_PROFILE.");
+                var settings = Profiles.Read(selection);
+                var query = new Query(id.ToString(), path.ToArray(), position, size, projection, start, count);
+                var (info, _, result) = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, query);
+                if (new Paging("inspect", info.Version, key).Validate(size, token, out _) is int invalid) return invalid;
+                if (result!.Error == "invalid_cursor") return Paging.InvalidCursor();
+                if (result.Error == "not_found" && info.Partial) return Partial();
+                if (result.Error is "mapping_required" or "decode_failed")
+                    return Output.Error(Exit.Unavailable, result.Error, "Cannot decode this selection.",
+                        "Verify mappings, parser preset and package payloads.");
+                if (result.Error != null) throw new SelectionError(result.Error);
+                var coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable };
+                if (result.Selected != null)
+                    Output.Json(new { selected = result.Selected, partial = info.Partial, coverage });
+                else
+                    Output.Json(new { items = result.Items, next = paging.Next(result.More, position + size), partial = info.Partial, coverage });
+                return info.Partial ? Partial() : 0;
+            }
+            catch (Daemon.Unavailable) { return Daemon.Error(); }
+            catch (SelectionError error)
+            {
+                var exit = error.Code switch
+                {
+                    "not_found" => Exit.NotFound,
+                    "ambiguous_source" or "stale_id" => Exit.Conflict,
+                    "invalid_argument" => Exit.InvalidRequest,
+                    _ => Exit.Unavailable
+                };
+                return Output.Error(exit, error.Code, "Cannot inspect this selection.",
+                    "Check the ID and selector, then repeat search for current IDs.");
+            }
+            catch (Exception)
+            {
+                return Output.Error(Exit.Unavailable, "mount_failed", "Cannot mount game data.", "Run profile check.");
+            }
+        })));
+        return command;
+    }
+
+    internal sealed record Page(Dictionary<string, object?>[]? Items = null, bool More = false,
+        Dictionary<string, object?>? Selected = null, string? Error = null);
+
+    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length)
+    {
+        public Page Read(GameMount mount, Func<ResourceIndex> index)
+        {
+            try
+            {
+                if (Position < 0 || Size is < 1 or > 100 || Start < 0 || Length is < 1 or > 4096)
+                    return new(Error: "invalid_argument");
+                var id = ResourceId.Parse(Target);
+                if (Path.Length > 256 || Fields.Length > 16 || !id.IsPackage || id.Slot == null && Path.Length != 0 ||
+                    (Start != null || Length != null) && (Path.Length == 0 || Position != 0))
+                    return new(Error: "invalid_argument");
+                if (mount.Info.Version != id.Version) return new(Error: "stale_id");
+                var node = Inspection.Open(mount, index(), id).Select(Path);
+                if ((Start != null || Length != null) && node.Value is not string)
+                    return new(Error: "invalid_argument");
+                if (node.Children == null)
+                {
+                    if (Position > 0) return new(Error: "invalid_cursor");
+                    return new(Selected: Row(node, Fields, Start ?? 0, Length ?? 256, true));
+                }
+                if (Position > 0 && Position >= node.Children.Count) return new(Error: "invalid_cursor");
+                var end = Position + Math.Min(Size, node.Children.Count - Position);
+                var items = Enumerable.Range(Position, end - Position).Select(i => Row(node.Children[i], Fields)).ToArray();
+                return new(items, end < node.Children.Count);
+            }
+            catch (SelectionError error) { return new(Error: error.Code); }
+            catch (CUE4Parse.UE4.Exceptions.MappingException) { return new(Error: "mapping_required"); }
+            catch (Exception) { return new(Error: "decode_failed"); }
+        }
+    }
+
+    private static int Partial() => Output.Error(Exit.Partial, "partial", "Some sources are unavailable.", "Check archive access and keys.");
+
+    private static Dictionary<string, object?> Row(Inspection node, string[] fields, int offset = 0, int length = 256, bool selected = false)
+    {
+        var row = new Dictionary<string, object?>();
+        if (node.Value is ExportSlot export)
+        {
+            row["id"] = export.Id.ToString();
+            if (fields.Contains("slot")) row["slot"] = export.Id.Slot;
+        }
+        else
+        {
+            row["at"] = node.At;
+            if (node.Children != null)
+            {
+                if (fields.Contains("count")) row["count"] = node.Children.Count;
+            }
+            else if (node.Value is string text)
+            {
+                var slice = Inspection.Slice(text, offset, length);
+                if (fields.Contains("value")) row["value"] = slice.Text;
+                if (selected) row["nextOffset"] = slice.Next;
+                else if (slice.Next != null && fields.Contains("truncated")) row["truncated"] = true;
+            }
+            else if (fields.Contains("value")) row["value"] = node.Value;
+        }
+        if (fields.Contains("name") && node.Name != null) row["name"] = node.Name;
+        if (fields.Contains("type")) row["type"] = node.Type;
+        return row;
+    }
+}
