@@ -80,7 +80,11 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             length = width * height * 4
             platform = ints(width, height, 1) + string(fmt) + ints(0, 1)
             # One inline cooked mip, then the virtual texture flag.
-            platform += ints(1, 64, length, length) + pack('<q', 0) + bytes([3, 2, red, 255]) * (width * height)
+            pixels = bytes([3, 2, red, 255]) * (width * height)
+            if asset == 'Gradient':
+                pixels = bytes(c for y in range(height) for x in range(width)
+                               for c in (40, 20 + y * 8, red + x * 5, min(255, x * 12)))
+            platform += ints(1, 64, length, length) + pack('<q', 0) + pixels
             platform += ints(width, height, 1, 0)
             obj += pack('<q', offset + len(obj) + 8 + len(platform)) + platform + name('None')
         exports += ints(-2, 0, 0, 0) + name(asset) + ints(3)
@@ -126,3 +130,6 @@ pak('Audio.pak', package('Pulse', [0], kind='SoundWave', wave=wave) | {
 (Path(__file__).parent / 'raw').mkdir(exist_ok=True)
 pak('raw/Raw.pak', {'Solo.uasset': b'only', 'Set.uasset': b'base', 'Set.uexp': b'old', 'Read.me.txt': b'text', 'LICENSE': b'opaque'})
 pak('raw/Raw_1_P.pak', {'Set.uasset': b'patch', 'Set.uexp': b'exports', 'Set.ubulk': b'bulk', 'Set.uptnl': b'optional'})
+
+(Path(__file__).parent / 'images').mkdir(exist_ok=True)
+pak('images/Gradient.pak', package('Gradient', [60], 32, 16))

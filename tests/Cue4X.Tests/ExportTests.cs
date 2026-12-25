@@ -7,6 +7,22 @@ namespace Cue4X.Tests;
 
 public partial class CliTests
 {
+    [Fact]
+    public async Task TextureExportDiscovery()
+    {
+        var schema = JsonLine(await Success("schema", "export"));
+        var conversions = schema.GetProperty("conversions").EnumerateArray().Select(item => item.GetString());
+        var help = await Success("help", "export");
+        foreach (var format in new[] { "png", "jpeg", "webp", "tga" })
+        {
+            Assert.Contains(format, conversions);
+            Assert.Contains(format, help);
+        }
+        var quality = schema.GetProperty("options").EnumerateArray().Single(o => o.GetProperty("name").GetString() == "--quality");
+        Assert.Equal("integer", quality.GetProperty("type").GetString());
+        Assert.Contains("--quality", help);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -141,6 +157,9 @@ public partial class CliTests
             File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
             foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures"), "*.pak"))
                 File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "images", "Gradient.pak"),
+                Path.Combine(root.FullName, "Gradient.pak"));
+            var gradient = await ObjectId("Gradient", 0);
             var shield = await ObjectId("Shield", 1);
             var badge = await ObjectId("Badge", 0);
             string[] options = ["--format", "png", "--output", "out"];
@@ -192,6 +211,46 @@ public partial class CliTests
             var diagnostics = failed.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries);
             Assert.Equal(new[] { shield, badge }, diagnostics.Select(line => JsonSerializer.Deserialize<JsonElement>(line).GetProperty("id").GetString()));
             Assert.Equal(2, Directory.GetFiles(output).Length);
+            foreach (var (format, level) in new[] { ("png", -1), ("jpeg", -1), ("webp", -1), ("tga", -1),
+                         ("jpeg", 80), ("webp", 80), ("jpeg", 1), ("webp", 1) })
+            {
+                var folder = $"image-{format}-{level}";
+                string[] args = ["export", gradient, "--format", format, "--output", folder];
+                if (level >= 0) args = [.. args, "--quality", level.ToString()];
+                var row = (await Check(0, null, args))[0];
+                var path = Path.Combine(directory.FullName, folder, format == "jpeg" ? "Gradient.jpg" : $"Gradient.{format}");
+                Assert.Equal(gradient, row.GetProperty("id").GetString());
+                Assert.True(row.GetProperty("written").GetBoolean());
+                Assert.Equal(path, row.GetProperty("path").GetString());
+                var bytes = File.ReadAllBytes(path);
+                Assert.Equal(bytes.LongLength, row.GetProperty("bytes").GetInt64());
+                if (format == "tga") Assert.Equal((10, 32), ((int)bytes[2], (int)bytes[16]));
+                else Assert.Equal(format, Image.DetectFormat(bytes).Name.ToLowerInvariant());
+                if (format == "webp")
+                    Assert.Equal(level == -1 ? "VP8L" : "VP8X", System.Text.Encoding.ASCII.GetString(bytes, 12, 4));
+                using var image = Image.Load<Rgba32>(bytes);
+                Assert.Equal((32, 16), (image.Width, image.Height));
+                for (var y = 0; y < image.Height; y++)
+                for (var x = 0; x < image.Width; x++)
+                {
+                    var pixel = image[x, y];
+                    Assert.Equal(format == "jpeg" ? 255 : Math.Min(255, x * 12), pixel.A);
+                    if (pixel.A == 0) continue;
+                    int tolerance = level == 1 ? 80 : format == "jpeg" || level == 80 ? 15 : 0;
+                    Assert.InRange(Math.Abs(pixel.R - (60 + x * 5)), 0, tolerance);
+                    Assert.InRange(Math.Abs(pixel.G - (20 + y * 8)), 0, tolerance);
+                    Assert.InRange(Math.Abs(pixel.B - 40), 0, tolerance);
+                }
+            }
+            foreach (var format in new[] { "png", "tga", "audio", "wav", "raw", "json" })
+                await Check(2, "invalid_argument", "export", gradient, "--format", format, "--quality", "80", "--output", "out");
+            await Check(2, "invalid_argument", "export", gradient, "--format", "jpeg", "--quality", "0", "--output", "out");
+            await Check(2, "invalid_argument", "export", gradient, "--format", "webp", "--quality", "101", "--output", "out");
+            string[] webp = ["--format", "webp", "--output", "image-webp--1"];
+            var partial = await Check(6, "partial", ["export", gradient, shield, ..webp]);
+            Assert.Equal("output_exists", partial[0].GetProperty("code").GetString());
+            Assert.True(partial[1].GetProperty("written").GetBoolean());
+            await Check(0, null, ["export", partial[0].GetProperty("id").GetString()!, ..webp, "--overwrite", "--quality", "100"]);
         }
         finally
         {

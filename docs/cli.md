@@ -87,7 +87,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `preview <audio-id> [--duration-ms N]` | Write the first 1–30000 ms of one track as PCM16 WAV (default 5000 ms). |
 | `preview <object-id>... [--size N]` | One Texture2D at first available mip or fit within N pixels without enlargement (64–512). For 2–16 IDs, render a numbered row-major sheet (default 256 per cell). |
 | `export <id>... --format json --output DIR [--overwrite]` | Write all package exports or one exact object slot per document. |
-| `export <id>... --format png\|audio\|wav --output DIR [--overwrite]` | Write one artifact per ID in input order (1–20). PNG accepts Texture2D object IDs. Audio accepts SoundWave object IDs and standalone track file IDs. |
+| `export <id>... --format png\|jpeg\|webp\|tga\|audio\|wav [--quality N] --output DIR [--overwrite]` | Write one artifact per ID in input order (1–20). Image formats accept Texture2D object IDs. Audio accepts SoundWave object IDs and standalone track file IDs. |
 
 **Inspection.** A child row carries an `at` selector, a name or index, a type and a scalar value, reference, or child count when known. Selectors are slash-separated zero-based child ordinals in serialized order, e.g. `/3/0`. They are relative to the object root, independent of pagination and projection. Preserve repeated property names and distinguish a missing child from a null value. Represent maps as ordered key/value entries. If order cannot be reproduced, report the limitation instead of issuing unstable selectors.
 
@@ -223,7 +223,11 @@ cue4x export "$track" --format wav --output ./out
 
 `audio` writes the original track bytes to `.audio` using the object name or file stem. Identify the payload by its header. A SoundWave contributes only its audio payload. `wav` validates PCM16 RIFF/WAVE or decodes Ogg Vorbis into a PCM16 WAV. Both formats accept mono or stereo, 1–384000 Hz, from non-streaming single-format SoundWave objects or standalone .wav and .ogg files. Verified fixtures use 8 kHz mono PCM16 in UE4.27 SoundWave and standalone WAV, plus standalone Ogg Vorbis. Unsupported codecs and streaming waves return `unsupported`. Damaged input can return `decode_failed`. Receipts contain paths and sizes. Keep binaries on disk.
 
-For PNG, use the first available mip of a Texture2D. The caller resolves the directory before contacting the daemon. Keep it outside the game root and use ordinary directories without links or Windows short names. The object name becomes the filename stem. Unsafe names and case-insensitive collisions invalidate the request. Export same-named slots in separate directories.
+For Texture2D, export the first available mip. PNG keeps its existing lossless compression (level 3). TGA writes lossless 32-bit RLE. Both preserve alpha. JPEG writes a lossy .jpg and discards alpha. WebP preserves alpha and uses lossless compression at 100 or lossy RGB below 100. Fully transparent WebP pixels may lose hidden RGB. Only JPEG and WebP accept integer `--quality` from 1 to 100 inclusive (default 100).
+
+Windows verification covers cooked PF_B8G8R8A8 with a single resident mip. Multiple mips and array slices need separate selection and filenames. Cube projection, HDR dynamic range, virtual tile assembly and Paper2D atlas regions and frame timing need separate verification.
+
+The caller resolves the directory before contacting the daemon. Keep it outside the game root and use ordinary directories without links or Windows short names. The object name becomes the filename stem. Unsafe names and case-insensitive collisions invalidate the request. Export same-named slots in separate directories.
 
 The single-file receipt uses an absolute path and a byte count. Multi-file results include an ordered `artifacts` array of `{role,path,bytes}` entries per successful item, with the primary file first. Keep item-level `path` and `bytes` equal to the primary entry. Check the command schema before requesting a format.
 

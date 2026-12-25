@@ -16,9 +16,20 @@ public sealed record Artifact(string Id, bool Written, string? Path = null, long
 public static class AssetExport
 {
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, string directory, bool overwrite, string format)
+        string[] ids, string directory, bool overwrite, string format, int? quality = null)
     {
-        if (format is not ("raw" or "png" or "audio" or "wav" or "json")) throw new SelectionError("invalid_argument");
+        var textureFormat = format switch
+        {
+            "png" => ETextureFormat.Png,
+            "jpeg" => ETextureFormat.Jpeg,
+            "webp" => ETextureFormat.Webp,
+            "tga" => ETextureFormat.Tga,
+            "raw" or "audio" or "wav" or "json" => (ETextureFormat?)null,
+            _ => throw new SelectionError("invalid_argument")
+        };
+        if (quality.HasValue && (format is not ("jpeg" or "webp") || quality is < 1 or > 100))
+            throw new SelectionError("invalid_argument");
+        var extension = format == "jpeg" ? "jpg" : format;
         if (mount.Info.Partial) throw new SelectionError("mount_failed");
         if (ids.Length is < 1 or > 20 || !Path.IsPathFullyQualified(directory) ||
             LocalProfile.Resolve(directory, Environment.CurrentDirectory, "output") != directory)
@@ -53,16 +64,17 @@ public static class AssetExport
             }
             else
             {
-                if (format == "png" || selection.File.IsUePackage) throw new SelectionError("invalid_argument");
+                if (textureFormat.HasValue || selection.File.IsUePackage) throw new SelectionError("invalid_argument");
                 name = selection.File.NameWithoutExtension;
             }
             if (string.IsNullOrWhiteSpace(name) || Unsafe(name)) throw new SelectionError("invalid_argument");
-            var path = Path.Combine(directory, name + "." + format);
-            if (name.Length + format.Length > 254 || !paths.Add(path) || Linked(path)) throw new SelectionError("invalid_argument");
+            var path = Path.Combine(directory, name + "." + extension);
+            if (name.Length + extension.Length > 254 || !paths.Add(path) || Linked(path)) throw new SelectionError("invalid_argument");
             plans.Add((id, package, slot, selection.File, path));
         }
 
-        var options = new ExportOptions(texturePlatform: profile.Versions.Platform, exportHdrTexturesAsHdr: false);
+        var options = new ExportOptions(texturePlatform: profile.Versions.Platform,
+            textureFormat: textureFormat ?? ETextureFormat.Png, textureQuality: quality ?? 100, exportHdrTexturesAsHdr: false);
         return plans.Select(WriteOne).ToArray();
 
         Artifact WriteOne((string Id, IPackage? Package, int Slot, GameFile File, string Path) plan)
@@ -83,8 +95,8 @@ public static class AssetExport
                 }
                 else
                 {
-                    if (format == "png")
-                        bytes = Decode(plan.Package, plan.Slot, options, false);
+                    if (textureFormat.HasValue)
+                        bytes = Decode(plan.Package, plan.Slot, options, false, extension);
                     else
                     {
                         var wave = Sound(plan.Package, plan.Slot) ?? throw new SelectionError("unsupported");
@@ -121,7 +133,7 @@ public static class AssetExport
         return obj is USoundWave { ExportType: "SoundWave" } wave ? wave : null;
     }
 
-    internal static byte[] Decode(IPackage package, int slot, ExportOptions options, bool bounded)
+    internal static byte[] Decode(IPackage package, int slot, ExportOptions options, bool bounded, string expectedExtension = "png")
     {
         try
         {
@@ -142,7 +154,7 @@ public static class AssetExport
             var image = texture.DecodeMip(level, options);
             if (image == null) throw new SelectionError("decode_failed");
             var bytes = image.Encode(options, out var extension);
-            if (extension.TrimStart('.') != "png" || bytes.Length == 0)
+            if (extension.TrimStart('.') != expectedExtension || bytes.Length == 0)
                 throw new SelectionError("decode_failed");
             return bytes;
         }
