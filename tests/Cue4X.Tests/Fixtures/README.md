@@ -1,7 +1,7 @@
 # Cooked package fixtures
 
-These synthetic Paks and their Python generator are original contributions
-distributed under the repository license. They contain no game or engine
+The original Python generator builds both Paks from hardcoded values
+and reads no external files. The archives contain no game or engine
 assets. Run `python tests/Cue4X.Tests/Fixtures/generate.py` with Python 3.9+
 from the repository root to replace both archives deterministically.
 Run `dotnet test tests/Cue4X.Tests --filter PackageFixtureTests` to read them
