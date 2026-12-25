@@ -13,11 +13,13 @@ namespace Cue4X.Core;
 
 internal static class MeshExport
 {
-    internal static byte[] SceneMesh(UStaticMesh mesh, ETexturePlatform platform)
+    internal static byte[] SceneMesh(UObject mesh, ETexturePlatform platform)
     {
         var options = new ExportOptions(meshQuality: EMeshQuality.Highest, texturePlatform: platform,
             exportMaterials: false, exportMorphTargets: false, socketFormat: ESocketFormat.None);
-        using var dto = new StaticMeshDto(mesh, options);
+        using var dto = mesh is ALandscapeProxy terrain
+            ? new LandscapeMeshDto(terrain, options)
+            : new StaticMeshDto((UStaticMesh)mesh, options);
         if (dto.LODs.Count != 1 || dto.LODs[0].IsNanite) throw new SelectionError("unsupported");
         if (dto.LODs[0].Vertices.Length == 0 || dto.LODs[0].Indices.Length == 0) throw new SelectionError("decode_failed");
         var data = new UsdMeshFormat().BuildStaticMesh("Geometry", "Geometry", options, dto).Single().Data;

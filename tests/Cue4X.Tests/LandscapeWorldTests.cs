@@ -1,0 +1,108 @@
+using Cue4X.Core;
+using CUE4Parse.FileProvider;
+using CUE4Parse.UE4.Assets.Exports.Actor;
+using CUE4Parse.UE4.Assets.Exports.Component;
+using CUE4Parse.UE4.Objects.Engine;
+using CUE4Parse.UE4.Objects.UObject;
+using CUE4Parse.UE4.Versions;
+using Xunit;
+
+namespace Cue4X.Tests;
+
+public partial class CliTests
+{
+    [Theory]
+    [InlineData("UE5_8", true)]
+    [InlineData("UE6_0", false)]
+    public async Task LandscapeWorld(string version, bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var config = directory.CreateSubdirectory("config").FullName;
+        try
+        {
+            var root = directory.CreateSubdirectory("data");
+            var profile = Path.Combine(directory.FullName, "demo.json");
+
+            File.WriteAllText(profile, $$"""{"game":"GAME_{{version}}","root":"data"}""");
+            var tagged = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+                "../../../../../external/CUE4Parse/CUE4Parse.Tests/Fixtures", version, "IoStore", "Tagged"));
+            foreach (var file in Directory.GetFiles(tagged, "global.u*").Concat(
+                Directory.GetFiles(Path.Combine(tagged, "Uncompressed"), "*.u*")))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+
+            async Task<System.Text.Json.JsonElement> Check(params string[] args)
+            {
+                var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+                Assert.True(result.Exit == 0, result.Stderr);
+                Assert.Empty(result.Stderr);
+                return JsonLine(result.Stdout).GetProperty("items");
+            }
+
+            var map = (await Check("search", "Landscape.umap")).EnumerateArray().Single();
+            var objects = (await Check("inspect", map.GetProperty("id").GetString()!)).EnumerateArray().ToArray();
+            string Id(string type) => objects.Single(o => o.GetProperty("type").GetString() == type).GetProperty("id").GetString()!;
+            var files = (await Check("export", Id("World"), "--format", "usda", "--output", "scene"))[0].GetProperty("artifacts");
+            Assert.Equal(2, files.GetArrayLength());
+            var scene = File.ReadAllText(files[0].GetProperty("path").GetString()!);
+            Assert.Equal(2, scene.Split("@./Landscape.mesh0.usda@").Length);
+            var conflict = await Run(independent
+                ? ["export", Id("World"), "--format", "usda", "--output", "scene", "--no-daemon"]
+                : ["export", Id("World"), "--format", "usda", "--output", "scene"], directory.FullName, config, profile);
+            Assert.Equal(4, conflict.Exit);
+            Assert.Empty(conflict.Stdout);
+            Assert.Equal("output_exists", JsonLine(conflict.Stderr).GetProperty("code").GetString());
+            var partial = await Run(independent
+                ? ["export", Id("World"), Id("LandscapeComponent"), "--format", "usda", "--output", "scene", "--no-daemon"]
+                : ["export", Id("World"), Id("LandscapeComponent"), "--format", "usda", "--output", "scene"], directory.FullName, config, profile);
+            Assert.Equal(6, partial.Exit);
+            Assert.Equal("partial", JsonLine(partial.Stderr).GetProperty("code").GetString());
+            var results = JsonLine(partial.Stdout).GetProperty("items");
+            Assert.Equal("output_exists", results[0].GetProperty("code").GetString());
+            Assert.True(results[1].GetProperty("written").GetBoolean());
+            var geometry = File.ReadAllLines(files[1].GetProperty("path").GetString()!);
+            var points = geometry.Single(line => line.Contains("points = "));
+            Assert.Equal(4096, points.Count(c => c == '('));
+            Assert.Contains("[(0, -0, 45), (1, -0, 58.53125)", points);
+            Assert.Contains("(0, -1,", points);
+            var indices = geometry.Single(line => line.Contains("faceVertexIndices = "));
+            Assert.StartsWith("[0, 65, 1, 0, 64, 65,", indices[indices.IndexOf('[', indices.IndexOf('='))..]);
+            Assert.Equal(63 * 63 * 6, indices.Split(',').Length);
+            var proxy = (await Check("export", Id("Landscape"), "--format", "usda", "--output", "proxy"))[0];
+            var standalone = File.ReadAllLines(proxy.GetProperty("path").GetString()!);
+            Assert.Contains(points, standalone);
+            Assert.Contains(indices, standalone);
+
+            // Change only decoded objects in a private provider. Both public maps have identity roots.
+            var versions = new VersionContainer(Enum.Parse<EGame>("GAME_" + version));
+            using var provider = new DefaultFileProvider(root, SearchOption.TopDirectoryOnly, versions);
+            provider.Initialize();
+            provider.Mount();
+            var package = provider.LoadPackage(provider.Files.Keys.Single(p => p.EndsWith("/Landscape.umap")));
+            int Slot(string type) => Array.FindIndex(objects, o => o.GetProperty("type").GetString() == type);
+            var world = Assert.IsType<UWorld>(package.GetExport(Slot("World")));
+            var actor = Assert.IsType<ALandscape>(package.GetExport(Slot("Landscape")));
+            var component = Assert.IsType<USceneComponent>(package.GetExport(Slot("SceneComponent")));
+            component.RelativeLocation = new(12, 34, 56);
+            component.RelativeScale3D = new(2, 3, 4);
+            component.RelativeRotation = new(0, 90, 0);
+            var output = Path.Combine(directory.FullName, "synthetic");
+            var path = Path.Combine(output, "Map.usda");
+            void Write() => SceneExport.Write(world, Id("World"), new ObjectDependency(null!, null!),
+                new LocalProfile(root.FullName, version, versions, null, null), path, output, false, [], default);
+            Write();
+            var transformed = File.ReadAllText(path);
+            Assert.Contains("(12, -34, 56)", transformed);
+            Assert.Contains("(2, 3, 4)", transformed);
+            Assert.Contains("-0.707", transformed);
+            Assert.Contains(points, File.ReadLines(Path.Combine(output, "Map.mesh0.usda")));
+            actor.LandscapeComponents[0] = new FPackageIndex(package, package.ExportMapLength + 1);
+            Assert.Equal("not_found", Assert.Throws<SelectionError>(Write).Message);
+            Assert.Equal(transformed, File.ReadAllText(path));
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+}
