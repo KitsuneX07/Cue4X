@@ -7,7 +7,13 @@ namespace Cue4X.Core;
 
 internal sealed class AwbBank : MediaBank
 {
-    internal AwbBank(GameFile file) : base(file)
+    internal AwbBank(GameFile file) : base(file) => Parse();
+
+    internal AwbBank(byte[] bytes) : base(bytes) => Parse();
+
+    internal int DirectorySize { get; private set; }
+
+    private void Parse()
     {
         Require(data.Length >= 16);
         if (!data.AsSpan(0, 4).SequenceEqual("AFS2"u8) || data[4] != 1 ||
@@ -20,6 +26,7 @@ internal sealed class AwbBank : MediaBank
         var alignment = Short(12);
         var table = 16 + (int)count * 2;
         var header = table + ((int)count + 1) * width;
+        DirectorySize = header;
         Require(header <= data.Length && alignment > 0 && (alignment & (alignment - 1)) == 0);
         uint Boundary(int index) => width == 2 ? Short(table + index * width) : Word(table + index * width);
 

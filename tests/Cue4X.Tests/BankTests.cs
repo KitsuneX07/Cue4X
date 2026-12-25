@@ -123,6 +123,40 @@ public partial class CliTests
                 Assert.Equal(112, reader.Waves[1].Offset);
                 Assert.Equal(other.Length, reader.Waves[1].Length);
             }
+            static byte[] Sheet(string field, byte[] content)
+            {
+                byte[] names = System.Text.Encoding.UTF8.GetBytes($"Header\0{field}\0");
+                var start = 45 + names.Length;
+                byte[] sheet = [
+                    .. "@UTF"u8, 0,0,0,0, 0,1,0,29, 0,0,0,37, 0,0,0,(byte)(start - 8),
+                    0,0,0,0, 0,1,0,8, 0,0,0,1, 0x5b,0,0,0,7,
+                    0,0,0,0, 0,0,0,(byte)content.Length, .. names, .. content
+                ];
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(sheet.AsSpan(4), sheet.Length - 8);
+                return sheet;
+            }
+            var embedded = Sheet("AwbFile", waves);
+            var streamed = Sheet("StreamAwbAfs2Header", waves[..32]);
+            Save("Memory.acb", embedded);
+            Save("Voices.acb", streamed);
+            Save("Absent.acb", streamed);
+            Save("Mismatch.acb", streamed);
+            Save("Mismatch.awb", [.. waves[..16], 9, .. waves[17..]]);
+            Save("Mixed.awb", waves);
+            Save("Mixed.acb", Sheet("StreamAwbAfs2Header", [.. waves[..32], .. waves[..32]]));
+            byte[] duplicate = [
+                .. streamed[..24], 0,2,0,16, 0,0,0,1, .. streamed[32..37], .. streamed[32..45], .. streamed[37..]
+            ];
+            duplicate[7] += 13;
+            duplicate[11] += 5;
+            duplicate[15] += 13;
+            duplicate[19] += 13;
+            Save("Duplicate.acb", duplicate);
+            Save("Empty.acb", Sheet("AwbFile", []));
+            Save("Short.acb", embedded[..^1]);
+            var invalid = embedded.ToArray();
+            invalid[40] = 1;
+            Save("Range.acb", invalid);
             Save("Voices.awb", waves);
             Save("Cut.awb", waves[..^1]);
             Save("Zero.awb", new byte[16]);
@@ -181,10 +215,39 @@ public partial class CliTests
                 Assert.Equal(i == 0 ? adx : other,
                     File.ReadAllBytes(tracks[i].GetProperty("path").GetString()!));
             }
-            foreach (var name in new[] { "Cut.awb", "Invalid.awb", "Zero.awb", "Unknown.awb" })
+            foreach (var name in new[] { "Memory.acb", "Voices.acb" })
+            {
+                var sheet = await Track(name);
+                var start = name == "Memory.acb" ? embedded.Length - waves.Length : 0;
+                var raw = await Check(0, null, "export", sheet, "--format", "raw", "--output", "whole");
+                Assert.Equal(start == 0 ? streamed : embedded, File.ReadAllBytes(raw[0].GetProperty("path").GetString()!));
+                var listing = await Check(0, null, "inspect", sheet);
+                var exports = (await Check(0, null, "export", sheet, "--format", "media", "--output", "tracks"))[0].GetProperty("artifacts");
+                Assert.Equal(2, listing.GetArrayLength());
+                Assert.Equal(2, exports.GetArrayLength());
+                for (var i = 0; i < 2; i++)
+                {
+                    var offset = start + (i == 0 ? 32 : 112);
+                    Assert.Equal(offset, listing[i].GetProperty("value").GetProperty("offset").GetInt32());
+                    Assert.Equal("7", listing[i].GetProperty("name").GetString());
+                    Assert.Equal(start == 0 ? voices : sheet, exports[i].GetProperty("owner").GetString());
+                    Assert.Equal("acb/adx", exports[i].GetProperty("source").GetString());
+                    Assert.Equal(i, exports[i].GetProperty("index").GetInt32());
+                    Assert.Equal(offset, exports[i].GetProperty("offset").GetInt32());
+                    Assert.Equal(68, exports[i].GetProperty("bytes").GetInt32());
+                    Assert.Equal(i == 0 ? adx : other, File.ReadAllBytes(exports[i].GetProperty("path").GetString()!));
+                }
+            }
+            var duplicateId = await Track("Duplicate.acb");
+            await Check(4, "ambiguous_source", "inspect", duplicateId);
+            await Check(4, "ambiguous_source", "export", duplicateId, "--format", "media", "--output", "failed");
+            var absent = await Track("Absent.acb");
+            await Check(3, "not_found", "inspect", absent);
+            await Check(3, "not_found", "export", absent, "--format", "media", "--output", "failed");
+            foreach (var name in new[] { "Mismatch.acb", "Mixed.acb", "Short.acb", "Range.acb", "Empty.acb", "Cut.awb", "Invalid.awb", "Zero.awb", "Unknown.awb" })
             {
                 var id = await Track(name);
-                var code = name is "Zero.awb" or "Unknown.awb" ? "unsupported" : "decode_failed";
+                var code = name is "Empty.acb" or "Zero.awb" or "Unknown.awb" ? "unsupported" : "decode_failed";
                 await Check(5, code, "inspect", id);
                 await Check(5, code, "export", id, "--format", "media", "--output", "failed");
             }
