@@ -15,10 +15,14 @@ public partial class CliTests
         var schema = JsonLine(await Success("schema", "export"));
         Assert.Contains("psa", schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
         Assert.Contains("AnimSequence", schema.GetProperty("description").GetString());
+        Assert.Contains("AnimMontage", schema.GetProperty("description").GetString());
+        Assert.Contains("AnimComposite", await Success("help", "export"));
         Assert.Contains("raw or UE-compressed tracks", await Success("help", "export"));
     }
 
     [Theory]
+    [InlineData(true, "Segments", "Rigs", "UE4_27")]
+    [InlineData(false, "Segments", "Rigs", "UE4_27")]
     [InlineData(true, "Motion", "Bones", "UE4_27")]
     [InlineData(false, "Motion", "Bones", "UE4_27")]
     [InlineData(true, "Packed", "Packed", "UE4_24")]
@@ -76,6 +80,55 @@ public partial class CliTests
             }
             var package = (await Check(0, null, "search", asset))[0].GetProperty("id").GetString()!;
             var objects = await Check(0, null, "inspect", package);
+            if (fixture == "Segments")
+            {
+                string Id(int slot) => objects[slot].GetProperty("id").GetString()!;
+                foreach (var format in new[] { "psa", "ueanim", "usda" })
+                {
+                    string[] options = ["--format", format, "--output", "out"];
+                    await Check(5, "decode_failed", ["export", Id(5), .. options]);
+                    Assert.Empty(Directory.GetFiles(directory.FullName, $"Lost*.{format}", SearchOption.AllDirectories));
+                    if (format == "usda") await Check(5, "unsupported", ["export", Id(7), .. options]);
+                    foreach (var slot in new[] { 3, 4, 6 })
+                    {
+                        var name = objects[slot].GetProperty("name").GetString()!;
+                        var item = (await Check(0, null, ["export", Id(slot), .. options]))[0];
+                        Assert.Equal(Id(slot), item.GetProperty("id").GetString());
+                        var path = item.GetProperty("path").GetString()!;
+                        Assert.Equal($"{name}.{format}", Path.GetFileName(path));
+                        if (format == "usda")
+                        {
+                            var stage = File.ReadAllText(path).Replace("-0", "0");
+                            Assert.Contains("endTimeCode = 5", stage);
+                            Assert.Contains("uniform token[] joints = [\"root\", \"root/tip\"]", stage);
+                            var samples = stage.Split("float3[] translations.timeSamples = {")[1].Split('}')[0];
+                            for (var frame = 0; frame < 6; frame++)
+                            {
+                                var x = frame % 3 * 5 + (frame >= 3 && slot != 4 ? 20 : 0);
+                                var pair = samples.Split($"{frame}: [")[1].Split(']')[0].Split("), (");
+                                Assert.Equal(x, float.Parse(pair[0].TrimStart('(').Split(',')[0], System.Globalization.CultureInfo.InvariantCulture), 4);
+                                Assert.Equal(100 + x, float.Parse(pair[1].Split(',')[0], System.Globalization.CultureInfo.InvariantCulture), 4);
+                            }
+                            continue;
+                        }
+                        var files = item.GetProperty("artifacts");
+                        Assert.Equal(2, files.GetArrayLength());
+                        Assert.Equal(path, files[0].GetProperty("path").GetString());
+                        Assert.Equal(0, files[0].GetProperty("index").GetInt32());
+                        Assert.Equal(1, files[1].GetProperty("index").GetInt32());
+                        Assert.Equal("sequence", files[1].GetProperty("role").GetString());
+                        var second = files[1].GetProperty("path").GetString()!;
+                        Assert.Equal($"{name}_SEQ1.{format}", Path.GetFileName(second));
+                        Assert.Equal(new FileInfo(second).Length, files[1].GetProperty("bytes").GetInt64());
+                        VerifyMotion(File.ReadAllBytes(path), format, asset, "Move");
+                        VerifyMotion(File.ReadAllBytes(second), format, asset, "Step", slot == 4 ? 0 : 20);
+                        File.Delete(path);
+                        await Check(4, "output_exists", ["export", Id(slot), .. options]);
+                        Assert.False(File.Exists(path));
+                    }
+                }
+                return;
+            }
             foreach (var format in new[] { "pskx", "uemodel", "psa", "ueanim", "usda" })
             {
                 var slot = format is "psa" or "ueanim" or "usda" ? 1 : 0;
@@ -108,7 +161,7 @@ public partial class CliTests
         finally { directory.Delete(true); }
     }
 
-    private static void VerifyMotion(byte[] data, string format, string asset, string clip)
+    private static void VerifyMotion(byte[] data, string format, string asset, string clip, int offsetX = 0)
     {
         if (format == "usda")
         {
@@ -156,8 +209,8 @@ public partial class CliTests
             Assert.Equal(3f, Float(keys - 48));
             for (var frame = 0; frame < 3; frame++)
             {
-                Assert.Equal(5f * frame, Float(keys + frame * 64));
-                Assert.Equal(100f + 5 * frame, Float(keys + frame * 64 + 32));
+                Assert.Equal(offsetX + 5f * frame, Float(keys + frame * 64));
+                Assert.Equal(100f + offsetX + 5 * frame, Float(keys + frame * 64 + 32));
             }
             return;
         }
@@ -182,9 +235,9 @@ public partial class CliTests
         Assert.Equal(3, Int(positions));
         for (var frame = 0; frame < 3; frame++)
         {
-            Assert.Equal(5f * frame, Float(root + 8 + frame * 16));
+            Assert.Equal(offsetX + 5f * frame, Float(root + 8 + frame * 16));
             Assert.Equal(frame, Int(positions + 4 + frame * 16));
-            Assert.Equal(100f + 5 * frame, Float(positions + 8 + frame * 16));
+            Assert.Equal(100f + offsetX + 5 * frame, Float(positions + 8 + frame * 16));
         }
     }
 }
