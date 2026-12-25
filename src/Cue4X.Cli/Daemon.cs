@@ -330,7 +330,7 @@ internal static class Daemon
             catch (Exception) { return new Reply(true, Jobs: new(Error: "mount_failed")); }
         }
         if (request.Action == "submit" && request.Filter is { Offset: >= 0, Size: >= 1 and <= 100 } filter &&
-            request.Fields is { Length: >= 1 } fields && fields.All(f => f is "id" or "path" or "kind"))
+            request.Fields is { Length: >= 1 } fields && fields.All(field => Search.SelectableFields.Contains(field)))
         {
             return new Reply(true, Jobs: jobs.Submit((token, progress) =>
                 background.Use(ReadProfile(request), (mount, index) =>

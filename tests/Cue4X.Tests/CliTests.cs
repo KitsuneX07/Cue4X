@@ -53,6 +53,36 @@ public sealed class CliTests(CliHost host) : CliTestBase(host)
         }
     }
 
+    [Fact]
+    public async Task SchemaReportsSelectableFieldsWithoutMount()
+    {
+        static string[] Names(string json) => JsonLine(json).GetProperty("fields").EnumerateArray()
+            .Select(value => value.GetString()!).ToArray();
+
+        Assert.Equal(["id", "path", "kind"], Names(await Success("schema", "search")));
+        Assert.Equal(["id", "slot", "name", "type", "at", "count", "value", "truncated"], Names(await Success("schema", "inspect")));
+        Assert.Equal(["id", "path"], Names(await Success("schema", "refs")));
+        Assert.Empty(Names(await Success("schema", "export")));
+        Assert.Empty(Names(await Success("schema", "preview")));
+        Assert.Empty(Names(await Success("schema", "info")));
+    }
+
+    [Fact]
+    public async Task FieldSelectionMatchesSchemaBeforeMount()
+    {
+        const string version = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        var package = $"pkg:{version}:Fixture/Content/Test.uasset";
+        var obj = $"obj:{version}:Fixture/Content/Test.uasset#0";
+        await Failure(2, "invalid_field", "search", "--fields", "type");
+        await Failure(2, "invalid_field", "inspect", package, "--fields", "path");
+        await Failure(2, "invalid_field", "inspect", obj, "--fields", "id");
+        await Failure(2, "invalid_field", "refs", package, "--fields", "kind");
+        await Failure(5, "profile_required", "search", "--fields", "id,path,kind");
+        await Failure(5, "profile_required", "inspect", package, "--fields", "id,slot,name,type");
+        await Failure(5, "profile_required", "inspect", obj, "--fields", "at,name,type,count,value,truncated");
+        await Failure(5, "profile_required", "refs", package, "--fields", "id,path");
+    }
+
     [Theory]
     [InlineData("wUtHeRiNg", "GAME_WutheringWaves", "GAME_UE4_26", true)]
     [InlineData("UE5_9", "GAME_UE5_9", "GAME_UE5_9", false)]

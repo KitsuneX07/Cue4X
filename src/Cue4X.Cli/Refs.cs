@@ -6,11 +6,13 @@ namespace Cue4X.Cli;
 
 internal static class Refs
 {
+    internal static readonly string[] SelectableFields = ["id", "path"];
+
     public static Command Create()
     {
         var target = new Argument<string>("id") { Description = "IoStore package ID from search." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
-        var fields = new Option<string>("--fields") { Description = "Comma-separated id,path. Always retains id." };
+        var fields = new Option<string>("--fields") { Description = $"Comma-separated {string.Join(',', SelectableFields)}. Always retains id." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
         var command = new CliCommand("refs", "List direct incoming package imports from IoStore headers. Excludes soft references and property scans.",
@@ -24,7 +26,8 @@ internal static class Refs
             Cost = "Mount and scan effective package imports in IoStore headers.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
                 "ambiguous_source", "profile_required", "mount_failed", "unsupported", "daemon_unavailable", "partial"],
-            Recovery = "Search again for current IDs. Check archive access and IoStore headers."
+            Recovery = "Search again for current IDs. Check archive access and IoStore headers.",
+            Fields = SelectableFields
         };
         command.Add(independent);
         command.Add(target);
@@ -41,11 +44,10 @@ internal static class Refs
             {
                 var id = ResourceId.Parse(p.GetValue(target)!);
                 if (!id.IsPackage || id.Slot != null) throw new SelectionError("invalid_argument");
-                string[] allowed = ["id", "path"];
-                var projection = p.GetValue(fields)?.Split(',').Distinct().ToArray() ?? allowed;
+                var projection = p.GetValue(fields)?.Split(',').Distinct().ToArray() ?? SelectableFields;
                 foreach (var field in projection)
-                    if (!allowed.Contains(field))
-                        return Output.Error(Exit.InvalidRequest, "invalid_field", "Unknown refs field.", string.Join(",", allowed), field);
+                    if (!SelectableFields.Contains(field))
+                        return Output.Error(Exit.InvalidRequest, "invalid_field", "Unknown refs field.", string.Join(",", SelectableFields), field);
 
                 var key = JsonSerializer.Serialize(new { target = id.ToString(), projection });
                 if (token != null && !ResourceId.ValidVersion(token.Split('.')[0])) return Paging.InvalidCursor();

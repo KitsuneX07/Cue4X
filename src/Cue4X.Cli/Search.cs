@@ -7,6 +7,8 @@ namespace Cue4X.Cli;
 
 internal static class Search
 {
+    internal static readonly string[] SelectableFields = ["id", "path", "kind"];
+
     internal sealed record Row(string? Id, string Path, string Kind, string? Type = null, string? At = null, long? Count = null, long? Bytes = null);
     internal sealed record Page(Row[] Rows, int Conflicts, string? FirstConflict, ScanCoverage? Scan = null);
 
@@ -44,7 +46,7 @@ internal static class Search
         var children = new Option<bool>("--children") { Description = "Only direct children of --under or the root." };
         var ext = new Option<string>("--ext") { Description = "Final file extension, e.g. uasset." };
         var mode = new Option<string>("--match") { Description = "literal (default), glob (* and ? on full path) or regex (non-backtracking)." };
-        var fields = new Option<string>("--fields") { Description = "Comma-separated id,path,kind. Retains resource IDs and directory paths." };
+        var fields = new Option<string>("--fields") { Description = $"Comma-separated {string.Join(',', SelectableFields)}. Retains resource IDs and directory paths." };
         var scan = new Option<string>("--scan") { Description = "exports reads class metadata, properties decodes top-level tags. Requires text or --under. Up to 100 packages." };
         var objectType = new Option<string>("--type") { Description = "Exact export class with --scan." };
         var property = new Option<string>("--property") { Description = "Exact top-level name with --scan properties. Each occurrence retains at." };
@@ -64,7 +66,8 @@ internal static class Search
             Cost = "Index only by default. --scan reads up to 100 packages and 10000 exports per page. Properties decodes objects.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "profile_required",
                 "io_error", "mount_failed", "daemon_unavailable", "ambiguous_source", "partial", "queue_full", "internal"],
-            Recovery = "Retry queue_full later. Check filters and profile, restart paging after inventory changes."
+            Recovery = "Retry queue_full later. Check filters and profile, restart paging after inventory changes.",
+            Fields = SelectableFields
         };
         command.Add(scan);
         command.Add(objectType);
@@ -87,11 +90,11 @@ internal static class Search
         {
             if (p.GetValue(background) && p.GetValue(independent))
                 return Output.Invalid("--async requires the daemon. Omit --no-daemon.");
-            var projection = p.GetValue(fields)?.Split(',') ?? ["id", "path", "kind"];
+            var projection = p.GetValue(fields)?.Split(',') ?? SelectableFields;
             foreach (var field in projection)
-                if (field is not ("id" or "path" or "kind"))
+                if (!SelectableFields.Contains(field))
                     return Output.Error(Exit.InvalidRequest, "invalid_field", "Unknown search field.",
-                        "Choose id, path or kind.", field);
+                        $"Choose {string.Join(", ", SelectableFields[..^1])} or {SelectableFields[^1]}.", field);
 
             var query = p.GetValue(text) ?? "";
             var directory = p.GetValue(under) ?? "";

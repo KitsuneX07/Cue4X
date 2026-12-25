@@ -6,12 +6,16 @@ namespace Cue4X.Cli;
 
 internal static class Inspect
 {
+    internal static readonly string[] PackageFields = ["id", "slot", "name", "type"];
+    internal static readonly string[] ItemFields = ["at", "name", "type", "count", "value", "truncated"];
+    internal static readonly string[] SelectableFields = [.. PackageFields, .. ItemFields.Where(field => !PackageFields.Contains(field))];
+
     public static Command Create()
     {
         var target = new Argument<string>("id") { Description = "Standalone file ID or package ID from search or object ID from a package page." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
         var at = new Option<string>("--at") { Description = "Object or file child ordinals, e.g. /1/0. Copy at from a row." };
-        var fields = new Option<string>("--fields") { Description = "Comma-separated name,type and package id,slot or object/file at,value,count,truncated. Retains id or at." };
+        var fields = new Option<string>("--fields") { Description = $"Comma-separated {string.Join(',', PackageFields)} for package rows or {string.Join(',', ItemFields)} for object/file rows. Retains id or at." };
         var offset = new Option<int?>("--offset") { Description = "Selected string start in Unicode scalars (default 0)." };
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
@@ -29,7 +33,8 @@ internal static class Inspect
             Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. Text decoding is strict UTF-8 or BOM-marked UTF-16, rejects NUL bytes and never executes code or resolves links. Plain Lua source is inert text; compiled Lua bytecode is not decoded. Shader and pipeline-cache readers expose metadata only and never decode shader code.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
                 "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
-            Recovery = "Search again after data changes. Check mappings and payloads if decoding fails."
+            Recovery = "Search again after data changes. Check mappings and payloads if decoding fails.",
+            Fields = SelectableFields
         };
         command.Add(independent);
         command.Add(target);
@@ -69,7 +74,7 @@ internal static class Inspect
                         path.Add(ordinal);
                     }
                 }
-                string[] allowed = package ? ["id", "slot", "name", "type"] : ["at", "name", "type", "count", "value", "truncated"];
+                var allowed = package ? PackageFields : ItemFields;
                 var projection = p.GetValue(fields)?.Split(',').Distinct().ToArray() ?? allowed;
                 foreach (var field in projection)
                     if (!allowed.Contains(field))
@@ -143,7 +148,7 @@ internal static class Inspect
                 if (Incoming)
                 {
                     if (!id.IsPackage || id.Slot != null || Path.Length != 0 || Start != null || Length != null ||
-                        Fields.Any(field => field is not ("id" or "path"))) return new(Error: "invalid_argument");
+                        Fields.Any(field => !Refs.SelectableFields.Contains(field))) return new(Error: "invalid_argument");
                     var imports = PackageImports.Incoming(index(), Target);
                     if (Position > 0 && Position >= imports.Matches.Count) return new(Error: "invalid_cursor");
                     var rows = imports.Matches.Skip(Position).Take(Size).Select(source =>
