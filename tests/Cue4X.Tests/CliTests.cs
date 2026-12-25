@@ -37,7 +37,7 @@ public partial class CliTests
         var commands = index.GetProperty("commands").Deserialize<string[]>()!;
         Assert.Contains("schema", commands);
         Assert.Contains("games search", commands);
-        Assert.DoesNotContain("export", commands);
+        Assert.Contains("export", commands);
         foreach (var name in commands)
         {
             var path = name.Split(' ');
@@ -46,12 +46,11 @@ public partial class CliTests
             var help = await Success(["help", ..path]);
             var example = detail.GetProperty("example").GetString()!;
             Assert.Contains(example, help);
-            if (name.StartsWith("jobs ", StringComparison.Ordinal) || name is "info" or "search" or "inspect" || name.StartsWith("daemon ", StringComparison.Ordinal) || name.StartsWith("profile ", StringComparison.Ordinal))
+            if (name.StartsWith("jobs ", StringComparison.Ordinal) || name is "info" or "search" or "inspect" or "export" || name.StartsWith("daemon ", StringComparison.Ordinal) || name.StartsWith("profile ", StringComparison.Ordinal))
                 Assert.StartsWith($"cue4x {name}", example);
             else
                 await Success(example.Split(' ')[1..]);
         }
-        await Failure(2, "invalid_argument", "schema", "export");
     }
 
     [Theory]

@@ -45,7 +45,7 @@ cue4x export 'obj:7c91:Demo/Content/UI/T_Shield.uasset#0' --format png --output 
 ```
 
 ```json
-{"items":[{"id":"obj:7c91:Demo/Content/UI/T_Shield.uasset#0","written":true,"path":"out/T_Shield.png","bytes":18342}]}
+{"items":[{"id":"obj:7c91:Demo/Content/UI/T_Shield.uasset#0","written":true,"path":"C:/out/T_Shield.png","bytes":18342}]}
 ```
 
 Each ID is a complete argument. An agent with an object ID can export it immediately. No prerequisite `info` call, active selection, or implicit choice of the first object is required.
@@ -167,10 +167,14 @@ For example, `search Shield --fields type` exits 2 with empty stdout and this di
 2. Handle decoding, existing files and I/O per item. Stage each file locally and publish it atomically. Existing files require `--overwrite`. Report paths and byte counts only after publication. A successful write confirms bytes on disk, not visual correctness.
 3. For a mixed batch, exit 6 and return one row per input. Retry only failed rows after addressing their errors. If every item fails, return the first failure's exit class with per-item diagnostics on stderr. A lost receipt requires checking destinations before retrying.
 
+For PNG, use the first available mip of a Texture2D. The caller resolves the directory before contacting the daemon. Keep it outside the game root and use ordinary directories without links or Windows short names. The object name becomes the filename stem. Unsafe names and case-insensitive collisions invalidate the request. Export same-named slots in separate directories.
+
+The single-file receipt uses an absolute path and a byte count. Future multi-file formats must add an ordered `artifacts` array of `{role,path,bytes}` entries per successful item, with the primary file first. Keep item-level `path` and `bytes` equal to the primary entry. Check the command schema before requesting a format.
+
 In this mixed batch the first line goes to stdout and the second to stderr.
 
 ```jsonl
-{"partial":true,"items":[{"id":"obj:7c91:Demo/Content/UI/T_Shield.uasset#0","written":true,"path":"out/T_Shield.png","bytes":18342},{"id":"obj:7c91:Demo/Content/UI/T_Shield.uasset#1","written":false,"code":"output_exists"}]}
+{"partial":true,"items":[{"id":"obj:7c91:Demo/Content/UI/T_Shield.uasset#0","written":true,"path":"C:/out/T_Shield.png","bytes":18342},{"id":"obj:7c91:Demo/Content/UI/Thumbnail.uasset#0","written":false,"code":"output_exists"}]}
 {"code":"partial","message":"One destination already exists.","hint":"Retry only the failed object in a new output directory."}
 ```
 
