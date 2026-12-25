@@ -371,7 +371,26 @@ Path(__file__).with_name('documents').mkdir(exist_ok=True)
 meta = pack('<4IB', 0xA14CEE4F, 0x83554868, 0xBD464C6C, 0x7C50DA70, 2)
 resource = pack('<4IB', 0x7574140E, 0xFC034A67, 0x9D90154A, 0x1B7F37C3, 3)
 entries = ints(1, 1, 0) + string('Menu') + ints(1, 0) + string('Play') + ints(73, 0)
+# Registry v6 with a trailing name table and one self-referencing node.
+names = ['None', '/Game', 'Texture2D', '/Game/Star', 'Star', 'Color']
+table = ints(len(names)) + b''.join(string(name) + bytes(4) for name in names)
+asset = ints(4, 0, 1, 0, 2, 0, 3, 0, 4, 0, 1, 5, 0) + string('Blue') + ints(0, 0)
+node = bytes([1]) + ints(3, 0, 1, 0, 0, 0, 0, 1, 0, 0)
+body = ints(1) + asset + ints(1) + node + ints(0)
+header = pack('<4Iiq', 0x717F9EE7, 0xE9B0493A, 0x88B39132, 0x1B388107, 6, 28 + len(body))
+registry = header + body + table
+
+# Ten known branches, one populated in-memory section.
+section = string('Display') + ints(1) + string('Mode') + string('Night') + ints(0)
+branch = ints(0, 1) + section + bytes(24 + 8 + 56) + string('Engine') + ints(0)
+config = ints(0) + branch + bytes(104 * 9) + ints(0, 1) + bytes(1) + string('Win64') + bytes(12)
 pak('documents/Pages.pak', {
+    'SampleAssetRegistry.bin': registry,
+    'FutureAssetRegistry.bin': header[:16] + ints(99),
+    'ShortAssetRegistry.bin': registry[:32],
+    'Other.bin': registry,
+    'SampleBinaryConfig.ini': config,
+    'BrokenBinaryConfig.ini': config[:8],
     'Guide.ini': ('界' * 300 + '🚀end').encode(),
     'Sheet.csv': 'a,b'.encode('utf-16'),
     'Plain.yaml': b'a: null',

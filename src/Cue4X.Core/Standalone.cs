@@ -1,6 +1,10 @@
 using System.Text;
 using System.Text.Json;
 using CUE4Parse.FileProvider.Objects;
+using CUE4Parse.UE4.AssetRegistry;
+using CUE4Parse.UE4.BinaryConfig;
+using CUE4Parse.UE4.BinaryConfig.Objects;
+using CUE4Parse.UE4.Versions;
 using CUE4Parse.UE4.Localization;
 using CUE4Parse.UE4.Readers;
 
@@ -10,9 +14,13 @@ internal static class Standalone
 {
     private const int MaxBytes = 8 * 1024 * 1024;
 
+    private static bool BinaryConfig(GameFile file) =>
+        file.Extension.Equals("ini", StringComparison.OrdinalIgnoreCase) &&
+        file.Name.Contains("BinaryConfig", StringComparison.OrdinalIgnoreCase);
+
     public static Inspection Open(GameFile file)
     {
-        if (file.Extension.ToLowerInvariant() is "txt" or "ini" or "csv" or "yaml" or "yml" or "xml")
+        if (!BinaryConfig(file) && file.Extension.ToLowerInvariant() is "txt" or "ini" or "csv" or "yaml" or "yml" or "xml")
             return new("", null, "text", Text(Read(file)));
         using var document = Parse(file);
         return Describe(document.RootElement.Clone(), "", null);
@@ -66,16 +74,59 @@ internal static class Standalone
         return JsonSerializer.SerializeToUtf8Bytes(document.RootElement);
     }
 
+    private static JsonDocument Registry(FArchive reader)
+    {
+        var registry = new FAssetRegistryState(reader);
+        return JsonSerializer.SerializeToDocument(new
+        {
+            version = (int)FAssetRegistryVersionType.AddedCookedMD5Hash,
+            assets = registry.PreallocatedAssetDataBuffers.Select(asset => new
+            {
+                packageName = asset.PackageName.Text, packagePath = asset.PackagePath.Text,
+                assetName = asset.AssetName.Text, assetClass = asset.AssetClass.Text,
+                tags = asset.TagsAndValues.ToDictionary(pair => pair.Key.Text, pair => pair.Value),
+                chunkIds = asset.ChunkIDs, packageFlags = (uint)asset.PackageFlags
+            }),
+            dependencies = registry.PreallocatedDependsNodeDataBuffers.Select(node => new
+            {
+                packageName = node.Identifier!.PackageName.Text,
+                primaryAssetType = node.Identifier.PrimaryAssetType.Text,
+                objectName = node.Identifier.ObjectName.Text, valueName = node.Identifier.ValueName.Text,
+                packages = node.PackageDependencies, names = node.NameDependencies,
+                manage = node.ManageDependencies, referencers = node.Referencers
+            }),
+            packages = registry.PreallocatedPackageDataBuffers.Select(package => new
+            {
+                packageName = package.PackageName.Text, diskSize = package.DiskSize,
+                guid = package.PackageGuid.ToString(), cookedHash = package.CookedHash?.Hash is { } hash ? Convert.ToHexString(hash) : null
+            })
+        });
+    }
+
     private static JsonDocument Parse(GameFile file)
     {
         var extension = file.Extension.ToLowerInvariant();
+        if (BinaryConfig(file) || (extension == "bin" && file.Name.Contains("AssetRegistry", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (file.Size is < 0 or > MaxBytes) throw new SelectionError("unsupported");
+            using var source = file.CreateReader();
+            if (source.Game != EGame.GAME_UE4_27) throw new SelectionError("unsupported");
+            var bytes = source.ReadBytes(checked((int)file.Size));
+            using var reader = new FByteArchive(file.Name, bytes, source.Versions);
+            Validate(bytes, extension);
+            if (extension == "bin") return Registry(reader);
+            var cache = new FConfigCacheIni(reader);
+            if (reader.Length - reader.Position is not (0 or 4) || !Enum.IsDefined(cache.Type))
+                throw new InvalidDataException();
+            return JsonDocument.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(cache));
+        }
         if (extension is not ("json" or "locres" or "locmeta")) throw new SelectionError("unsupported");
         var data = Read(file);
         if (extension == "json")
             return JsonDocument.Parse(Text(data));
 
         var metadata = extension == "locmeta";
-        Validate(data, metadata);
+        Validate(data, extension);
         using var archive = new FByteArchive("localization", data);
         if (metadata)
         {
@@ -99,7 +150,7 @@ internal static class Standalone
     }
 
     // Check lengths, dictionary capacities and lookup indices before the native-style archive reads.
-    private static void Validate(byte[] data, bool metadata)
+    private static void Validate(byte[] data, string extension)
     {
         using var reader = new BinaryReader(new MemoryStream(data));
         var stream = reader.BaseStream;
@@ -120,6 +171,139 @@ internal static class Standalone
                 throw new InvalidDataException();
         }
 
+        if (extension == "bin")
+        {
+            if (data.Length < 20) throw new InvalidDataException();
+            using var archive = new FByteArchive("registry", data);
+            FAssetRegistryVersion.TrySerializeVersion(archive, out var format);
+            if (format != FAssetRegistryVersionType.AddedCookedMD5Hash)
+                throw new SelectionError("unsupported");
+            stream.Position = 20;
+            var offset = reader.ReadInt64();
+            if (offset < 40 || offset > data.Length - 4) throw new InvalidDataException();
+            stream.Position = offset;
+            var names = Count();
+            var sizes = new long[names];
+            for (var i = 0; i < names; i++)
+            {
+                var start = stream.Position;
+                FString();
+                sizes[i] = stream.Position - start;
+                reader.ReadUInt32();
+            }
+            if (stream.Position != data.Length) throw new InvalidDataException();
+            stream.Position = 28;
+            long expandedNames = 0;
+            void Name()
+            {
+                var index = reader.ReadInt32();
+                if ((uint)index >= names || reader.ReadInt32() < 0) throw new InvalidDataException();
+                expandedNames += sizes[index];
+                if (expandedNames > MaxBytes) throw new SelectionError("unsupported");
+            }
+            var assets = Count();
+            for (var i = 0; i < assets; i++)
+            {
+                for (var k = 0; k < 5; k++) Name();
+                var tags = Count();
+                for (var k = 0; k < tags; k++)
+                {
+                    Name();
+                    FString();
+                }
+                var chunks = Count();
+                stream.Position += chunks * 4L + 4;
+            }
+            var nodes = Count();
+            for (var i = 0; i < nodes; i++)
+            {
+                var mask = reader.ReadByte();
+                if (mask > 15) throw new InvalidDataException();
+                for (var bit = 1; bit <= 8; bit *= 2)
+                    if ((mask & bit) != 0) Name();
+                var edges = 0;
+                for (var k = 0; k < 6; k++) edges += Count();
+                for (var k = 0; k < edges; k++)
+                    if ((uint)reader.ReadInt32() >= nodes) throw new InvalidDataException();
+            }
+            var packages = Count();
+            for (var i = 0; i < packages; i++)
+            {
+                Name();
+                stream.Position += 24;
+                if (reader.ReadInt32() != 0) stream.Position += 16;
+            }
+            if (stream.Position != offset) throw new InvalidDataException();
+            return;
+        }
+        if (extension == "ini")
+        {
+            void Pairs()
+            {
+                var pairs = Count();
+                for (var i = 0; i < pairs; i++)
+                {
+                    FString();
+                    FString();
+                }
+            }
+            void FileMap()
+            {
+                var sections = Count();
+                for (var i = 0; i < sections; i++)
+                {
+                    FString();
+                    Pairs();
+                    Pairs();
+                }
+                stream.Position += 12;
+                FString();
+                FString();
+                var objects = Count();
+                for (var i = 0; i < objects; i++)
+                {
+                    FString();
+                    Pairs();
+                }
+            }
+            // FConfigCacheIni stores other branches first, then one branch per known INI.
+            var other = Count();
+            for (var i = 0; i < other + (int)EKnownIniFile.NumKnownFiles; i++)
+            {
+                if (i < other) FString();
+                reader.ReadInt32();
+                FileMap();
+                var layers = Count();
+                for (var k = 0; k < layers; k++)
+                {
+                    reader.ReadInt32();
+                    FString();
+                }
+                reader.ReadInt32();
+                FileMap();
+                FileMap();
+                FString();
+                FString();
+            }
+            stream.Position += 9; // Two serialized booleans and EConfigCacheType.
+            FString();
+            var plugins = Count();
+            void Strings()
+            {
+                var strings = Count();
+                for (var i = 0; i < strings; i++) FString();
+            }
+            for (var i = 0; i < plugins; i++)
+            {
+                FString();
+                Strings();
+            }
+            if (reader.ReadInt32() != 0) Strings();
+            if (stream.Length - stream.Position is not (0 or 4)) throw new InvalidDataException();
+            return;
+        }
+
+        var metadata = extension == "locmeta";
         var magic = metadata ? "4FEE4CA1684855836C4C46BD70DA507C" : "0E147475674A03FC4A15909DC3377F1B";
         var header = reader.ReadBytes(16).AsSpan().SequenceEqual(Convert.FromHexString(magic));
         if (!header) stream.Position = 0;

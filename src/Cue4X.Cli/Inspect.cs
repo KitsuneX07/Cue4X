@@ -16,7 +16,7 @@ internal static class Inspect
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
-        var command = new CliCommand("inspect", "List package exports or inspect one level of an object or standalone file (bnk, pck, txt, ini, csv, yaml, yml, xml, json, locres, locmeta).",
+        var command = new CliCommand("inspect", "List package exports or inspect one level of an object or standalone file (bnk, pck, txt, ini, csv, yaml, yml, xml, json, locres, locmeta, AssetRegistry.bin v6, BinaryConfig.ini).",
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
