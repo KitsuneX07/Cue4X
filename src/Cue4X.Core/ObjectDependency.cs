@@ -8,11 +8,11 @@ namespace Cue4X.Core;
 internal sealed class ObjectDependency(GameMount mount, ResourceIndex index)
 {
     private readonly Dictionary<IoStoreReader, Dictionary<FPackageId, FFilePackageStoreEntry>> headers = new();
-    private readonly Lazy<ILookup<FPackageId, string>> materialPackages = new(() =>
+    private readonly Lazy<ILookup<FPackageId, string>> packagesById = new(() =>
         mount.Provider.Files.Values.OfType<FIoStoreEntry>().Where(file => file.IsPackageData)
             .ToLookup(file => file.ChunkId.AsPackageId(), file => file.Path));
 
-    internal (string Id, IPackage Package, int Slot) ResolveMaterial(FPackageIndex pointer, string source)
+    internal (string Id, IPackage Package, int Slot) ResolveAsset(FPackageIndex pointer, string source)
     {
         if (!pointer.IsImport || pointer.Owner is not IoPackage io) return Resolve(pointer, source);
         var import = io.ImportMap[-pointer.Index - 1];
@@ -28,7 +28,7 @@ internal sealed class ObjectDependency(GameMount mount, ResourceIndex index)
             throw new SelectionError("not_found");
 
         var packageId = store.ImportedPackages[reference.ImportedPackageIndex];
-        var targets = materialPackages.Value[packageId].Distinct(mount.Provider.PathComparer).Take(2).ToArray();
+        var targets = packagesById.Value[packageId].Distinct(mount.Provider.PathComparer).Take(2).ToArray();
         if (targets.Length == 0) throw new SelectionError("not_found");
         if (targets.Length > 1) throw new SelectionError("ambiguous_source");
         var resource = new ResourceId(index.Version, targets[0], true);

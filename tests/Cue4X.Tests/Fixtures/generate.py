@@ -20,6 +20,7 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
 
     if kind == 'Texture2D' and asset == 'Tiles':
         names.extend(['PaperSprite', 'PaperFlipbook', 'A', 'B', 'Loop', 'MissingSheet', 'Blank', 'BadRate', 'BadSize',
+                      'Region',
                       'BakedSourceTexture', 'ObjectProperty', 'BakedSourceUV', 'BakedSourceDimension', 'StructProperty',
                       'Vector2D', 'FramesPerSecond', 'FloatProperty', 'KeyFrames', 'ArrayProperty',
                       'PaperFlipbookKeyFrame', 'Sprite', 'FrameRun'])
@@ -142,10 +143,12 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
         elif asset == 'Tiles' and red < 10:
             def field(key, tag, data, extra=b''):
                 return name(key) + name(tag) + ints(len(data), 0) + extra + bytes(1) + data
-            if red in (1, 2, 4, 7):
+            if red in (1, 2, 4, 7, 8):
                 obj = field('BakedSourceTexture', 'ObjectProperty', ints(0 if red == 4 else 1))
-                obj += field('BakedSourceUV', 'StructProperty', pack('<ff', red, 1), name('Vector2D') + bytes(16))
-                obj += field('BakedSourceDimension', 'StructProperty', pack('<ff', 0 if red == 7 else 1, 2), name('Vector2D') + bytes(16))
+                uv = (0, 1) if red == 8 else (red, 1)
+                dimension = (4, 3) if red == 8 else (0 if red == 7 else 1, 2)
+                obj += field('BakedSourceUV', 'StructProperty', pack('<ff', *uv), name('Vector2D') + bytes(16))
+                obj += field('BakedSourceDimension', 'StructProperty', pack('<ff', *dimension), name('Vector2D') + bytes(16))
             else:
                 obj = field('FramesPerSecond', 'FloatProperty', pack('<f', 0 if red == 6 else 10))
                 rows = b''.join(field('Sprite', 'ObjectProperty', ints(sprite)) +
@@ -354,8 +357,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             cls = {6: -3, 10: -5}.get(red, -4)
             exports += ints(cls, 0, 0, 0) + name(label) + ints(3)
         elif asset == 'Tiles' and red < 10:
-            label = ['', 'A', 'B', 'Loop', 'MissingSheet', 'Blank', 'BadRate', 'BadSize'][red]
-            exports += ints(-3 if red in (1, 2, 4, 7) else -4, 0, 0, 0) + name(label) + ints(3)
+            label = ['', 'A', 'B', 'Loop', 'MissingSheet', 'Blank', 'BadRate', 'BadSize', 'Region'][red]
+            exports += ints(-3 if red in (1, 2, 4, 7, 8) else -4, 0, 0, 0) + name(label) + ints(3)
         else:
             exports += ints(-3 if sequence else -2, 0, 0, 0) + name(['', 'Move', 'Missing', 'NoCodec', 'Stride', 'Broken'][red] if sequence else label) + ints(3)
         exports += pack('<qq', len(obj), offset)
@@ -401,7 +404,7 @@ pak('meshes/Groom.pak', package('Lock', [2], kind='GroomAsset') |
 
 Path(__file__).with_name('textures').mkdir(exist_ok=True)
 Path(__file__).with_name('paper').mkdir(exist_ok=True)
-pak('paper/Tiles.pak', package('Tiles', [100, 1, 2, 3, 4, 5, 6, 7], 4, 4))
+pak('paper/Tiles.pak', package('Tiles', [100, 1, 2, 3, 4, 5, 6, 7, 8], 4, 4))
 pak('textures/Radiance.pak', package('Radiance', [1], 16, 8) | package('Truncated', [1], 8, 8))
 pak('textures/Levels.pak', package('Steps', [10], 16, 16) |
     package('Layers', [20], 16, 16, 'Texture2DArray') |

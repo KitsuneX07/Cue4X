@@ -78,7 +78,28 @@ internal static class MeshExport
         }
     }
 
-    internal static Artifact Write(string id, UObject obj, ETexturePlatform platform, string format, string? lod, ESocketFormat socketFormat, string? nanite,
+    private static void ValidateMorphs(SkeletalMeshDto mesh, uint lod, int vertexCount, string format)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var reference in mesh.MorphTargets ?? [])
+        {
+            var target = reference.Load<CUE4Parse.UE4.Assets.Exports.Animation.UMorphTarget>();
+            if (target?.MorphLODModels is not { } models) throw new SelectionError("decode_failed");
+            if (lod >= models.Length || models[lod]?.Vertices is not { Length: > 0 } deltas) continue;
+            if (!names.Add(target.Name) || format == "psk" && System.Text.Encoding.UTF8.GetByteCount(target.Name) > 64)
+                throw new SelectionError("unsupported");
+            var indices = new HashSet<uint>();
+            foreach (var delta in deltas)
+                if (delta.SourceIdx >= vertexCount || !indices.Add(delta.SourceIdx) ||
+                    delta.PositionDelta.ContainsNaN() || delta.TangentZDelta.ContainsNaN())
+                    throw new SelectionError("decode_failed");
+            if (deltas.All(d => d.PositionDelta.IsZero() && d.TangentZDelta.IsZero()))
+                throw new SelectionError("unsupported");
+        }
+        if (names.Count == 0) throw new SelectionError("unsupported");
+    }
+
+    internal static Artifact Write(string id, UObject obj, ETexturePlatform platform, string format, string? lod, ESocketFormat socketFormat, string? nanite, bool morphs,
         string path, string directory, string root, bool overwrite, HashSet<string> paths, CancellationToken token)
     {
         var mode = nanite switch
@@ -89,7 +110,7 @@ internal static class MeshExport
             _ => ENaniteMeshFormat.NoNanite
         };
         var options = new ExportOptions(naniteMeshFormat: mode, meshQuality: lod == null ? EMeshQuality.Highest : EMeshQuality.All,
-            texturePlatform: platform, exportMaterials: false, exportMorphTargets: false, socketFormat: socketFormat);
+            texturePlatform: platform, exportMaterials: false, exportMorphTargets: morphs, socketFormat: socketFormat);
         if (obj is ALandscapeProxy or ULandscapeComponent)
         {
             using var terrain = obj is ALandscapeProxy actor
@@ -166,6 +187,7 @@ internal static class MeshExport
             var outputs = new List<RawExport.Output>();
             foreach (var level in selected)
             {
+                if (morphs && dto is SkeletalMeshDto skinned) ValidateMorphs(skinned, level.SourceLodIndex, level.Vertices.Length, format);
                 var destination = level.IsNanite ? Path.ChangeExtension(path, $"Nanite.{format}")
                     : lod == null ? path : Path.ChangeExtension(path, $"LOD{level.SourceLodIndex}.{format}");
                 if (destination != path && (!paths.Add(destination) || AssetExport.Linked(destination) ||
