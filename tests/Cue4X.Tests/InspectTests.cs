@@ -39,6 +39,7 @@ public partial class CliTests
 
             var search = await Check(0, null, "search", "Shield");
             var package = search.GetProperty("items")[0].GetProperty("id").GetString()!;
+            await Check(5, "unsupported", "refs", package);
             var first = await Check(0, null, "inspect", package, "--limit", "1");
             var token = first.GetProperty("next").GetString()!;
             var second = await Check(0, null, "inspect", package, "--cursor", token);
@@ -66,13 +67,15 @@ public partial class CliTests
             Assert.Equal("/1", at);
             var scalar = await Check(0, null, "inspect", id, "--at", at);
             var firstSlot = first.GetProperty("items")[0].GetProperty("id").GetString()!;
+            var outgoing = await Check(0, null, "inspect", id, "--at", "/2");
+            Assert.Equal(firstSlot, outgoing.GetProperty("selected").GetProperty("value").GetProperty("id").GetString());
             var other = await Check(0, null, "inspect", firstSlot, "--at", at);
             Assert.Equal(41, other.GetProperty("selected").GetProperty("value").GetInt32());
             Assert.Equal(51, scalar.GetProperty("selected").GetProperty("value").GetInt32());
             await Check(2, "invalid_cursor", "inspect", id, "--cursor", next);
             await Check(2, "invalid_cursor", "inspect", id, "--cursor", token);
             await Check(3, "not_found", "inspect", id[..^1] + "2");
-            await Check(3, "not_found", "inspect", id, "--at", "/2");
+            await Check(3, "not_found", "inspect", id, "--at", "/3");
             await Check(2, "invalid_argument", "inspect", id, "--at", "/01");
             await Check(2, "invalid_field", "inspect", package, "--fields", "value");
             File.WriteAllText(Path.Combine(root.FullName, "Changed.ini"), "changed");

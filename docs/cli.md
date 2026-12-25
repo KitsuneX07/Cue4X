@@ -96,6 +96,11 @@ For example, an object page can contain the following rows. Reuse the object ID 
 
 **Coverage.** The pinned [ScanForPackageRefs](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/FileProvider/Vfs/AbstractVfsFileProvider.cs#L560-L580) can return an empty list for an unsupported target. Check the target and eligible headers first. Return `unsupported` if there is no applicable index. Report skipped sources as partial coverage. Even complete results within this scope make no claim about soft references or individual properties. Outgoing object references are visible through inspection.
 
+Run `cue4x search Target` on the generated IoStore fixture in `RefsTests.cs`, then copy a package ID into `cue4x refs "$package" --limit 1`. Follow `next` with the same target and fields. Each row retains the importing package ID. Use `cue4x inspect "$source"` on a returned ID, then inspect an export ID to check outgoing object values when payloads are available.
+
+`coverage.scanned` counts effective packages with readable primary store entries. `coverage.skipped` counts unavailable archives, ambiguous paths and effective packages without usable entries (including Pak and loose packages). A target without a usable primary entry returns `unsupported` (5). Skips produce a page and `partial` (6), even for zero matches. Only a complete empty page on the first request establishes zero incoming imports in this scope. Optional segments, transitive edges and property-level references are outside the scan.
+
+
 ### Manage local mounts
 
 Run `cue4x daemon status` to see `running`, completed provider opens (`opens`) and validated reuses (`hits`) since startup. Polling leaves the idle deadline intact. Use `cue4x daemon stop` before replacing binaries or archives and `cue4x daemon restart` to start empty. Use `cue4x info --no-daemon --profile ./demo.json` or `cue4x search --no-daemon --profile ./demo.json --limit 1` for an independent comparison. Search evaluates each page against the effective resource index of the validated mount. A new mount discards that index and invalidates cursors when the version changes. A busy or incompatible endpoint can return `daemon_unavailable` (5). Compare elapsed CLI time separately from opens and hits.

@@ -120,9 +120,9 @@ internal static class Inspect
     }
 
     internal sealed record Page(Dictionary<string, object?>[]? Items = null, bool More = false,
-        Dictionary<string, object?>? Selected = null, string? Error = null);
+        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0);
 
-    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length)
+    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false)
     {
         public Page Read(GameMount mount, Func<ResourceIndex> index)
         {
@@ -135,6 +135,21 @@ internal static class Inspect
                     (Start != null || Length != null) && (Path.Length == 0 || Position != 0))
                     return new(Error: "invalid_argument");
                 if (mount.Info.Version != id.Version) return new(Error: "stale_id");
+                if (Incoming)
+                {
+                    if (id.Slot != null || Path.Length != 0 || Start != null || Length != null ||
+                        Fields.Any(field => field is not ("id" or "path"))) return new(Error: "invalid_argument");
+                    var imports = PackageImports.Incoming(index(), Target);
+                    if (Position > 0 && Position >= imports.Matches.Count) return new(Error: "invalid_cursor");
+                    var rows = imports.Matches.Skip(Position).Take(Size).Select(source =>
+                    {
+                        var row = new Dictionary<string, object?> { ["id"] = source.ToString() };
+                        if (Fields.Contains("path")) row["path"] = source.Path;
+                        return row;
+                    }).ToArray();
+                    return new(rows, Position + rows.Length < imports.Matches.Count,
+                        Scanned: imports.Scanned, Skipped: imports.Skipped);
+                }
                 var node = Inspection.Open(mount, index(), id).Select(Path);
                 if ((Start != null || Length != null) && node.Value is not string)
                     return new(Error: "invalid_argument");

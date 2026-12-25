@@ -17,6 +17,9 @@ def package(asset, colors):
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
              'Class', 'Texture2D', asset, 'Score', 'IntProperty', fmt]
 
+    if 50 in colors:
+        names.extend(['Sibling', 'ObjectProperty'])
+
     def name(key):
         return ints(names.index(key), 0)
 
@@ -40,6 +43,8 @@ def package(asset, colors):
         for index in range(2):
             obj += name('Score') + name('IntProperty') + ints(4, index)
             obj += b'\0' + ints(red + index)
+        if red == 50:
+            obj += name('Sibling') + name('ObjectProperty') + ints(4, 0) + b'\0' + ints(1)
         # End tags, absent object GUID, two strip flags and cooked marker.
         obj += name('None') + ints(0) + bytes([1, 0, 1, 0]) + ints(1)
         obj += name(fmt)

@@ -1,0 +1,95 @@
+using System.CommandLine;
+using System.Text.Json;
+using Cue4X.Core;
+
+namespace Cue4X.Cli;
+
+internal static class Refs
+{
+    public static Command Create()
+    {
+        var target = new Argument<string>("id") { Description = "IoStore package ID from search." };
+        var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
+        var fields = new Option<string>("--fields") { Description = "Comma-separated id,path. Always retains id." };
+        var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
+        var (limit, cursor) = Paging.Options();
+        var command = new CliCommand("refs", "List direct incoming package imports from IoStore headers. Excludes soft references and property scans.",
+            "cue4x refs 'pkg:<version>:Fixture/Content/Target.uasset' --fields path",
+            new
+            {
+                scope = "iostore-imports", items = new[] { new { id = "package ID", path = "string" } },
+                next = "string|null", partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
+            })
+        {
+            Cost = "Mount and scan effective package imports in IoStore headers.",
+            Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
+                "ambiguous_source", "profile_required", "mount_failed", "unsupported", "daemon_unavailable", "partial"],
+            Recovery = "Search again for current IDs. Check archive access and IoStore headers."
+        };
+        command.Add(independent);
+        command.Add(target);
+        command.Add(profile);
+        command.Add(fields);
+        command.Add(limit);
+        command.Add(cursor);
+        command.SetAction((p, cancellation) => Task.FromResult(Profiles.Execute(() =>
+        {
+            var selection = p.GetValue(profile) ?? Environment.GetEnvironmentVariable("CUE4X_PROFILE");
+            var token = p.GetValue(cursor);
+            var size = p.GetValue(limit);
+            try
+            {
+                var id = ResourceId.Parse(p.GetValue(target)!);
+                if (!id.IsPackage || id.Slot != null) throw new SelectionError("invalid_argument");
+                string[] allowed = ["id", "path"];
+                var projection = p.GetValue(fields)?.Split(',').Distinct().ToArray() ?? allowed;
+                foreach (var field in projection)
+                    if (!allowed.Contains(field))
+                        return Output.Error(Exit.InvalidRequest, "invalid_field", "Unknown refs field.", string.Join(",", allowed), field);
+
+                var key = JsonSerializer.Serialize(new { target = id.ToString(), projection });
+                if (token != null && !ResourceId.ValidVersion(token.Split('.')[0])) return Paging.InvalidCursor();
+                var paging = new Paging("refs", id.Version, key);
+                if (paging.Validate(size, token, out var position) is int failure) return failure;
+                if (string.IsNullOrWhiteSpace(selection))
+                    return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile or set CUE4X_PROFILE.");
+                var settings = Profiles.Read(selection);
+                var query = new Inspect.Query(id.ToString(), [], position, size, projection, null, null, Incoming: true);
+                var (info, _, result, _) = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, query);
+                if (new Paging("refs", info.Version, key).Validate(size, token, out _) is int invalid) return invalid;
+                if (result!.Error == "invalid_cursor") return Paging.InvalidCursor();
+                if (result.Error == "not_found" && info.Partial) return Partial();
+                if (result.Error == "unsupported")
+                    return Output.Error(Exit.Unavailable, "unsupported", "Target lacks a usable IoStore package store entry.",
+                        "Select a package indexed in an IoStore header.");
+                if (result.Error == "decode_failed")
+                    return Output.Error(Exit.Unavailable, "mount_failed", "Cannot read the package index.", "Check archive access.");
+                if (result.Error != null) throw new SelectionError(result.Error);
+                var coverage = new { scanned = result.Scanned, skipped = result.Skipped + info.Unavailable };
+                var partial = coverage.skipped > 0;
+                Output.Json(new { scope = "iostore-imports", items = result.Items, next = paging.Next(result.More, position + size), partial, coverage });
+                return partial ? Partial() : 0;
+            }
+            catch (Daemon.Unavailable) { return Daemon.Error(); }
+            catch (SelectionError error)
+            {
+                var exit = error.Code switch
+                {
+                    "not_found" => Exit.NotFound,
+                    "ambiguous_source" or "stale_id" => Exit.Conflict,
+                    "invalid_argument" => Exit.InvalidRequest,
+                    _ => Exit.Unavailable
+                };
+                return Output.Error(exit, error.Code, "Cannot query incoming imports.",
+                    "Check the package ID, then repeat search for current IDs.");
+            }
+            catch (Exception)
+            {
+                return Output.Error(Exit.Unavailable, "mount_failed", "Cannot mount game data.", "Run profile check.");
+            }
+        })));
+        return command;
+    }
+
+    private static int Partial() => Output.Error(Exit.Partial, "partial", "Some sources could not be scanned.", "Check archive access and keys.");
+}
