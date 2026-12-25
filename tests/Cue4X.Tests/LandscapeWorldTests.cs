@@ -51,6 +51,14 @@ public partial class CliTests
             Assert.Equal(4, conflict.Exit);
             Assert.Empty(conflict.Stdout);
             Assert.Equal("output_exists", JsonLine(conflict.Stderr).GetProperty("code").GetString());
+            var partial = await Run(independent
+                ? ["export", Id("World"), Id("LandscapeComponent"), "--format", "usda", "--output", "scene", "--no-daemon"]
+                : ["export", Id("World"), Id("LandscapeComponent"), "--format", "usda", "--output", "scene"], directory.FullName, config, profile);
+            Assert.Equal(6, partial.Exit);
+            Assert.Equal("partial", JsonLine(partial.Stderr).GetProperty("code").GetString());
+            var results = JsonLine(partial.Stdout).GetProperty("items");
+            Assert.Equal("output_exists", results[0].GetProperty("code").GetString());
+            Assert.True(results[1].GetProperty("written").GetBoolean());
             var geometry = File.ReadAllLines(files[1].GetProperty("path").GetString()!);
             var points = geometry.Single(line => line.Contains("points = "));
             Assert.Equal(4096, points.Count(c => c == '('));
@@ -98,4 +106,3 @@ public partial class CliTests
         }
     }
 }
-
