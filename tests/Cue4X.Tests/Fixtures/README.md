@@ -56,6 +56,10 @@ a one-second AnimSequence with three raw frames. The tip moves from 100 to
 105 to 110 cm on X. Slots 2 and 3 omit the skeleton reference and animation
 data respectively for dependency checks.
 
+`meshes/Packed.pak` reproduces the same motion with UE4.24 constant key
+lerp tracks and no raw keys. The second sequence repeats the root index
+in its compressed track map to exercise malformed input.
+
 Scene.pak contains a persistent level with two static actors. Block.pak contains a generated class with a native default root. Both import the same triangle from Tile.pak. Mount those three Paks with GAME_UE4_27 and export Stage and Block_C slot 0 together as USDA. Run `uv run --python 3.12 --with usd-core python verify_scene.py OUT` from this directory to check composition, dependency closure, transforms and topology with OpenUSD.
 
 `embedded/Inside.pak` contains synthetic UE4.27 slots with byte patterns for HDA and SWF,

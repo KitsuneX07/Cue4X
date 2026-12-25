@@ -1,3 +1,7 @@
+using CUE4Parse.FileProvider;
+using CUE4Parse.UE4.Versions;
+using CUE4Parse.UE4.Assets.Exports.Animation;
+using CUE4Parse_Conversion.Animations;
 using System.Text.Json;
 using Xunit;
 
@@ -11,13 +15,17 @@ public partial class CliTests
         var schema = JsonLine(await Success("schema", "export"));
         Assert.Contains("psa", schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
         Assert.Contains("AnimSequence", schema.GetProperty("description").GetString());
-        Assert.Contains("psa, ueanim or usda", await Success("help", "export"));
+        Assert.Contains("raw or UE-compressed tracks", await Success("help", "export"));
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ExportMotion(bool independent)
+    [InlineData(true, "Motion", "Bones", "UE4_27")]
+    [InlineData(false, "Motion", "Bones", "UE4_27")]
+    [InlineData(true, "Packed", "Packed", "UE4_24")]
+    [InlineData(false, "Packed", "Packed", "UE4_24")]
+    [InlineData(true, "IoStore", "AS_Fixture", "UE5_8")]
+    [InlineData(false, "IoStore", "AS_Fixture", "UE5_8")]
+    public async Task ExportMotion(bool independent, string fixture, string asset, string version)
     {
         var directory = Directory.CreateTempSubdirectory();
         var profile = Path.Combine(directory.FullName, "demo.json");
@@ -35,10 +43,38 @@ public partial class CliTests
         }
         try
         {
-            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
-            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "meshes", "Motion.pak"),
-                Path.Combine(root.FullName, "Motion.pak"));
-            var package = (await Check(0, null, "search", "Bones"))[0].GetProperty("id").GetString()!;
+            File.WriteAllText(profile, $$"""{"game":"GAME_{{version}}","root":"data"}""");
+            if (fixture == "IoStore")
+            {
+                foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", "IoStore")))
+                    File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+                var id = (await Check(0, null, "search", asset))[0].GetProperty("id").GetString()!;
+                var items = await Check(0, null, "inspect", id);
+                var clip = items.EnumerateArray().Single(item => item.GetProperty("name").GetString() == asset);
+                foreach (var format in new[] { "psa", "ueanim", "usda" })
+                    await Check(5, "codec_unavailable", "export", clip.GetProperty("id").GetString()!, "--format", format, "--output", "out");
+                return;
+            }
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "meshes", fixture + ".pak"),
+                Path.Combine(root.FullName, fixture + ".pak"));
+            if (fixture == "Packed")
+            {
+                using var provider = new DefaultFileProvider(root, SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_UE4_24));
+                provider.Initialize();
+                provider.Mount();
+                var entry = provider.Files.Keys.Single(path => path.EndsWith("/Packed.uasset"));
+                var sequence = Assert.IsType<UAnimSequence>(provider.LoadPackage(entry).GetExport(1));
+                Assert.Empty(sequence.RawAnimationData);
+                Assert.NotNull(sequence.Skeleton);
+                Assert.True(sequence.Skeleton.TryLoad<USkeleton>(out var rig));
+                var compressed = Assert.IsType<FUECompressedAnimData>(sequence.CompressedDataStructure);
+                Assert.Equal(8, compressed.CompressedTrackOffsets.Length);
+                var anim = Assert.Single(rig.ConvertAnims(sequence).Sequences);
+                Assert.Equal(3, anim.NumFrames);
+                Assert.Equal(3f, anim.FramesPerSecond);
+                Assert.Equal(new[] { 100f, 105f, 110f }, anim.Tracks[1].KeyPos.Select(key => key.X));
+            }
+            var package = (await Check(0, null, "search", asset))[0].GetProperty("id").GetString()!;
             var objects = await Check(0, null, "inspect", package);
             foreach (var format in new[] { "pskx", "uemodel", "psa", "ueanim", "usda" })
             {
@@ -50,8 +86,8 @@ public partial class CliTests
                 var rows = await Check(0, null, ["export", id, .. options]);
                 var path = rows[0].GetProperty("path").GetString()!;
                 Assert.Equal("." + format, Path.GetExtension(path));
-                VerifyMotion(File.ReadAllBytes(path), format);
-                if (format == "usda")
+                VerifyMotion(File.ReadAllBytes(path), format, asset, fixture == "Motion" ? "Move" : "Stride");
+                if (fixture == "Motion" && format == "usda")
                 {
                     var mixed = await Check(6, "partial", ["export", id, objects[2].GetProperty("id").GetString()!, .. options, "--overwrite"]);
                     Assert.Equal(path, mixed[0].GetProperty("path").GetString());
@@ -60,7 +96,9 @@ public partial class CliTests
                 await Check(4, "output_exists", ["export", id, .. options]);
                 await Check(2, "invalid_argument", ["export", package, .. options]);
                 await Check(5, "unsupported", ["export", objects[1 - slot].GetProperty("id").GetString()!, .. options]);
-                if (slot == 1)
+                if (slot == 1 && fixture == "Packed")
+                    await Check(5, "decode_failed", ["export", objects[2].GetProperty("id").GetString()!, .. options]);
+                if (slot == 1 && fixture == "Motion")
                 {
                     await Check(5, "missing_skeleton", ["export", objects[2].GetProperty("id").GetString()!, .. options]);
                     await Check(5, "codec_unavailable", ["export", objects[3].GetProperty("id").GetString()!, .. options]);
@@ -70,7 +108,7 @@ public partial class CliTests
         finally { directory.Delete(true); }
     }
 
-    private static void VerifyMotion(byte[] data, string format)
+    private static void VerifyMotion(byte[] data, string format, string asset, string clip)
     {
         if (format == "usda")
         {
@@ -78,8 +116,8 @@ public partial class CliTests
             Assert.Contains("timeCodesPerSecond = 3", stage);
             Assert.Contains("startTimeCode = 0", stage);
             Assert.Contains("endTimeCode = 2", stage);
-            Assert.Contains("rel skel:animationSource = </Bones/Move>", stage);
-            var animation = stage.Split("def SkelAnimation \"Move\"")[1];
+            Assert.Contains($"rel skel:animationSource = </{asset}/{clip}>", stage);
+            var animation = stage.Split($"def SkelAnimation \"{clip}\"")[1];
             Assert.Contains("uniform token[] joints = [\"root\", \"root/tip\"]", animation);
             var translations = animation.Split("float3[] translations.timeSamples = {")[1].Split('}')[0];
             var rotations = animation.Split("quatf[] rotations.timeSamples = {")[1].Split('}')[0];
@@ -117,7 +155,10 @@ public partial class CliTests
             Assert.Equal(3, Int(keys - 36));
             Assert.Equal(3f, Float(keys - 48));
             for (var frame = 0; frame < 3; frame++)
+            {
+                Assert.Equal(5f * frame, Float(keys + frame * 64));
                 Assert.Equal(100f + 5 * frame, Float(keys + frame * 64 + 32));
+            }
             return;
         }
 
@@ -135,10 +176,13 @@ public partial class CliTests
         Assert.Equal(3, Int(After("METADATA") + 4));
         Assert.Equal(3f, Float(After("METADATA") + 8));
         Assert.Equal(2, Int(After("TRACKS") + 4));
+        var root = After("root");
+        Assert.Equal(3, Int(root));
         var positions = After("tip");
         Assert.Equal(3, Int(positions));
         for (var frame = 0; frame < 3; frame++)
         {
+            Assert.Equal(5f * frame, Float(root + 8 + frame * 16));
             Assert.Equal(frame, Int(positions + 4 + frame * 16));
             Assert.Equal(100f + 5 * frame, Float(positions + 8 + frame * 16));
         }
