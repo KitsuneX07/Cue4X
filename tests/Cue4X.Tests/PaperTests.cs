@@ -27,10 +27,15 @@ public sealed class PaperTests(CliHost host) : CliTestBase(host)
             Assert.Empty(result.Stdout);
             return default;
         }
-        async Task<string> ObjectId(string name, int slot)
+        JsonElement? tiles = null;
+        async Task<string> TilesId(int slot)
         {
-            var package = (await Check(0, null, "search", name))[0].GetProperty("id").GetString()!;
-            return (await Check(0, null, "inspect", package))[slot].GetProperty("id").GetString()!;
+            if (tiles is null)
+            {
+                var package = (await Check(0, null, "search", "Tiles"))[0].GetProperty("id").GetString()!;
+                tiles = (await Check(0, null, "inspect", package)).Clone();
+            }
+            return tiles.Value[slot].GetProperty("id").GetString()!;
         }
 
         Assert.Contains("gif", await Success("help", "export"));
@@ -41,9 +46,9 @@ public sealed class PaperTests(CliHost host) : CliTestBase(host)
             File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
             foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", "paper"), "*.pak"))
                 File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
-            var a = await ObjectId("Tiles", 1);
-            var loop = await ObjectId("Tiles", 3);
-            var region = await ObjectId("Tiles", 8);
+            var a = await TilesId(1);
+            var loop = await TilesId(3);
+            var region = await TilesId(8);
             foreach (var format in new[] { "png", "webp", "gif" })
             {
                 var items = await Check(0, null, "export", loop, "--format", format, "--output", "out");
@@ -102,7 +107,7 @@ public sealed class PaperTests(CliHost host) : CliTestBase(host)
             }
             for (var slot = 4; slot <= 7; slot++)
             {
-                var failed = await Check(6, "partial", "export", loop, await ObjectId("Tiles", slot), "--format", "png", "--output", "bad" + slot);
+                var failed = await Check(6, "partial", "export", loop, await TilesId(slot), "--format", "png", "--output", "bad" + slot);
                 Assert.EndsWith("Loop.png", Assert.Single(Directory.GetFiles(Path.Combine(directory.FullName, "bad" + slot))));
                 Assert.Equal("decode_failed", failed[1].GetProperty("code").GetString());
             }
@@ -112,7 +117,7 @@ public sealed class PaperTests(CliHost host) : CliTestBase(host)
             await Check(5, "unsupported", "export", region, "--format", "webp", "--mip", "0", "--output", "bad-region-mip");
             foreach (var slot in new[] { 4, 7 })
             {
-                await Check(5, "decode_failed", "export", await ObjectId("Tiles", slot), "--format", "webp", "--output", "bad-region-" + slot);
+                await Check(5, "decode_failed", "export", await TilesId(slot), "--format", "webp", "--output", "bad-region-" + slot);
                 var bad = Path.Combine(directory.FullName, "bad-region-" + slot);
                 if (Directory.Exists(bad)) Assert.Empty(Directory.GetFiles(bad));
             }
