@@ -32,7 +32,7 @@ internal static class Preview
 
     public static Command Create()
     {
-        var ids = new Argument<string[]>("object-id") { Arity = new ArgumentArity(1, 16), Description = "One SoundWave object or standalone audio file ID, or 1–16 texture object IDs." };
+        var ids = new Argument<string[]>("object-id") { Arity = new ArgumentArity(1, 16), Description = "One SoundWave object or standalone audio file ID, or 1–16 texture object IDs. Virtual Texture2D and UDIM use the first complete single-layer raw GPU mip with exact tile coverage." };
         var duration = new Option<int?>("--duration-ms") { Description = "Audio only. First 1–30000 milliseconds (default 5000), whole frames, no padding. PCM16 WAV, Ogg Vorbis, HCA, ADX, optional vgmstream tracks or RADA via radadec." };
         var size = new Option<int?>("--size") { Description = "Fit within 64–512 pixels. Default original for one, 256 per sheet cell." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };

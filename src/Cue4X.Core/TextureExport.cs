@@ -31,18 +31,23 @@ internal static class TextureExport
             }
             if (extension == "gif" || obj is not UTexture source || source is not (UTexture2D or UTexture2DArray or UTextureCube)
                 || source.ExportType is not ("Texture2D" or "Texture2DArray" or "TextureCube")
-                || source.PlatformData.VTData != null)
+                || source.PlatformData.VTData != null && source is not UTexture2D)
                 return () => Failed("unsupported");
             texture = source;
-            var count = texture.PlatformData.Mips.Length;
-            levels = mip switch
+            if (texture.PlatformData.VTData != null)
+                levels = VirtualTexture.Levels(texture, mip);
+            else
             {
-                null => [texture.GetFirstMipIndex()],
-                "all" => Enumerable.Range(0, count).Where(i => texture.GetMip(i) != null).ToArray(),
-                _ => [int.Parse(mip, System.Globalization.CultureInfo.InvariantCulture)]
-            };
-            if (levels.Length == 0 || levels.Any(i => texture.GetMip(i) == null))
-                return () => Failed(mip is null or "all" ? "decode_failed" : "not_found");
+                var count = texture.PlatformData.Mips.Length;
+                levels = mip switch
+                {
+                    null => [texture.GetFirstMipIndex()],
+                    "all" => Enumerable.Range(0, count).Where(i => texture.GetMip(i) != null).ToArray(),
+                    _ => [int.Parse(mip, System.Globalization.CultureInfo.InvariantCulture)]
+                };
+                if (levels.Length == 0 || levels.Any(i => texture.GetMip(i) == null))
+                    return () => Failed(mip is null or "all" ? "decode_failed" : "not_found");
+            }
         }
         catch (SelectionError error) { return () => Failed(error.Code); }
         catch (Exception) { return () => Failed("decode_failed"); }
@@ -50,11 +55,11 @@ internal static class TextureExport
         var targets = new List<Target>();
         foreach (var level in levels)
         {
-            var data = texture.PlatformData.Mips[level];
-            var layers = texture is UTexture2DArray ? data.SizeZ : 1;
+            var data = texture.PlatformData.VTData == null ? texture.PlatformData.Mips[level] : null;
+            var layers = texture is UTexture2DArray ? data!.SizeZ : 1;
             if (layers < 1 || layers > 2048 || texture is UTexture2DArray && layers != texture.PlatformData.GetNumSlices()
-                || texture is UTexture2D && data.SizeZ != 1 || texture is UTextureCube &&
-                (texture.PlatformData.GetNumSlices() != 6 || data.SizeZ is not (1 or 6) || data.SizeX != data.SizeY))
+                || texture is UTexture2D && data != null && data.SizeZ != 1 || texture is UTextureCube &&
+                (texture.PlatformData.GetNumSlices() != 6 || data!.SizeZ is not (1 or 6) || data.SizeX != data.SizeY))
                 return () => Failed("decode_failed");
             for (var layer = 0; layer < layers; layer++)
             {
@@ -131,12 +136,16 @@ internal static class TextureExport
         {
             try
             {
-                var data = texture.PlatformData.Mips[target.Level];
-                var pixels = (long)data.SizeX * data.SizeY;
-                var count = array == null ? 1 : data.SizeZ;
-                if (data.SizeX <= 0 || data.SizeY <= 0 || pixels > 67108864 / count ||
-                    texture is UTextureCube && data.SizeX > 2048)
-                    throw new SelectionError("unsupported");
+                var count = 1;
+                if (texture.PlatformData.VTData == null)
+                {
+                    var data = texture.PlatformData.Mips[target.Level];
+                    var pixels = (long)data.SizeX * data.SizeY;
+                    count = array == null ? 1 : data.SizeZ;
+                    if (data.SizeX <= 0 || data.SizeY <= 0 || pixels > 67108864 / count ||
+                        texture is UTextureCube && data.SizeX > 2048)
+                        throw new SelectionError("unsupported");
+                }
 
                 // Publication stages members in mip/slice order. Retain only the current level.
                 CTexture image;
@@ -164,8 +173,9 @@ internal static class TextureExport
                         EPixelFormat.PF_G16R16 => 4,
                         _ => throw new SelectionError("unsupported")
                     };
+                    var data = texture.PlatformData.Mips[target.Level];
                     if (image.Width != data.SizeX || image.Height != 6 * data.SizeY ||
-                        image.Data.LongLength < pixels * 6 * stride) throw new SelectionError("decode_failed");
+                        image.Data.LongLength < (long)data.SizeX * data.SizeY * 6 * stride) throw new SelectionError("decode_failed");
                     image = image.ToPanorama();
                 }
                 var bytes = image.Encode(options, out var ext);
