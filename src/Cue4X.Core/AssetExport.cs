@@ -28,7 +28,7 @@ public static class AssetExport
             "jpeg" => ETextureFormat.Jpeg,
             "webp" => ETextureFormat.Webp,
             "tga" => ETextureFormat.Tga,
-            "embedded" or "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "psa" or "ueanim" or "json" or "metadata" => (ETextureFormat?)null,
+            "embedded" or "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "abc" or "psa" or "ueanim" or "json" or "metadata" => (ETextureFormat?)null,
             _ => throw new SelectionError("invalid_argument")
         };
         if (!ValidMip(format, mip)) throw new SelectionError("invalid_argument");
@@ -85,7 +85,7 @@ public static class AssetExport
             }
             else
             {
-                if (mesh || format is "psa" or "ueanim" || textureFormat.HasValue || selection.File.IsUePackage) throw new SelectionError("invalid_argument");
+                if (mesh || format is "abc" or "psa" or "ueanim" || textureFormat.HasValue || selection.File.IsUePackage) throw new SelectionError("invalid_argument");
                 name = selection.File.NameWithoutExtension;
             }
             if (string.IsNullOrWhiteSpace(name) || Unsafe(name)) throw new SelectionError("invalid_argument");
@@ -129,7 +129,7 @@ public static class AssetExport
                 }
                 else
                 {
-                    if (mesh || format is "psa" or "ueanim")
+                    if (mesh || format is "abc" or "psa" or "ueanim")
                     {
                         var obj = Inspection.Decode(plan.Package, plan.Slot);
                         if (format == "usda" && obj is UWorld or UBlueprintGeneratedClass)
@@ -138,7 +138,9 @@ public static class AssetExport
                             return SceneExport.Write(obj, plan.Id, new ObjectDependency(mount, index), profile,
                                 plan.Path, directory, overwrite, paths, token);
                         }
-                        if (format is "psa" or "ueanim" || obj.ExportType == "Skeleton" && format is "pskx" or "uemodel")
+                        if (format == "abc")
+                            bytes = GroomExport.Encode(obj, options, token);
+                        else if (format is "psa" or "ueanim" || obj.ExportType == "Skeleton" && format is "pskx" or "uemodel")
                         {
                             if (lod != null) throw new SelectionError("invalid_argument");
                             bytes = RigExport.Encode(obj, format, options);

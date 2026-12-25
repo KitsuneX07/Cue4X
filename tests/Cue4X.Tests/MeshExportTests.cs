@@ -14,7 +14,7 @@ public partial class CliTests
         Assert.Contains("World", help);
         Assert.Contains("BlueprintGeneratedClass", help);
         Assert.Contains("mesh for World", schema.ToString());
-        foreach (var format in new[] { "glb", "psk", "pskx", "uemodel", "usda" })
+        foreach (var format in new[] { "abc", "glb", "psk", "pskx", "uemodel", "usda" })
         {
             Assert.Contains(format, schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
             Assert.Contains(format, help);

@@ -70,12 +70,19 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     if asset == 'Tiles':
         for cls in ['PaperSprite', 'PaperFlipbook']:
             imports += name(names[1]) + name('Class') + ints(-1) + name(cls)
+    if kind == 'GroomAsset':
+        # UE5 optional resource marker per import
+        imports = imports[:28] + bytes(4) + imports[28:] + bytes(4)
     import_offset = 256 + len(table)
     export_offset = import_offset + len(imports)
-    header_size = export_offset + 104 * len(colors)
+    header_size = export_offset + (112 if kind == 'GroomAsset' else 104) * len(colors)
     summary = pack('<I', 0x9E2A83C1) + ints(-7, 0, 0, 0, 0, header_size)
     summary += string('None') + pack('<I', 0x80002200 if kind == 'Probe' else 0x80000200)
-    summary += ints(len(names), 256, 0, 0, len(colors), export_offset, len(imports) // 28, import_offset)
+    if kind == 'GroomAsset':
+        summary += ints(len(names), 256, 0, 0)
+    else:
+        summary += ints(len(names), 256)
+    summary += ints(0, 0, len(colors), export_offset, len(imports) // (32 if kind == 'GroomAsset' else 28), import_offset)
     # Empty optional summary fields, including engine versions and chunk IDs.
     summary += bytes(24 + 16 + 4 + 28 + 16 + 4 + 8 + 4)
     summary += ints(-1, header_size)
@@ -116,7 +123,11 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             payload += obj
             continue
         obj = b''
-        if asset == 'Tiles' and red < 10:
+        if kind == 'GroomAsset':
+            obj = name('None') + ints(0) + bytes([1, 0, 1]) + ints(1)
+            # UE5.3 guides, strands, interpolation, cluster and cards.
+            obj += groom_bulk(red) + groom_bulk(0) + bytes(20 + 48 + 60 + 4)
+        elif asset == 'Tiles' and red < 10:
             def field(key, tag, data, extra=b''):
                 return name(key) + name(tag) + ints(len(data), 0) + extra + bytes(1) + data
             if red in (1, 2, 4, 7):
@@ -283,7 +294,12 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             exports += ints(-3 if red in (1, 2, 4, 7) else -4, 0, 0, 0) + name(label) + ints(3)
         else:
             exports += ints(-3 if sequence else -2, 0, 0, 0) + name(['', 'Move', 'Missing', 'NoCodec'][red] if sequence else label) + ints(3)
-        exports += pack('<qq', len(obj), offset) + bytes(40) + ints(-1, 0, 0, 0, 0)
+        exports += pack('<qq', len(obj), offset)
+        if kind == 'GroomAsset':
+            # UE5 removes the GUID and adds inherited/hash flags and script offsets.
+            exports += bytes(32) + ints(-1, 0, 0, 0, 0) + bytes(16)
+        else:
+            exports += bytes(40) + ints(-1, 0, 0, 0, 0)
         payload += obj
     return {asset + '.uasset': summary.ljust(256, b'\0') + table + imports + exports,
             asset + '.uexp': payload + pack('<I', 0x9E2A83C1)}
@@ -300,6 +316,24 @@ def pak(filename, files):
     footer = pack('<IIqq', 0x5A6F12E1, 3, len(data), len(index)) + sha1(index).digest()
     (Path(__file__).parent / filename).write_bytes(data + index + footer)
 
+
+def groom_bulk(count):
+    # One guide with two half-float positions, or a deliberately inconsistent range.
+    header = ints(int(bool(count)), 2 if count else 0) + pack('<ff', 4, 1) + bytes(49)
+    header += ints(2, 2, 2, int(bool(count))) + ints(*([-1] * 8)) + ints(0, 0, 0)
+    header += ints(8, 4, 4, 0, 0, 1, 1)
+    if not count:
+        return header
+
+    def bulk(data):
+        return ints(0x48, len(data), len(data)) + bytes(8) + data
+
+    points = pack('<3eH3eH', 1, 2, 3, 252, 4, 5, 6, 252)
+    return header + bulk(points) + bulk(b'') + bulk(ints(0, 0)) + bulk(ints(count << 24))
+
+
+pak('meshes/Groom.pak', package('Lock', [2], kind='GroomAsset') |
+    package('Bald', [0], kind='GroomAsset') | package('Fault', [3], kind='GroomAsset'))
 
 Path(__file__).with_name('textures').mkdir(exist_ok=True)
 Path(__file__).with_name('paper').mkdir(exist_ok=True)
