@@ -16,7 +16,7 @@ public sealed class SearchTests(CliHost host) : CliTestBase(host)
             var profile = Path.Combine(directory.FullName, "demo.json");
             File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
             var root = directory.CreateSubdirectory("data");
-            foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures"), "*.pak"))
+            foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures"), "Base*.pak"))
                 File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
 
             async Task<JsonElement> Page(params string[] args)
@@ -52,6 +52,8 @@ public sealed class SearchTests(CliHost host) : CliTestBase(host)
             Assert.Equal("stale_cursor", JsonLine(stale.Stderr).GetProperty("code").GetString());
             var fileRow = Assert.Single((await Page("note", "--kind", "file", "--fields", "path")).GetProperty("items").EnumerateArray());
             Assert.True(fileRow.TryGetProperty("id", out _));
+            Assert.EndsWith("Note.ini", fileRow.GetProperty("path").GetString());
+            Assert.False(fileRow.TryGetProperty("kind", out _));
             File.WriteAllText(Path.Combine(root.FullName, "broken.pak"), "broken");
             var partial = await Run(["search", "absent"], profile: profile);
             Assert.Equal(6, partial.Exit);
