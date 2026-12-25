@@ -5,7 +5,7 @@ namespace Cue4X.Core;
 
 internal static class EmbeddedExport
 {
-    private sealed record Member(string Owner, int Index, string Path, Func<byte[]> Read, WwiseBank.Entry? Media = null);
+    private sealed record Member(string Owner, int Index, string Path, Func<byte[]> Read, MediaBank.Entry? Media = null);
 
     internal static Artifact[] Write(GameMount mount, ResourceIndex index, string[] ids, string directory,
         string root, bool overwrite, HashSet<string> paths, CancellationToken token, bool mediaBank = false)
@@ -23,9 +23,7 @@ internal static class EmbeddedExport
             {
                 if (mediaBank)
                 {
-                    if (selection.File.Extension.ToLowerInvariant() is not ("bnk" or "pck"))
-                        throw new SelectionError("unsupported");
-                    var bank = new WwiseBank(selection.File);
+                    var bank = MediaBank.Open(selection.File);
                     var total = 0L;
                     for (var i = 0; i < bank.Entries.Count; i++)
                     {
@@ -33,7 +31,8 @@ internal static class EmbeddedExport
                         if (entry.Bytes == 0) continue;
                         total += entry.Bytes;
                         if (total > 64 * 1024 * 1024) throw new SelectionError("unsupported");
-                        var name = $"{selection.File.Name}.{i}.{entry.Id}.wem";
+                        var suffix = bank is FmodBank ? "pcm" : $"{entry.Id}.wem";
+                        var name = $"{selection.File.Name}.{i}.{suffix}";
                         Validate(name);
                         var path = Path.Combine(directory, name);
                         if (!paths.Add(path) || AssetExport.Linked(path)) throw new SelectionError("invalid_argument");

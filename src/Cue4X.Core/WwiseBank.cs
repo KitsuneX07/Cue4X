@@ -4,47 +4,23 @@ using CUE4Parse.FileProvider.Objects;
 namespace Cue4X.Core;
 
 // Follow the pinned WwiseReader layouts, retaining ordinals instead of keying by AudioPath.
-internal sealed class WwiseBank
+internal sealed class WwiseBank : MediaBank
 {
-    internal record Entry(string Source, string Id, int Offset, int Bytes, uint? Folder = null);
-    internal readonly List<Entry> Entries = [];
-    private readonly byte[] data;
     private long scanned;
 
-    internal WwiseBank(GameFile file)
+    internal WwiseBank(GameFile file) : base(file)
     {
-        if (file.Size > 64 * 1024 * 1024) throw new SelectionError("unsupported");
-        data = file.Read();
         if (file.Extension.Equals("pck", StringComparison.OrdinalIgnoreCase))
             Package();
         else
             Bank(0, data.Length, "bank");
     }
 
-    internal Inspection Page() => new("", null, "wwise", null, new Inspection.ChildrenList(Entries.Count, i =>
+    internal override Inspection Page() => new("", null, "wwise", null, new Inspection.ChildrenList(Entries.Count, i =>
     {
         var entry = Entries[i];
         return new($"/{i}", entry.Id, entry.Source, new { index = i, offset = entry.Offset, bytes = entry.Bytes, folder = entry.Folder });
     }));
-
-    internal byte[] Read(Entry entry) => data.AsSpan(entry.Offset, entry.Bytes).ToArray();
-
-    private static void Require(bool valid)
-    {
-        if (!valid) throw new SelectionError("decode_failed");
-    }
-
-    private uint Word(int at)
-    {
-        Require(at >= 0 && at <= data.Length - 4);
-        return BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(at));
-    }
-
-    private void Add(Entry entry)
-    {
-        if (Entries.Count >= 100000) throw new SelectionError("unsupported");
-        Entries.Add(entry);
-    }
 
     private void Bank(int start, int size, string source)
     {
