@@ -171,6 +171,22 @@ public sealed class TextureTests(CliHost host) : CliTestBase(host)
             await Check(5, "unsupported", ["export", steps, ..hdr]);
             var layers = await ObjectId("Layers", 0);
             var sky = await ObjectId("Sky", 0);
+            string[] request = ["preview", layers, sky, steps, "--size", "64"];
+            var result = await Run(independent ? [.. request, "--no-daemon"] : request, directory.FullName, config, profile);
+            Assert.Equal(0, result.Exit);
+            Assert.Empty(result.Stderr);
+            var page = JsonLine(result.Stdout);
+            using var sheet = Image.Load<Rgba32>(page.GetProperty("path").GetString()!);
+            var cells = page.GetProperty("items");
+            Assert.Equal(1, cells[0].GetProperty("number").GetInt32());
+            Assert.Equal(2, cells[1].GetProperty("number").GetInt32());
+            Assert.Equal(new Rgba32(20, 2, 3, 255), sheet[24, 56]);
+            Assert.Equal(10, sheet[24, 152].R);
+            Assert.Equal(55, cells[1].GetProperty("width").GetInt32());
+            Assert.Equal(27, cells[1].GetProperty("height").GetInt32());
+            Assert.Equal(150, sheet[95, 50].R);
+            Assert.Equal(120, sheet[95, 63].R);
+            Assert.Equal(180, sheet[95, 76].R);
             string[] options = ["--format", "png", "--output", "out", "--mip", "all"];
             var items = await Check(0, null, ["export", steps, layers, sky, ..options]);
             for (var index = 0; index < 3; index++)

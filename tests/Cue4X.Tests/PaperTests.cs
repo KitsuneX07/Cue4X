@@ -49,6 +49,19 @@ public sealed class PaperTests(CliHost host) : CliTestBase(host)
             var a = await TilesId(1);
             var loop = await TilesId(3);
             var region = await TilesId(8);
+            foreach (var id in new[] { a, loop })
+            {
+                var result = await Run(independent ? ["preview", id, "--no-daemon"] : ["preview", id],
+                    directory.FullName, config, profile);
+                Assert.Equal(0, result.Exit);
+                Assert.Empty(result.Stderr);
+                using var still = Image.Load<Rgba32>(JsonLine(result.Stdout).GetProperty("path").GetString()!);
+                Assert.Single(still.Frames);
+                Assert.Equal((1, 2), (still.Width, still.Height));
+                Assert.Equal(new Rgba32(60, 28, 40, 255), still[0, 0]);
+                Assert.Equal(new Rgba32(60, 36, 40, 12), still[0, 1]);
+            }
+            await Check(5, "decode_failed", "preview", await TilesId(4));
             foreach (var format in new[] { "png", "webp", "gif" })
             {
                 var items = await Check(0, null, "export", loop, "--format", format, "--output", "out");
