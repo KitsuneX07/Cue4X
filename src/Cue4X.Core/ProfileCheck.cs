@@ -17,7 +17,7 @@ public sealed record ProfileCheck(string Game, bool Root, bool? Mappings, bool? 
             using var input = File.OpenRead(profile.Mappings);
             return new UsmapParser(input).Mappings != null;
         }),
-        profile.KeysFile is null ? null : Available(() => CheckKeys(profile.KeysFile)));
+        profile.KeysFile is null ? null : Available(() => ReadKeys(profile.KeysFile).Count > 0));
 
     private static bool Available(Func<bool> read)
     {
@@ -32,20 +32,21 @@ public sealed record ProfileCheck(string Game, bool Root, bool? Mappings, bool? 
         }
     }
 
-    private static bool CheckKeys(string file)
+    internal static Dictionary<Guid, string> ReadKeys(string file)
     {
         using var document = JsonDocument.Parse(File.ReadAllText(file),
             new JsonDocumentOptions { AllowDuplicateProperties = false });
         var keys = document.RootElement;
-        var ids = new HashSet<Guid>();
+        var ids = new Dictionary<Guid, string>();
         bool Add(string id, JsonElement value)
         {
-            if (!Guid.TryParse(id, out var guid) || !ids.Add(guid) || value.ValueKind != JsonValueKind.String)
+            if (!Guid.TryParse(id, out var guid) || value.ValueKind != JsonValueKind.String)
                 return false;
             var key = value.GetString()!.AsSpan();
             if (key.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
                 key = key[2..];
-            return key.Length == 64 && !key.ContainsAnyExcept("0123456789abcdefABCDEF");
+            return key.Length == 64 && !key.ContainsAnyExcept("0123456789abcdefABCDEF") &&
+                ids.TryAdd(guid, key.ToString());
         }
 
         foreach (var entry in keys.EnumerateObject())
@@ -53,19 +54,21 @@ public sealed record ProfileCheck(string Game, bool Root, bool? Mappings, bool? 
             if (entry.NameEquals("mainKey"))
             {
                 if (!Add(Guid.Empty.ToString(), entry.Value))
-                    return false;
+                    throw new InvalidDataException();
             }
             else if (entry.NameEquals("dynamicKeys"))
             {
                 foreach (var item in entry.Value.EnumerateArray())
                 {
                     if (!Add(item.GetProperty("guid").GetString()!, item.GetProperty("key")))
-                        return false;
+                        throw new InvalidDataException();
                 }
             }
             else if (!Add(entry.Name, entry.Value))
-                return false;
+                throw new InvalidDataException();
         }
-        return ids.Count > 0;
+        if (ids.Count == 0)
+            throw new InvalidDataException();
+        return ids;
     }
 }

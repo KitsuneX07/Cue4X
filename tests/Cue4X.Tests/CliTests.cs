@@ -46,7 +46,7 @@ public partial class CliTests
             var help = await Success(["help", ..path]);
             var example = detail.GetProperty("example").GetString()!;
             Assert.Contains(example, help);
-            if (name.StartsWith("profile ", StringComparison.Ordinal))
+            if (name == "info" || name.StartsWith("profile ", StringComparison.Ordinal))
                 Assert.StartsWith($"cue4x {name}", example);
             else
                 await Success(example.Split(' ')[1..]);
@@ -165,7 +165,7 @@ public partial class CliTests
         return stdout;
     }
 
-    private static async Task<(int Exit, string Stdout, string Stderr)> Run(string[] args, string? directory = null, string? config = null)
+    private static async Task<(int Exit, string Stdout, string Stderr)> Run(string[] args, string? directory = null, string? config = null, string? profile = null)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -175,7 +175,7 @@ public partial class CliTests
             CreateNoWindow = true
         };
         start.WorkingDirectory = directory ?? Environment.CurrentDirectory;
-        start.Environment.Remove("CUE4X_PROFILE");
+        start.Environment["CUE4X_PROFILE"] = profile;
         start.Environment["CUE4X_CONFIG_HOME"] = config ?? Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "cue4x.dll"));
         foreach (var arg in args)
