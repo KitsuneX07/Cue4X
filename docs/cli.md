@@ -202,7 +202,7 @@ $sound = (cue4x inspect $package | ConvertFrom-Json).items[0].id
 cue4x preview $sound
 ```
 
-The Audio.pak fixture yields 200 and 800 frames respectively. Preview accepts one non-streaming single-format SoundWave or standalone track (see Optional single-track decoding below), up to 64 MiB. Omit `--size`. The default is 5000 milliseconds, maximum 30000. Round down to complete frames at the source rate, rejecting a limit below one frame. Short tracks end without padding. Read the top-level `id`, `sampleRateHz`, `channels`, clip `frames`, actual `durationMs`, `bytes` and absolute `path`. Each request writes a fresh PCM16 WAV under the shared PNG preview quota and expiry policy. The CLI never starts playback. Use export for a durable copy.
+The Audio.pak fixture yields 200 and 800 frames respectively. Preview accepts one single-format SoundWave or standalone track (see Optional single-track decoding below), up to 64 MiB. Omit `--size`. The default is 5000 milliseconds, maximum 30000. Round down to complete frames at the source rate, rejecting a limit below one frame. Short tracks end without padding. Read the top-level `id`, `sampleRateHz`, `channels`, clip `frames`, actual `durationMs`, `bytes` and absolute `path`. Each request writes a fresh PCM16 WAV under the shared PNG preview quota and expiry policy. The CLI never starts playback. Use export for a durable copy.
 
 ### Standalone documents
 
@@ -251,7 +251,7 @@ cue4x export "$track" --format audio --output ./out
 cue4x export "$track" --format wav --output ./out
 ```
 
-`audio` writes the original track bytes to `.audio` using the object name or file stem. Identify the payload by its header. A SoundWave contributes only its audio payload. `wav` validates PCM16 RIFF/WAVE or decodes Ogg Vorbis into a PCM16 WAV. Both formats accept mono or stereo, 1–384000 Hz, from non-streaming single-format SoundWave objects or standalone .wav, .ogg and the additional tracks below. Verified fixtures use 8 kHz mono PCM16 in UE4.27 SoundWave and standalone WAV, plus standalone Ogg Vorbis. Unsupported codecs and streaming waves return `unsupported`. Damaged input can return `decode_failed`. Receipts contain paths and sizes. Keep binaries on disk.
+`audio` writes the original track bytes to `.audio` using the object name or file stem. Identify the payload by its header. A SoundWave contributes only its audio payload. `wav` validates PCM16 RIFF/WAVE or decodes Ogg Vorbis into a PCM16 WAV. Both formats accept mono or stereo, 1–384000 Hz, from single-format SoundWave objects or standalone .wav, .ogg and the additional tracks below. Verified fixtures use 8 kHz mono PCM16 in UE4.27 SoundWave and standalone WAV, plus standalone Ogg Vorbis. Streamed PCM16 SoundWave exports and previews use the ordered audio bytes of every chunk, excluding padding. Unsupported codecs return `unsupported`. Damaged input can return `decode_failed`. Receipts contain paths and sizes. Keep binaries on disk.
 
 Use an exact MaterialInstanceConstant object ID for `material` (parameter JSON) or `material-png` (also first available mip PNGs). The primary records the selected ID, child-first chain and effective global parameters. Each entry gives kind, name, source object ID and value (scalar, linear RGBA or Texture2D object ID). Texture file is a sibling filename or null. Match it to the texture receipt by basename. The primary comes first in artifacts. Shared texture IDs share a PNG within a flat request. Batch directories are self-contained.
 

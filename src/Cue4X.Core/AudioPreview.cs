@@ -32,7 +32,8 @@ public static class AudioPreview
                 if (slot >= package.ExportMapLength) throw new SelectionError("not_found");
                 var wave = AssetExport.Sound(package, slot);
                 if (wave == null) return null;
-                if (wave.RawData?.GetDataSize() > maxBytes ||
+                if (wave.RunningPlatformData?.Chunks.Sum(chunk => (long?)chunk?.BulkData.GetDataSize()) > maxBytes ||
+                    wave.RawData?.GetDataSize() > maxBytes ||
                     wave.CompressedFormatData?.Formats.Values.Any(data => data.GetDataSize() > maxBytes) == true)
                     throw new NotSupportedException();
                 return AudioExport.Extract(wave, "wav", durationMs);
