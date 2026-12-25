@@ -79,7 +79,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `profile create <name> --from FILE` | Save settings from an explicit JSON profile. |
 | `profile check <name-or-file>` | Validate settings and report local input availability offline. |
 | `profile update <name> [--from FILE]` | Replace settings from a file or, when omitted, refresh configured remote inputs. On Windows, `keysEndpoint` shares the `keysFile` availability flag and change label. |
-| `info` | Mount and report version, mounted and unavailable archive counts, mapping availability and bounded diagnostics. Successful mounting alone says nothing about property decoding. |
+| `info` | Mount and report version, mounted and unavailable archive counts, mapping availability and bounded diagnostics. A unique metadata-only IoStore global archive counts as mounted when its script metadata loads even without a directory index. Successful mounting alone says nothing about property decoding. |
 | `search [text] [--under prefix]` | Filter visible package paths by literal substring and optional directory prefix at a segment boundary, both ordinal case-insensitive. Omit text to browse. Read only the index unless --scan is explicit. |
 | `inspect <file-id> [--at selector]` | Slice mounted text or page through JSON and localization documents. |
 | `inspect <package-id>` | List export slots in ascending order with name and type when known. Prefer export metadata. Keep unknown types explicit as `null`. |
