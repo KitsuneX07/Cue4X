@@ -20,7 +20,7 @@ internal static class Inspect
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
-        var command = new CliCommand("inspect", "Inspect a SoundWave object for audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, plain text such as txt, ini, csv, tsv, yaml, yml, xml, md, log, cfg, json5, verse, usda, uproject, uplugin, py, js, html, css, cs, sql and other pinned FModel text types, lua, luac, json, locres, locmeta, AssetRegistry.bin (UE4.27 v6 or UE5.8/UE6.0 cooked v24), BinaryConfig.ini (ten branches), stinfo, ushaderbytecode, ushadercode, upipelinecache).",
+        var command = new CliCommand("inspect", "Inspect a SoundWave object for audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, plain text such as txt, ini, csv, tsv, yaml, yml, xml, md, log, cfg, json5, verse, usda, uproject, uplugin, py, js, html, css, cs, sql and other pinned FModel text types, lua, luac (optional Lua 5.3 pseudocode via CUE4X_UNLUAC), json, locres, locmeta, AssetRegistry.bin (UE4.27 v6 or UE5.8/UE6.0 cooked v24), BinaryConfig.ini (ten branches), stinfo, ushaderbytecode, ushadercode, upipelinecache).",
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
@@ -30,7 +30,7 @@ internal static class Inspect
                 partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
             })
         {
-            Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. Text decoding is strict UTF-8 or BOM-marked UTF-16, rejects NUL bytes and never executes code or resolves links. Plain Lua source is inert text; compiled Lua bytecode is not decoded. Shader and pipeline-cache readers expose metadata only and never decode shader code.",
+            Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. Text decoding is strict UTF-8 or BOM-marked UTF-16, rejects NUL bytes and never executes code or resolves links. Plain Lua source is inert text; compiled Lua bytecode (standard Lua 5.3 x64) needs a trusted absolute CUE4X_UNLUAC path to unluac.dll on Windows x64 for a read-only pseudocode preview (30 seconds, 8 MiB output). Shader and pipeline-cache readers expose metadata only and never decode shader code.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
                 "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
             Recovery = "Search again after data changes. Check mappings and payloads if decoding fails.",
@@ -94,7 +94,7 @@ internal static class Inspect
                 if (result.Error == "not_found" && info.Partial) return Partial();
                 if (!id.IsPackage && result.Error is ("unsupported" or "decode_failed"))
                     return Output.Error(Exit.Unavailable, result.Error, "Cannot read this mounted file.",
-                        "Check the file format, encoding and size. Use raw export to preserve original bytes.");
+                        "Check the file format, encoding and size. Use raw export to preserve original bytes. For standard Lua 5.3 bytecode check CUE4X_UNLUAC and restart the daemon.");
                 if (result.Error is "mapping_required" or "decode_failed")
                     return Output.Error(Exit.Unavailable, result.Error, "Cannot decode this selection.",
                         "Verify mappings, parser preset and package payloads.");
@@ -134,7 +134,7 @@ internal static class Inspect
 
     internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false)
     {
-        public Page Read(GameMount mount, Func<ResourceIndex> index)
+        public Page Read(GameMount mount, Func<ResourceIndex> index, CancellationToken cancellation = default)
         {
             try
             {
@@ -160,7 +160,7 @@ internal static class Inspect
                     return new(rows, Position + rows.Length < imports.Matches.Count,
                         Scanned: imports.Scanned, Skipped: imports.Skipped);
                 }
-                var node = Inspection.Open(mount, index(), id).Select(Path);
+                var node = Inspection.Open(mount, index(), id, data => LuaDecoder.Decode(data, cancellation)).Select(Path);
                 if ((Start != null || Length != null) && node.Value is not string)
                     return new(Error: "invalid_argument");
                 if (node.Children == null)

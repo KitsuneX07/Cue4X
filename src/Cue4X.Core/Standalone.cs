@@ -41,12 +41,13 @@ internal static class Standalone
     private static bool LuaBytecode(ReadOnlySpan<byte> data) =>
         data.StartsWith("\x1bLua"u8) || data.StartsWith("\x1bLJ"u8);
 
-    public static Inspection Open(GameFile file)
+    public static Inspection Open(GameFile file, Func<byte[], string>? decodeLua = null)
     {
         if (!BinaryConfig(file) && PlainText(file))
         {
             var data = Read(file);
-            if (Lua(file) && LuaBytecode(data)) throw new SelectionError("unsupported");
+            if (Lua(file) && LuaBytecode(data))
+                return new("", null, "text", decodeLua?.Invoke(data) ?? throw new SelectionError("unsupported"));
             return new("", null, "text", Text(data));
         }
         using var document = Parse(file);
