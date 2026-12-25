@@ -88,7 +88,7 @@ internal static class Profiles
         return path;
     }
 
-    private static LocalProfile Read(string selection) =>
+    internal static LocalProfile Read(string selection) =>
         LocalProfile.Read(selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
             ? LocalProfile.Resolve(selection, Environment.CurrentDirectory, "file.json")
             : Saved(selection));
@@ -178,7 +178,7 @@ internal static class Profiles
         return Validate(report) ?? Output.Json(report);
     }
 
-    private static int Execute(Func<int> action)
+    internal static int Execute(Func<int> action)
     {
         try
         {
