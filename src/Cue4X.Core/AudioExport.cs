@@ -27,7 +27,8 @@ internal static class AudioExport
                     chunk.BulkData.Data is not { } bytes || bytes.Length < chunk.AudioDataSize)
                     throw new InvalidDataException();
             }
-            if (!platform.Chunks[0].BulkData.Data.AsSpan().StartsWith("RIFF"u8))
+            if (platform.AudioFormat.Text.Split('_')[0] is not ("BINKA" or "RADA" or "OPUS" or "OGG") &&
+                !platform.Chunks[0].BulkData.Data.AsSpan().StartsWith("RIFF"u8))
                 throw new NotSupportedException();
         }
         else if (wave.CompressedFormatData?.Formats.Count > 1)
