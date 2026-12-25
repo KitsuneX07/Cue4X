@@ -34,3 +34,5 @@ Unsupported.wav carries a synthetic WMA format tag for the missing codec case.
 `tables/Tables.pak` contains a tagged DataTable with two rows, a DataTable
 missing RowStruct, a StringTable with a negative entry count, and a StringTable with long text, metadata, ordered map
 references and an integer array. Run generate.py to recreate the samples.
+
+`images/Gradient.pak` contains an original 32×16 BGRA8 Texture2D. Red increases to the right, green downwards and alpha from transparent to opaque across each row. Run `generate.py` to regenerate it.
