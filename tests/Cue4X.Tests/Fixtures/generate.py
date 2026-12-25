@@ -34,6 +34,9 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None, scene
                       'Vector2D', 'FramesPerSecond', 'FloatProperty', 'KeyFrames', 'ArrayProperty',
                       'PaperFlipbookKeyFrame', 'Sprite', 'FrameRun'])
     if kind in ('World', 'BlueprintGeneratedClass'):
+        if asset == 'Bend':
+            names.extend(['SplineMeshComponent', 'SplineParams', 'SplineMeshParams', 'EndPos',
+                          'EndTangent', 'SplineBoundaryMax', 'FloatProperty'])
         names.extend(['Level', 'StaticMeshActor', 'StaticMeshComponent', 'PersistentLevel',
                       'Default__Block_C', 'Left', 'Right', 'Part', 'RootComponent', 'StaticMesh', 'ObjectProperty',
                       'RelativeLocation', 'StructProperty', 'Vector', f'/Game/{scene_mesh}', scene_mesh])
@@ -104,6 +107,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None, scene
             imports += name(names[1]) + name('Class') + ints(-1) + name(cls)
     if kind in ('World', 'BlueprintGeneratedClass'):
         for cls in ['Level', 'StaticMeshActor', 'StaticMeshComponent']:
+            if asset == 'Bend' and cls == 'StaticMeshComponent':
+                cls = 'SplineMeshComponent'
             imports += name(names[1]) + name('Class') + ints(-1) + name(cls)
         imports += name(names[1]) + name('Package') + ints(0) + name(f'/Game/{scene_mesh}')
         imports += name(names[3]) + name('StaticMesh') + ints(-6) + name(scene_mesh)
@@ -165,6 +170,16 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None, scene
                     obj += name('ObjectProperty') + bytes(1) + ints(len(slots), *slots)
                 if asset == 'Overridden' and red == 5:
                     obj += name('OverrideMaterials') + name('ArrayProperty') + ints(8, 0) + name('ObjectProperty') + bytes(1) + ints(1, -7)
+                if asset == 'Bend':
+                    params = b''
+                    for key in ('EndPos', 'EndTangent'):
+                        params += name(key) + name('StructProperty') + ints(12, 0) + name('Vector')
+                        params += bytes(17) + pack('<3f', 100, 0, 100)
+                    params += name('None')
+                    obj += name('SplineParams') + name('StructProperty') + ints(len(params), 0)
+                    obj += name('SplineMeshParams') + bytes(17) + params
+                    if red == 5:
+                        obj += name('SplineBoundaryMax') + name('FloatProperty') + ints(4, 0) + bytes(1) + pack('<f', 200)
                 obj += name('RelativeLocation') + name('StructProperty') + ints(12, 0) + name('Vector')
                 obj += bytes(17) + pack('<3f', red * 10, 20, 0) + end
             exports += ints(cls, 0, 0, outer) + name(label) + ints(49 if cls == 1 else 3)
@@ -499,6 +514,7 @@ pak('meshes/Preview.pak', package('Gallery', range(6), kind='World', scene_mesh=
     package('Overridden', range(6), kind='World', scene_mesh='Bound'))
 pak('meshes/Painted.pak', package('Painted', range(6), kind='World', scene_mesh='Bound') |
     package('Painted_C', range(3), kind='BlueprintGeneratedClass', scene_mesh='Bound'))
+pak('meshes/Bend.pak', package('Bend', range(6), kind='World'))
 pak('meshes/Scene.pak', package('Stage', range(6), kind='World'))
 pak('meshes/Packed.pak', package('Packed', [0, 4, 5], kind='Skeleton'))
 pak('meshes/Segments.pak', package('Rigs', [0, 1, 6, 7, 8, 9, 10, 11], kind='Skeleton'))

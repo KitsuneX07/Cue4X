@@ -1,3 +1,4 @@
+using CUE4Parse.UE4.Assets.Exports.Component.SplineMesh;
 using CUE4Parse.UE4.Assets.Exports.Paper2D;
 using CUE4Parse_Conversion.Textures.Paper2D;
 using System.Text.RegularExpressions;
@@ -229,7 +230,7 @@ public static class AssetExport
                     if (mesh || format is "heightmap" or "weightmap" or "abc" or "psa" or "ueanim" or "uepose")
                     {
                         var obj = Inspection.Decode(plan.Package, plan.Slot);
-                        if (includeMaterials && obj is not (UStaticMesh or USkeletalMesh or UWorld or UBlueprintGeneratedClass)) throw new SelectionError("unsupported");
+                        if (includeMaterials && obj is not (USplineMeshComponent or UStaticMesh or USkeletalMesh or UWorld or UBlueprintGeneratedClass)) throw new SelectionError("unsupported");
                         if (format is "heightmap" or "weightmap")
                             return LandscapeImages.Write(plan.Id, obj, profile.Versions.Platform, format, plan.Path,
                                 directory, profile.Root, overwrite, paths, token);

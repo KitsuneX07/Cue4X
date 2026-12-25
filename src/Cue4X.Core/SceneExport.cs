@@ -1,3 +1,4 @@
+using CUE4Parse.UE4.Assets.Exports.Component.SplineMesh;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.Actor;
@@ -91,7 +92,7 @@ internal static class SceneExport
                 actor.GetOrDefault<FPackageIndex[]>("BlueprintCreatedComponents", []).Length != 0 ||
                 actor.GetOrDefault<FPackageIndex[]>("InstanceComponents", []).Length != 0)
                 throw new SelectionError("unsupported");
-            if (component.ExportType != "StaticMeshComponent" ||
+            if (component.ExportType is not ("StaticMeshComponent" or "SplineMeshComponent") ||
                 component.GetOrDefault<FPackageIndex>("AttachParent") is { IsNull: false })
                 throw new SelectionError("unsupported");
             AddInstance(pointer, component, MeshFile(component));
@@ -137,14 +138,14 @@ internal static class SceneExport
             if (source == null || source.IsNull) throw new SelectionError("not_found");
             var (target, package, slot) = dependencies.ResolveAsset(source, sourceId);
             var overrides = materials == null ? [] : component.OverrideMaterials;
-            var variant = target;
+            var variant = component is USplineMeshComponent ? target + ":" + component.GetPathName() : target;
             if (overrides.Any(value => value is { IsNull: false }))
                 variant += ":" + string.Join(",", overrides.Select(value => value?.Index ?? 0));
             if (!meshes.TryGetValue(variant, out var file))
             {
                 if (Inspection.Decode(package, slot) is not UStaticMesh { ExportType: "StaticMesh" } mesh)
                     throw new SelectionError("unsupported");
-                file = AddMesh(variant, mesh, target, overrides);
+                file = AddMesh(variant, mesh, target, overrides, component as USplineMeshComponent);
             }
             return file;
         }
@@ -170,7 +171,7 @@ internal static class SceneExport
             AddInstance(pointer, component, AddMesh($"landscape:{sourceId}:{pointer.Index}", terrain));
         }
 
-        string AddMesh(string target, UObject mesh, string? meshId = null, FPackageIndex?[]? overrides = null)
+        string AddMesh(string target, UObject mesh, string? meshId = null, FPackageIndex?[]? overrides = null, USplineMeshComponent? spline = null)
         {
             var file = Path.GetFileNameWithoutExtension(path) + ".mesh" + meshes.Count + ".usda";
             var destination = Path.Combine(directory, file);
@@ -186,7 +187,7 @@ internal static class SceneExport
                 var data = Encode();
                 outputs.Add(new(destination, () => data, "mesh"));
             }
-            byte[] Encode() => MeshExport.SceneMesh(mesh, profile.Versions.Platform, meshId ?? target, materials, outputs, shared, sourceId, overrides);
+            byte[] Encode() => MeshExport.SceneMesh(mesh, profile.Versions.Platform, meshId ?? target, materials, outputs, shared, sourceId, overrides, spline);
             return file;
         }
 
