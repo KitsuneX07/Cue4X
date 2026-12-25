@@ -15,29 +15,35 @@ namespace Cue4X.Core;
 internal static class SceneExport
 {
     internal static Artifact Write(UObject scene, string id, ObjectDependency dependencies, LocalProfile profile,
-        string path, string directory, bool overwrite, HashSet<string> paths, CancellationToken token)
+        string path, string directory, bool overwrite, HashSet<string> paths, CancellationToken token, string? streamingLevel = null)
     {
         var root = UsdPrim.Def("Scope", scene is UWorld ? "PersistentLevel" : "Blueprint");
-        var stage = new UsdStage(root);
-        var outputs = new List<RawExport.Output> { new(path, stage.SerializeToBinary) };
+        var sourceId = id;
+        var outputs = new List<RawExport.Output> { new(path, () => new UsdStage(root).SerializeToBinary()) };
         var meshes = new Dictionary<string, string>();
         // Local fixed-depth edges only. Never chase streaming or attachment graphs.
-        var actors = new HashSet<int>();
         if (scene is UWorld world)
         {
-            var level = Local<ULevel>(world.PersistentLevel);
-            foreach (var pointer in level.Actors)
+            if (streamingLevel == null) AddLevel(world);
+            else
             {
-                token.ThrowIfCancellationRequested();
-                if (pointer == null || pointer.IsNull) continue;
-                if (!actors.Add(pointer.Index)) throw new SelectionError("decode_failed");
-                var actor = Local<AActor>(pointer);
-                if (actor.ExportType is "WorldSettings" or "LevelScriptActor") continue;
-                if (actor is ALandscapeProxy terrain) AddLandscape(terrain, pointer);
-                else if (actor is AStaticMeshActor) AddActor(actor, pointer);
-                else if (actor.GetType() == typeof(AActor) || actor is AInstancedFoliageActor)
-                    AddComponents(actor, pointer);
-                else throw new SelectionError("unsupported");
+                var selected = ResourceId.Parse(streamingLevel);
+                var owner = ResourceId.Parse(id);
+                if (selected.Version != owner.Version) throw new SelectionError("stale_id");
+                if (selected.Path != owner.Path || selected.Slot is not int slot)
+                    throw new SelectionError("invalid_argument");
+                var matches = (world.StreamingLevels ?? []).Where(x => x is { IsExport: true } && x.Index - 1 == slot).Take(2).ToArray();
+                if (matches.Length != 1) throw new SelectionError(matches.Length == 0 ? "not_found" : "ambiguous_source");
+                var link = Local<ULevelStreaming>(matches[0]);
+                if (link.ExportType != "LevelStreamingAlwaysLoaded" ||
+                    link.WorldAsset is not { } asset || !string.IsNullOrEmpty(asset.SubPathString))
+                    throw new SelectionError("unsupported");
+                var (childId, child) = dependencies.ResolveWorld(asset.AssetPathName.Text);
+                if (ResourceId.Parse(childId).Path == owner.Path || child.StreamingLevels is { Length: > 0 }) throw new SelectionError("unsupported");
+                sourceId = childId;
+                root = UsdPrim.Def("Xform", $"StreamingLevel_{slot}");
+                root.Add(Attributes(link.LevelTransform ?? FTransform.Identity));
+                AddLevel(child);
             }
         }
         else if (scene is UBlueprintGeneratedClass blueprint)
@@ -50,7 +56,28 @@ internal static class SceneExport
             AddActor(defaults, blueprint.ClassDefaultObject);
         }
         if (meshes.Count == 0) throw new SelectionError("unsupported");
-        return RawExport.Publish(id, outputs.ToArray(), directory, profile.Root, overwrite, token);
+        return RawExport.Publish(id, outputs.ToArray(), directory, profile.Root, overwrite, token) with { StreamingLevel = streamingLevel };
+
+        void AddLevel(UWorld map)
+        {
+            var actors = new HashSet<int>();
+            var level = Local<ULevel>(map.PersistentLevel);
+            foreach (var pointer in level.Actors)
+            {
+                token.ThrowIfCancellationRequested();
+                if (pointer == null || pointer.IsNull) continue;
+                if (!actors.Add(pointer.Index)) throw new SelectionError("decode_failed");
+                var actor = Local<AActor>(pointer);
+                if (streamingLevel != null && actor is AWorldSettings { WorldPartition.IsNull: false })
+                    throw new SelectionError("unsupported");
+                if (actor.ExportType is "WorldSettings" or "LevelScriptActor") continue;
+                if (actor is ALandscapeProxy terrain) AddLandscape(terrain, pointer);
+                else if (actor is AStaticMeshActor) AddActor(actor, pointer);
+                else if (actor.GetType() == typeof(AActor) || actor is AInstancedFoliageActor)
+                    AddComponents(actor, pointer);
+                else throw new SelectionError("unsupported");
+            }
+        }
 
         void AddActor(UObject actor, FPackageIndex pointer)
         {
@@ -104,7 +131,7 @@ internal static class SceneExport
         {
             var source = component.GetOrDefault<FPackageIndex>("StaticMesh");
             if (source == null || source.IsNull) throw new SelectionError("not_found");
-            var (target, package, slot) = dependencies.ResolveAsset(source, id);
+            var (target, package, slot) = dependencies.ResolveAsset(source, sourceId);
             if (!meshes.TryGetValue(target, out var file))
             {
                 if (Inspection.Decode(package, slot) is not UStaticMesh { ExportType: "StaticMesh" } mesh)
@@ -132,7 +159,7 @@ internal static class SceneExport
             }
             if (seen.Count == 0) throw new SelectionError("not_found");
             // LandscapeMeshDto already includes each tile offset in actor space.
-            AddInstance(pointer, component, AddMesh($"landscape:{pointer.Index}", terrain));
+            AddInstance(pointer, component, AddMesh($"landscape:{sourceId}:{pointer.Index}", terrain));
         }
 
         string AddMesh(string target, UObject mesh)
