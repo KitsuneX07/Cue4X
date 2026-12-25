@@ -8,7 +8,7 @@ internal sealed class JobQueue : IDisposable
     internal sealed class SearchFailure(string code) : Exception { public string Code => code; }
     internal sealed record Status(string Id, string State, int Succeeded, int Failed, string? Error, int PackagesRead = 0);
     internal sealed record Result(MountInfo? Info = null, Search.Page? Page = null, string[]? Fields = null,
-        string? Key = null, int Offset = 0, int Size = 0, Versions.Receipt? Snapshot = null, Versions.Page? Diff = null);
+        string? Key = null, int Offset = 0, int Size = 0, Versions.Receipt? Snapshot = null, Versions.Page? Diff = null, Cue4X.Core.Artifact[]? Receipts = null);
     internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null);
 
     private sealed class Job
@@ -82,6 +82,7 @@ internal sealed class JobQueue : IDisposable
             lock (pending)
             {
                 var job = work.Job;
+                if (data?.Receipts != null) job.Data = data;
                 if (job.Stop.IsCancellationRequested)
                     Finish(job, "canceled");
                 else if (error != null)
@@ -100,6 +101,8 @@ internal sealed class JobQueue : IDisposable
     private void Finish(Job job, string state, string? error = null)
     {
         job.Status = new(job.Status.Id, state, state == "completed" ? 1 : 0, error == null ? 0 : 1, error, job.Status.PackagesRead);
+        if (job.Data?.Receipts is { } items)
+            job.Status = job.Status with { Succeeded = items.Count(i => i.Written), Failed = items.Count(i => !i.Written) };
         job.Stop.Dispose();
         job.Finished = lastFinish = milliseconds();
         Trim();
@@ -136,6 +139,7 @@ internal sealed class JobQueue : IDisposable
                 }
             }
             if (action != "result") return new(job.Status);
+            if (job.Data?.Receipts != null) return new(Data: job.Data, Error: job.Status.State == "canceled" ? "job_canceled" : null);
             return new(Data: job.Data, Error: job.Status.State switch
             {
                 "completed" => null,

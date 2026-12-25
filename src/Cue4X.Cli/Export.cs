@@ -9,11 +9,53 @@ internal static class Export
 {
     internal sealed record Result(Artifact[]? Items = null, string? Error = null);
 
-    internal sealed record Query(string[] Ids, string Directory, bool Overwrite, string Format, int? Quality)
+    internal sealed record Query(string[] Ids, string Directory, bool Overwrite, string Format, int? Quality,
+        string? Folder = null, bool Batch = false, bool Flat = false)
     {
-        public Result Run(LocalProfile profile, GameMount mount, Func<ResourceIndex> index)
+        public Result Run(LocalProfile profile, GameMount mount, Func<ResourceIndex> index,
+            CancellationToken token = default, Action<int>? progress = null)
         {
-            try { return new(AssetExport.Write(profile, mount, index(), Ids, Directory, Overwrite, Format, Quality)); }
+            try
+            {
+                var resources = index();
+                if (!Batch) return new(AssetExport.Write(profile, mount, resources, Ids, Directory, Overwrite, Format, Quality, token));
+                var values = Ids;
+                if (Folder != null)
+                {
+                    if (Folder.Length < 66 || Folder[64] != ':' || !ResourceId.ValidVersion(Folder[..64]))
+                        return new(Error: "invalid_argument");
+                    if (Folder[..64] != resources.Version) return new(Error: "stale_id");
+                    var prefix = Folder[65..] + "/";
+                    if (!ResourceId.ValidPath(Folder[65..]) || Format is not ("raw" or "json"))
+                        return new(Error: "invalid_argument");
+                    if (resources.Conflicts.Any(c => c.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                        return new(Error: "ambiguous_source");
+                    values = resources.Entries.Where(e => e.Id.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                        && (Format == "raw" || e.Id.IsPackage)).Take(101).Select(e => e.Id.ToString()).ToArray();
+                }
+                if (values.Length == 0) return new(Error: "not_found");
+                if (values.Length > 100) return new(Error: "invalid_argument");
+                var receipts = new List<Artifact>();
+                var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var value in values)
+                {
+                    if (token.IsCancellationRequested) break;
+                    try
+                    {
+                        var resource = ResourceId.Parse(value);
+                        var path = resource.Path;
+                        if (path.Contains(':')) throw new SelectionError("invalid_argument");
+                        var destination = Flat ? Directory : Path.Combine(Directory, path).Replace('/', Path.DirectorySeparatorChar);
+                        if (!Flat && resource.Slot is int slot)
+                            destination = Path.Combine(destination, slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        receipts.Add(AssetExport.Write(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, paths).Single());
+                    }
+                    catch (SelectionError error) { receipts.Add(new(value, false, Code: error.Code)); }
+                    catch (Exception) { receipts.Add(new(value, false, Code: "io_error")); }
+                    progress?.Invoke(receipts.Count);
+                }
+                return new(receipts.ToArray());
+            }
             catch (SelectionError error) { return new(Error: error.Code); }
             catch (InvalidSetting) { return new(Error: "invalid_argument"); }
             catch (Exception) { return new(Error: "io_error"); }
@@ -22,7 +64,7 @@ internal static class Export
 
     public static Command Create()
     {
-        var ids = new Argument<string[]>("id") { Arity = new ArgumentArity(1, 20), Description = "1–20 package or file IDs from search for raw, package or object IDs for JSON, object IDs from inspect or standalone audio file IDs from search." };
+        var ids = new Argument<string[]>("id") { Arity = new ArgumentArity(0, 20), Description = "1–20 package or file IDs from search for raw, package or object IDs for JSON, object IDs from inspect or standalone audio file IDs from search." };
         var format = new Option<string>("--format") { Required = true, Description = "json (package or object properties and tables), raw (mounted files with available package companions), png, jpeg (.jpg, drops alpha), webp (100 lossless), tga (32-bit RLE) for Texture2D, audio (original .audio payload), wav (PCM16 WAV or decoded Ogg Vorbis). Mono/stereo non-streaming SoundWave or standalone .wav/.ogg, PCM16 or Vorbis only." };
         var quality = new Option<int?>("--quality") { Description = "JPEG or WebP only, 1–100 (default 100). JPEG is lossy. WebP below 100 is lossy and preserves alpha." };
         var output = new Option<string>("--output") { Required = true, Description = "Destination directory relative to caller or absolute." };
@@ -36,9 +78,15 @@ internal static class Export
             Conversions = ["raw", "png", "jpeg", "webp", "tga", "audio", "wav", "json"],
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
                 "mapping_required", "unsupported", "decode_failed", "io_error", "output_exists", "daemon_unavailable", "partial"],
-            Cost = "Mount once, export up to 20 resources synchronously.",
+            Cost = "1–20 positional IDs or up to 100 batch items. Default synchronous.",
             Recovery = "Retry only failed IDs after fixing the destination or data."
         };
+        var folder = new Option<string>("--folder") { Description = "VERSION:mounted/path, recursive, raw or json packages (1–100). Use a fresh output directory." };
+        var manifest = new Option<string>("--ids-file") { Description = "UTF-8 file with 1–100 exact IDs, one per line. Batch output uses one directory per mounted path." };
+        var background = new Option<bool>("--async") { Arity = ArgumentArity.Zero, Description = "Queue export and page receipts with jobs result." };
+        command.Add(folder);
+        command.Add(manifest);
+        command.Add(background);
         command.Add(ids);
         command.Add(format);
         command.Add(quality);
@@ -53,7 +101,18 @@ internal static class Export
             var level = p.GetValue(quality);
             if (level.HasValue && (target is not ("jpeg" or "webp") || level is < 1 or > 100))
                 return Output.Invalid("Use --quality 1–100 only with jpeg or webp.");
-            var values = p.GetValue(ids)!;
+            var values = p.GetValue(ids) ?? [];
+            var scope = p.GetValue(folder);
+            var file = p.GetValue(manifest);
+            if ((values.Length > 0 ? 1 : 0) + (scope != null ? 1 : 0) + (file != null ? 1 : 0) != 1 ||
+                p.GetValue(background) && p.GetValue(independent))
+                return Output.Invalid("Choose IDs, --folder or --ids-file. Async requires the daemon.");
+            if (file != null)
+            {
+                try { values = File.ReadLines(file).Take(101).ToArray(); }
+                catch (Exception) { return Output.Invalid("Cannot read ID file."); }
+                if (values.Length is < 1 or > 100) return Output.Invalid("Supply 1–100 IDs.");
+            }
             try
             {
                 foreach (var value in values)
@@ -80,7 +139,9 @@ internal static class Export
             var settings = Profiles.Read(selection);
             try
             {
-                var query = new Query(values, directory, p.GetValue(overwrite), target, level);
+                var query = new Query(values, directory, p.GetValue(overwrite), target, level, scope, file != null || scope != null || p.GetValue(background), file == null && scope == null);
+                if (p.GetValue(background))
+                    return Jobs.Call(() => Daemon.Jobs("submit", cancellation, selection: selection, export: query));
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, export: query).Export!;
                 if (result.Error != null) return Failure(result.Error);
                 var items = result.Items!;

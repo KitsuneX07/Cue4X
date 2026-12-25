@@ -69,11 +69,11 @@ internal static class Daemon
     }
 
     public static JobQueue.Response Jobs(string action, CancellationToken token, string? id = null,
-        string? selection = null, Search.Filter? filter = null, string[]? fields = null, Versions.Query? inventory = null)
+        string? selection = null, Search.Filter? filter = null, string[]? fields = null, Versions.Query? inventory = null, Export.Query? export = null)
     {
         if (!Supported) throw new Unavailable();
         var request = new Request(Build, action, selection == null ? null : Profiles.Location(selection),
-            selection != null && !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), filter, Fields: fields, Id: id, Inventory: inventory);
+            selection != null && !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), filter, Fields: fields, Id: id, Inventory: inventory, Export: export);
         Reply reply;
         try { reply = Exchange(request, action is "submit" or "inventory", token); }
         catch (Exception) { throw new Unavailable(); }
@@ -88,7 +88,7 @@ internal static class Daemon
         if (independent || !Supported)
         {
             using var session = new MountSession();
-            return session.Use(settings, (mount, index) => (mount.Info, filter?.Find(mount, index, cancellation), inspection?.Read(mount, index), export?.Run(settings, mount, index), preview?.Run(settings, mount, index)), cancellation);
+            return session.Use(settings, (mount, index) => (mount.Info, filter?.Find(mount, index, cancellation), inspection?.Read(mount, index), export?.Run(settings, mount, index, cancellation), preview?.Run(settings, mount, index)), cancellation);
         }
 
         var file = Profiles.Location(selection);
@@ -307,6 +307,17 @@ internal static class Daemon
 
         if (request.Action is "list" or "job-status" or "cancel" or "result")
             return new Reply(true, Jobs: jobs.Read(request.Action, request.Id));
+        if (request.Action == "submit" && request.Export is { } exportQuery)
+            return new Reply(true, Jobs: jobs.Submit((token, progress) =>
+            {
+                var profile = ReadProfile(request);
+                return background.Use(profile, (mount, index) =>
+                {
+                    var result = exportQuery.Run(profile, mount, index, token, progress);
+                    if (result.Error != null) throw new JobQueue.SearchFailure(result.Error);
+                    return new JobQueue.Result(Receipts: result.Items);
+                }, token);
+            }));
         if (request.Action is "submit" or "inventory" && request.Inventory is { } query)
         {
             if (request.Action == "submit")

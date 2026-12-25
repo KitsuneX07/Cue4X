@@ -30,7 +30,7 @@ internal static class RawExport
     }
 
     internal static Artifact[] Write(IFileProvider provider, ResourceIndex index, string[] ids,
-        string directory, string root, bool overwrite, HashSet<string> paths)
+        string directory, string root, bool overwrite, HashSet<string> paths, CancellationToken token)
     {
         var plans = new List<(string Id, Member[] Members)>();
         foreach (var id in ids)
@@ -52,10 +52,10 @@ internal static class RawExport
             }
             plans.Add((id, members.ToArray()));
         }
-        return plans.Select(plan => Publish(plan.Id, plan.Members, directory, root, overwrite)).ToArray();
+        return plans.Select(plan => Publish(plan.Id, plan.Members, directory, root, overwrite, token)).ToArray();
     }
 
-    private static Artifact Publish(string id, Member[] members, string directory, string root, bool overwrite)
+    private static Artifact Publish(string id, Member[] members, string directory, string root, bool overwrite, CancellationToken token)
     {
         var published = new List<MemberReceipt>();
         var staged = new List<string>();
@@ -70,6 +70,7 @@ internal static class RawExport
             }
             foreach (var member in members)
             {
+                token.ThrowIfCancellationRequested();
                 var temp = Path.Combine(directory, Path.GetRandomFileName());
                 using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 staged.Add(temp);
@@ -82,6 +83,7 @@ internal static class RawExport
                 AssetExport.CheckDirectory(directory, root);
                 if (AssetExport.Linked(path)) throw new IOException();
                 var size = new FileInfo(staged[i]).Length;
+                token.ThrowIfCancellationRequested();
                 try { File.Move(staged[i], path, overwrite); }
                 catch (IOException) when (!overwrite && File.Exists(path)) { throw new SelectionError("output_exists"); }
                 staged[i] = "";
@@ -93,7 +95,7 @@ internal static class RawExport
         }
         catch (Exception error)
         {
-            return new Artifact(id, false, Code: error is SelectionError failure ? failure.Code : "io_error",
+            return new Artifact(id, false, Code: error is OperationCanceledException ? "canceled" : error is SelectionError failure ? failure.Code : "io_error",
                 Artifacts: published.Count == 0 ? null : published.ToArray());
         }
         finally
