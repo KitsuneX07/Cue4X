@@ -366,3 +366,20 @@ schema = ints(2) + bytes([5]) + b'Probe' + bytes([5]) + b'Score' + ints(0, 1)
 schema += ints(0, -1) + pack('<HHHBiB', 1, 1, 0, 1, 1, 2)
 mapping = pack('<HBBII', 0x30C4, 0, 0, len(schema), len(schema)) + schema
 (Path(__file__).parent / 'mapped/Probe.usmap').write_bytes(mapping)
+
+Path(__file__).with_name('documents').mkdir(exist_ok=True)
+meta = pack('<4IB', 0xA14CEE4F, 0x83554868, 0xBD464C6C, 0x7C50DA70, 2)
+resource = pack('<4IB', 0x7574140E, 0xFC034A67, 0x9D90154A, 0x1B7F37C3, 3)
+entries = ints(1, 1, 0) + string('Menu') + ints(1, 0) + string('Play') + ints(73, 0)
+pak('documents/Pages.pak', {
+    'Guide.ini': ('界' * 300 + '🚀end').encode(),
+    'Sheet.csv': 'a,b'.encode('utf-16'),
+    'Plain.yaml': b'a: null',
+    'Layout.xml': b'<root>&external;</root>',
+    'Options.json': '{"name":"中文","values":[null,42,true]}'.encode(),
+    'Bad.json': b'{"key":',
+    'Invalid.txt': bytes([255]),
+    'Words.locres': resource + pack('<q', 25 + len(entries)) + entries + ints(1, -3) + '开始'.encode('utf-16le') + bytes(2) + ints(1),
+    'Target.locmeta': meta + string('en') + string('en/Words.locres') + ints(2) + string('en') + string('zh') + ints(1),
+    'Broken.locres': ints(1, 0, 2147483647),
+})

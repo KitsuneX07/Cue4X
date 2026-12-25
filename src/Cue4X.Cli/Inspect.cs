@@ -8,27 +8,27 @@ internal static class Inspect
 {
     public static Command Create()
     {
-        var target = new Argument<string>("id") { Description = "Package ID from search or object ID from a package page." };
+        var target = new Argument<string>("id") { Description = "Standalone file ID or package ID from search or object ID from a package page." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
-        var at = new Option<string>("--at") { Description = "Object child ordinals, e.g. /1/0. Copy at from a row." };
-        var fields = new Option<string>("--fields") { Description = "Comma-separated name,type and package id,slot or object at,value,count,truncated. Retains id or at." };
+        var at = new Option<string>("--at") { Description = "Object or file child ordinals, e.g. /1/0. Copy at from a row." };
+        var fields = new Option<string>("--fields") { Description = "Comma-separated name,type and package id,slot or object/file at,value,count,truncated. Retains id or at." };
         var offset = new Option<int?>("--offset") { Description = "Selected string start in Unicode scalars (default 0)." };
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
-        var command = new CliCommand("inspect", "List package exports or inspect one level of an object.",
+        var command = new CliCommand("inspect", "List package exports or inspect one level of an object or standalone file (txt, ini, csv, yaml, yml, xml, json, locres, locmeta).",
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
-                items = new[] { new { id = "object ID (package rows)", slot = "integer", at = "selector (object rows)",
+                items = new[] { new { id = "object ID (package rows)", slot = "integer", at = "selector (object or file rows)",
                     name = "string|null", type = "string|null", count = "integer", value = "scalar|null|reference", truncated = "boolean" } },
                 next = "string|null", selected = new { at = "selector", value = "scalar|null|reference", nextOffset = "integer|null (strings)" },
                 partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
             })
         {
-            Cost = "Mount and read export metadata. Object IDs decode the selected export.",
+            Cost = "Mount and read export metadata. Object IDs decode the selected export. Standalone documents read up to 8 MiB.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
-                "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "daemon_unavailable", "partial"],
+                "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
             Recovery = "Search again after data changes. Check mappings and payloads if decoding fails."
         };
         command.Add(independent);
@@ -51,10 +51,10 @@ internal static class Inspect
             try
             {
                 var id = ResourceId.Parse(p.GetValue(target)!);
-                var package = id.Slot == null;
+                var package = id.IsPackage && id.Slot == null;
                 var slicing = start.HasValue || count.HasValue;
-                if (!id.IsPackage || package && (selector != null || slicing) || start < 0 || count is < 1 or > 4096 ||
-                    slicing && (selector == null || token != null || p.GetResult(limit) is { Implicit: false }))
+                if (package && (selector != null || slicing) || start < 0 || count is < 1 or > 4096 ||
+                    slicing && (id.IsPackage && selector == null || token != null || p.GetResult(limit) is { Implicit: false }))
                     throw new SelectionError("invalid_argument");
 
                 var path = new List<int>();
@@ -87,6 +87,9 @@ internal static class Inspect
                 if (new Paging("inspect", info.Version, key).Validate(size, token, out _) is int invalid) return invalid;
                 if (result!.Error == "invalid_cursor") return Paging.InvalidCursor();
                 if (result.Error == "not_found" && info.Partial) return Partial();
+                if (!id.IsPackage && result.Error is ("unsupported" or "decode_failed"))
+                    return Output.Error(Exit.Unavailable, result.Error, "Cannot read this mounted document.",
+                        "Check the file format, encoding and size. Use raw export to preserve original bytes.");
                 if (result.Error is "mapping_required" or "decode_failed")
                     return Output.Error(Exit.Unavailable, result.Error, "Cannot decode this selection.",
                         "Verify mappings, parser preset and package payloads.");
@@ -131,13 +134,13 @@ internal static class Inspect
                 if (Position < 0 || Size is < 1 or > 100 || Start < 0 || Length is < 1 or > 4096)
                     return new(Error: "invalid_argument");
                 var id = ResourceId.Parse(Target);
-                if (Path.Length > 256 || Fields.Length > 16 || !id.IsPackage || id.Slot == null && Path.Length != 0 ||
-                    (Start != null || Length != null) && (Path.Length == 0 || Position != 0))
+                if (Path.Length > 256 || Fields.Length > 16 || id.IsPackage && id.Slot == null && Path.Length != 0 ||
+                    (Start != null || Length != null) && (id.IsPackage && Path.Length == 0 || Position != 0))
                     return new(Error: "invalid_argument");
                 if (mount.Info.Version != id.Version) return new(Error: "stale_id");
                 if (Incoming)
                 {
-                    if (id.Slot != null || Path.Length != 0 || Start != null || Length != null ||
+                    if (!id.IsPackage || id.Slot != null || Path.Length != 0 || Start != null || Length != null ||
                         Fields.Any(field => field is not ("id" or "path"))) return new(Error: "invalid_argument");
                     var imports = PackageImports.Incoming(index(), Target);
                     if (Position > 0 && Position >= imports.Matches.Count) return new(Error: "invalid_cursor");

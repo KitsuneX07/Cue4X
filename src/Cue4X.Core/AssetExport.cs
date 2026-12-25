@@ -71,7 +71,7 @@ public static class AssetExport
             }
             if (format is "json" or "metadata")
             {
-                if (!selection.File.IsUePackage) throw new SelectionError("invalid_argument");
+                if (format == "metadata" && !selection.File.IsUePackage) throw new SelectionError("invalid_argument");
                 name = selection.File.NameWithoutExtension + (slot < 0 ? "" : $".{slot}");
             }
             else if (package != null)
@@ -106,7 +106,9 @@ public static class AssetExport
             byte[] bytes;
             try
             {
-                if (format is "json" or "metadata")
+                if (format == "json" && !plan.File.IsUePackage)
+                    bytes = Standalone.Json(plan.File);
+                else if (format is "json" or "metadata")
                 {
                     if (format == "metadata" && plan.File is FIoStoreEntry)
                         return new Artifact(plan.Id, false, Code: "unsupported");
