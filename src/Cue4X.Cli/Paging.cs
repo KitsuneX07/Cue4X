@@ -1,0 +1,58 @@
+using System.CommandLine;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Cue4X.Cli;
+
+internal sealed class Paging(string command, string version, string text)
+{
+    public static (Option<int>, Option<string>) Options()
+    {
+        var limit = new Option<int>("--limit")
+        {
+            HelpName = "count",
+            Description = "Rows per page, 1 to 100 (default 20).",
+            DefaultValueFactory = _ => 20
+        };
+        var cursor = new Option<string>("--cursor")
+        {
+            HelpName = "token",
+            Description = "Continue the same query with the previous page's next token."
+        };
+        return (limit, cursor);
+    }
+
+    public int? Validate(int limit, string? cursor, out int offset)
+    {
+        offset = 0;
+        if (limit is < 1 or > 100)
+            return Output.Error(Exit.InvalidRequest, "invalid_argument", "--limit is out of range.",
+                "Choose a page size between 1 and 100.", "--limit");
+
+        if (cursor is not null)
+        {
+            var parts = cursor.Split('.');
+            if (parts.Length != 3 || !int.TryParse(parts[1], out offset) || offset <= 0 ||
+                cursor != Cursor(parts[0], text, offset))
+                return InvalidCursor();
+            if (parts[0] != version)
+                return Output.Error(Exit.Conflict, "stale_cursor", "The inventory changed.",
+                    "Restart the query without --cursor.", "--cursor");
+        }
+
+        return null;
+    }
+
+    public string? Next(bool more, int position) => more ? Cursor(version, text, position) : null;
+
+    public static int InvalidCursor() =>
+        Output.Error(Exit.InvalidRequest, "invalid_cursor", "Cursor does not match this query.",
+            "Repeat the original query or omit --cursor.", "--cursor");
+
+    private string Cursor(string version, string text, int offset)
+    {
+        var key = $"{command}:{version}:{offset}:{text}";
+        var digest = SHA256.HashData(Encoding.UTF8.GetBytes(key));
+        return $"{version}.{offset}.{Convert.ToHexString(digest.AsSpan(0, 16))}";
+    }
+}

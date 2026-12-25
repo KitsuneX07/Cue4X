@@ -1,5 +1,7 @@
 using System.CommandLine;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Security.Cryptography;
 using Cue4X.Core;
 
 namespace Cue4X.Cli;
@@ -10,7 +12,7 @@ internal static class Profiles
 
     public static Command Create()
     {
-        var file = new Argument<string>("file.json") { Description = "Local JSON profile. Resolve inputs beside it." };
+        var file = new Argument<string>("name-or-file") { Description = "Saved name or local .json file. Resolve inputs beside it." };
         var check = new CliCommand("check", "Validate a local profile and its inputs offline.", Example,
             new { game = "string", root = "boolean", mappings = "boolean|null", keysFile = "boolean|null" })
         {
@@ -19,28 +21,168 @@ internal static class Profiles
             Recovery = "Check root and game in the JSON and verify access to configured files.",
         };
         check.Add(file);
-        check.SetAction(parsed => Check(parsed.GetValue(file)!));
-        return new Command("profile", "Validate local game profiles.") { check };
+        check.SetAction(p => Execute(() => Check(Read(p.GetValue(file)!))));
+        var (limit, cursor) = Paging.Options();
+        var list = new CliCommand("list", "List saved profiles in ordinal name order.", "cue4x profile list",
+            new { items = new[] { new { name = "string", game = "string" } }, next = "string|null" })
+        {
+            Cost = "Read saved settings only.",
+            Errors = ["invalid_argument", "invalid_cursor", "stale_cursor", "invalid_field", "io_error", "internal"],
+            Recovery = "Restart without --cursor after changes."
+        };
+        list.Add(limit);
+        list.Add(cursor);
+        list.SetAction(p => Execute(() => List(p.GetValue(limit), p.GetValue(cursor))));
+        var group = new Command("profile", "Manage local game profiles.") { check, list, Save(false), Save(true) };
+        group.SetAction(_ => Output.Invalid("Specify a profile command."));
+        return group;
     }
 
-    private static int Check(string path)
+    private static Command Save(bool update)
+    {
+        var name = new Argument<string>("name") { Description = "Saved name without a .json suffix." };
+        var from = new Option<string>("--from") { Required = true, Description = "Source JSON profile." };
+        var verb = update ? "update" : "create";
+        var command = new CliCommand(verb, update ? "Replace an existing profile." : "Save a new profile.",
+            $"cue4x profile {verb} demo --from ./demo.json", new { name = "string", game = "string" })
+        {
+            Cost = "Validate local inputs and save resolved settings.",
+            Errors = ["invalid_argument", "invalid_field", "io_error", "output_exists", "internal"],
+            Recovery = "Check profile list, source settings and local input access."
+        };
+        command.Add(name);
+        command.Add(from);
+        command.SetAction(p => Execute(() => Write(p.GetValue(name)!, p.GetValue(from)!, update)));
+        return command;
+    }
+
+    private static string DirectoryPath
+    {
+        get
+        {
+            var config = Environment.GetEnvironmentVariable("CUE4X_CONFIG_HOME") ??
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (!Path.IsPathFullyQualified(config))
+                throw new IOException();
+            var directory = Path.Combine(LocalProfile.Resolve(config, Environment.CurrentDirectory, "config"), "Cue4X", "profiles");
+            for (var current = new DirectoryInfo(directory); current != null; current = current.Parent)
+            {
+                if (current.LinkTarget != null)
+                    throw new InvalidSetting("name");
+            }
+            return directory;
+        }
+    }
+
+    private static string Saved(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.StartsWith('-') || name.EndsWith('.') ||
+            name.EndsWith(' ') || name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+            name.Any(c => char.IsControl(c) || "<>:\"/\\|?*".Contains(c)) ||
+            System.Text.RegularExpressions.Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            throw new InvalidSetting("name");
+        var path = Path.Combine(DirectoryPath, name + ".json");
+        if (new FileInfo(path).LinkTarget != null)
+            throw new InvalidSetting("name");
+        return path;
+    }
+
+    private static LocalProfile Read(string selection) =>
+        LocalProfile.Read(selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+            ? LocalProfile.Resolve(selection, Environment.CurrentDirectory, "file.json")
+            : Saved(selection));
+
+    private static int List(int limit, string? cursor)
+    {
+        var directory = DirectoryPath;
+        var inventory = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        if (Directory.Exists(directory))
+        {
+            foreach (var file in Directory.EnumerateFiles(directory, "*.json").Order(StringComparer.Ordinal))
+            {
+                var name = Path.GetFileNameWithoutExtension(file);
+                var json = File.ReadAllText(Saved(name));
+                inventory.Add(name, LocalProfile.Parse(file, json).Game);
+                hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { name, json }));
+            }
+        }
+        var paging = new Paging("profile list", Convert.ToHexString(hash.GetHashAndReset()), "");
+        if (paging.Validate(limit, cursor, out var offset) is int error)
+            return error;
+        if (offset > 0 && offset >= inventory.Count)
+            return Paging.InvalidCursor();
+        var items = inventory.Skip(offset).Take(limit).Select(pair => new { name = pair.Key, game = pair.Value });
+        return Output.Json(new { items, next = paging.Next(offset + limit < inventory.Count, offset + limit) });
+    }
+
+    private static int Write(string name, string source, bool update)
+    {
+        var target = Saved(name);
+        var file = LocalProfile.Resolve(source, Environment.CurrentDirectory, "--from");
+        var json = File.ReadAllText(file);
+        var profile = LocalProfile.Parse(file, json);
+        if (Validate(ProfileCheck.Check(profile)) is int failure)
+            return failure;
+        var relative = Path.GetRelativePath(profile.Root, DirectoryPath);
+        if (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar))
+            throw new InvalidSetting("root");
+
+        var data = JsonNode.Parse(json)!;
+        data["root"] = profile.Root;
+        if (profile.Mappings != null)
+            data["mappings"] = profile.Mappings;
+        if (profile.KeysFile != null)
+            data["keysFile"] = profile.KeysFile;
+
+        Directory.CreateDirectory(DirectoryPath);
+        var temp = Path.Combine(DirectoryPath, Path.GetRandomFileName() + ".tmp");
+        try
+        {
+            File.WriteAllText(temp, data.ToJsonString());
+            if (update)
+                File.Replace(temp, target, null);
+            else
+                File.Move(temp, target);
+        }
+        catch (IOException) when (!update && File.Exists(target))
+        {
+            return Output.Error(Exit.Conflict, "output_exists", "Profile already exists.",
+                "Choose another name or use profile update.", "name");
+        }
+        finally
+        {
+            File.Delete(temp);
+        }
+        return Output.Json(new { name, profile.Game });
+    }
+
+    private static int? Validate(ProfileCheck report)
+    {
+        if (report.Root && report.Mappings != false && report.KeysFile != false)
+            return null;
+
+        Console.Error.WriteLine(JsonSerializer.Serialize(new
+        {
+            code = "io_error", message = "A configured input is unavailable.",
+            hint = "Check directory access, mapping data and key file format for inputs marked false.",
+            root = report.Root, mappings = report.Mappings, keysFile = report.KeysFile
+        }));
+        return (int)Exit.Unavailable;
+    }
+
+    private static int Check(LocalProfile profile)
+    {
+        var report = ProfileCheck.Check(profile);
+        return Validate(report) ?? Output.Json(report);
+    }
+
+    private static int Execute(Func<int> action)
     {
         try
         {
-            if (!path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidSetting("file.json");
-            var profile = LocalProfile.Read(LocalProfile.Resolve(path, Environment.CurrentDirectory, "file.json"));
-            var report = ProfileCheck.Check(profile);
-            if (report.Root && report.Mappings != false && report.KeysFile != false)
-                return Output.Json(report);
-
-            Console.Error.WriteLine(JsonSerializer.Serialize(new
-            {
-                code = "io_error", message = "A configured input is unavailable.",
-                hint = "Check directory access, mapping data and key file format for inputs marked false.",
-                root = report.Root, mappings = report.Mappings, keysFile = report.KeysFile
-            }));
-            return (int)Exit.Unavailable;
+            return action();
         }
         catch (InvalidSetting error)
         {
@@ -54,8 +196,8 @@ internal static class Profiles
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return Output.Error(Exit.Unavailable, "io_error", "Cannot read the profile.",
-                "Check the file location and read permissions.", "file.json");
+            return Output.Error(Exit.Unavailable, "io_error", "Cannot access profile storage or source.",
+                "Check the profile name, file location and permissions.");
         }
     }
 }
