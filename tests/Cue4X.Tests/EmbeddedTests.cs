@@ -1,0 +1,91 @@
+using System.Text.Json;
+using Xunit;
+
+namespace Cue4X.Tests;
+
+public partial class CliTests
+{
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EmbeddedFiles(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr + result.Stdout);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+        async Task<string> Find(string name) =>
+            (await Check(0, null, "search", name))[0].GetProperty("id").GetString()!;
+
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "embedded", "Inside.pak"), Path.Combine(root.FullName, "Inside.pak"));
+            Assert.Contains("embedded", await Success("help", "export"));
+            Assert.Contains("embedded", await Success("schema", "export"));
+            var package = await Find("Toolbox");
+            var slots = await Check(0, null, "inspect", package);
+            var second = slots[1].GetProperty("id").GetString()!;
+            string[] options = ["--format", "embedded", "--output", "out"];
+            var files = (await Check(0, null, ["export", package, .. options]))[0].GetProperty("artifacts");
+            Assert.Equal(2, files.GetArrayLength());
+            for (var i = 0; i < 2; i++)
+            {
+                Assert.Equal(slots[i].GetProperty("id").GetString(), files[i].GetProperty("owner").GetString());
+                Assert.Equal(0, files[i].GetProperty("index").GetInt32());
+                var size = 3 + i * 2;
+                Assert.Equal(Enumerable.Repeat((byte)size, size), File.ReadAllBytes(files[i].GetProperty("path").GetString()!));
+            }
+            await Check(4, "output_exists", ["export", package, .. options]);
+            await Check(5, "unsupported", ["export", slots[2].GetProperty("id").GetString()!, .. options]);
+            await Check(5, "unsupported", ["export", await Find("Other"), .. options]);
+            var exact = await Check(0, null, "export", second, "--format", "embedded", "--output", "exact");
+            Assert.Equal(new byte[] { 5, 5, 5, 5, 5 }, File.ReadAllBytes(exact[0].GetProperty("path").GetString()!));
+            var library = await Find("Library");
+            var bank = (await Check(0, null, ["export", library, .. options]))[0].GetProperty("artifacts");
+            Assert.Equal(3, bank.GetArrayLength());
+            Assert.Equal("BKHD\x10\0\0\0H\0\0\0e\0\0\0\0\0\0\0\0\0\0\0"u8.ToArray(),
+                File.ReadAllBytes(bank[0].GetProperty("path").GetString()!));
+            Assert.Equal("RIFF\x04\0\0\0WAVE"u8.ToArray(), File.ReadAllBytes(bank[1].GetProperty("path").GetString()!));
+            Assert.Equal("RIFF\x04\0\0\0WAVEJUNK\0\0\0\0"u8.ToArray(), File.ReadAllBytes(bank[2].GetProperty("path").GetString()!));
+            await Check(2, "invalid_argument", "export", package, await Find("Unsafe"), "--format", "embedded", "--output", "unsafe", "--overwrite");
+            Assert.False(Directory.Exists(Path.Combine(directory.FullName, "unsafe")));
+            await Check(5, "decode_failed", "export", await Find("Broken"), "--format", "embedded", "--output", "broken");
+            Assert.False(Directory.Exists(Path.Combine(directory.FullName, "broken")));
+            await Check(2, "invalid_argument", "export", package, second, "--format", "embedded", "--output", "duplicate", "--overwrite");
+            Assert.False(Directory.Exists(Path.Combine(directory.FullName, "duplicate")));
+            await Check(2, "invalid_argument", "export", package, "--format", "embedded", "--output", "data");
+            var blocked = Path.Combine(directory.FullName, "blocked");
+            Directory.CreateDirectory(blocked);
+            var existing = Path.Combine(blocked, Path.GetFileName(files[1].GetProperty("path").GetString()!));
+            File.WriteAllText(existing, "keep");
+            await Check(4, "output_exists", "export", package, "--format", "embedded", "--output", "blocked");
+            Assert.Equal("keep", File.ReadAllText(existing));
+            Assert.Single(Directory.GetFiles(blocked));
+            await Check(0, null, "export", package, "--format", "embedded", "--output", "blocked", "--overwrite");
+            Assert.Equal(new byte[] { 5, 5, 5, 5, 5 }, File.ReadAllBytes(existing));
+            File.WriteAllLines(Path.Combine(directory.FullName, "ids.txt"), [package, second]);
+            var batch = await Check(0, null, "export", "--ids-file", "ids.txt", "--format", "embedded", "--output", "many");
+            Assert.Equal(2, batch.GetArrayLength());
+            Assert.Equal(second, batch[1].GetProperty("artifacts")[0].GetProperty("owner").GetString());
+            var mixed = await Check(6, "partial", ["export", await Find("Movie"), await Find("Chunks"), await Find("Empty"), .. options]);
+            Assert.Equal(Enumerable.Repeat((byte)7, 7), File.ReadAllBytes(mixed[0].GetProperty("path").GetString()!));
+            Assert.Equal("abc\0xyz"u8.ToArray(), File.ReadAllBytes(mixed[1].GetProperty("path").GetString()!));
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+}

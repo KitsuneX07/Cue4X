@@ -1,0 +1,125 @@
+using CUE4Parse.UE4.Assets.Exports.Wwise;
+using CUE4Parse_Conversion.Dto;
+
+namespace Cue4X.Core;
+
+internal static class EmbeddedExport
+{
+    private sealed record Member(string Owner, int Index, string Path, Func<byte[]> Read);
+
+    internal static Artifact[] Write(GameMount mount, ResourceIndex index, string[] ids, string directory,
+        string root, bool overwrite, HashSet<string> paths, CancellationToken token)
+    {
+        var plans = new List<(string Id, List<Member> Files, string? Error)>();
+        foreach (var id in ids)
+        {
+            var resource = ResourceId.Parse(id);
+            if (!resource.IsPackage) throw new SelectionError("invalid_argument");
+            var selection = index.Resolve(id);
+
+            var files = new List<Member>();
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var package = mount.Provider.LoadPackage(selection.File);
+                if (selection.Slot >= package.ExportMapLength) throw new SelectionError("not_found");
+                var start = selection.Slot ?? 0;
+                var end = selection.Slot.HasValue ? start + 1 : package.ExportMapLength;
+                for (var slot = start; slot < end; slot++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var obj = Inspection.Decode(package, slot);
+                    if (!EmbeddedFilesDto.Supports(obj)) continue;
+                    var owner = resource.Object(slot).ToString();
+                    var child = 0;
+                    var members = new EmbeddedFilesDto(obj).Files;
+                    if (obj is UWwiseAssetLibrary { CookedData: { } library } &&
+                        library.PackagedFiles.Count(f => f.PackagingStrategy == EWwisePackagingStrategy.BulkData) != members.Count)
+                        throw new SelectionError("decode_failed");
+                    foreach (var file in members)
+                    {
+                        Validate(file.Name);
+                        Validate(file.Extension);
+                        var name = $"{file.Name}.{file.Extension}";
+                        for (var suffix = 2; !names.Add(name); suffix++)
+                            name = $"{file.Name}_{suffix}.{file.Extension}";
+                        Validate(name);
+                        var path = Path.Combine(directory, name);
+                        if (!paths.Add(path) || AssetExport.Linked(path)) throw new SelectionError("invalid_argument");
+                        files.Add(new Member(owner, child++, path, () =>
+                        {
+                            var data = file.ReadData();
+                            // The DTO substitutes empty arrays for missing media chunks.
+                            if (obj is UAkMediaAssetData media && data.LongLength !=
+                                media.DataChunks.Where(c => !c.IsPrefetch).Sum(c => (long)c.Data.GetDataSize()))
+                                throw new SelectionError("decode_failed");
+                            return data;
+                        }));
+                    }
+                }
+                plans.Add((id, files, files.Count == 0 ? "unsupported" : null));
+            }
+            catch (SelectionError error) when (error.Code is not ("invalid_argument" or "not_found"))
+            {
+                plans.Add((id, files, error.Code));
+            }
+            catch (Exception error) when (error is not SelectionError and not OperationCanceledException)
+            {
+                plans.Add((id, files, "decode_failed"));
+            }
+        }
+        return plans.Select(plan => Publish(plan.Id, plan.Files, plan.Error)).ToArray();
+
+        static void Validate(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name) || AssetExport.Unsafe(name) || name.IndexOfAny(['~', '/', '\\', ':']) >= 0)
+                throw new SelectionError("invalid_argument");
+        }
+
+        void Check(string path)
+        {
+            AssetExport.CheckDirectory(directory, root);
+            if (AssetExport.Linked(path) || Directory.Exists(path)) throw new IOException();
+            if (!overwrite && File.Exists(path)) throw new SelectionError("output_exists");
+        }
+
+        Artifact Publish(string id, List<Member> files, string? error)
+        {
+            if (error != null) return new(id, false, Code: error);
+            var receipts = new List<MemberReceipt>();
+            try
+            {
+                foreach (var file in files) Check(file.Path);
+                Directory.CreateDirectory(directory);
+                foreach (var file in files.Skip(1).Append(files[0]))
+                {
+                    token.ThrowIfCancellationRequested();
+                    byte[] data;
+                    try { data = file.Read(); }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception) { throw new SelectionError("decode_failed"); }
+                    if (data.Length == 0) throw new SelectionError("decode_failed");
+                    Check(file.Path);
+                    try { AssetExport.Publish(directory, file.Path, data, overwrite, token); }
+                    catch (IOException) when (!overwrite && File.Exists(file.Path))
+                    {
+                        throw new SelectionError("output_exists");
+                    }
+                    receipts.Add(new(file == files[0] ? "primary" : "embedded", file.Path, data.LongLength, file.Owner, file.Index));
+                }
+                var primary = receipts[^1];
+                return new(id, true, primary.Path, primary.Bytes, Artifacts: [primary, .. receipts.SkipLast(1)]);
+            }
+            catch (Exception failure)
+            {
+                var code = failure switch
+                {
+                    SelectionError selection => selection.Code,
+                    OperationCanceledException => "canceled",
+                    _ => "io_error"
+                };
+                return new(id, false, Code: code, Artifacts: receipts.Count == 0 ? null : receipts.ToArray());
+            }
+        }
+    }
+}
