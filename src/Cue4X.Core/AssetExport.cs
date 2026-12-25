@@ -117,6 +117,12 @@ public static class AssetExport
                     else if (mesh || format is "psa" or "ueanim")
                     {
                         var obj = Inspection.Decode(plan.Package, plan.Slot);
+                        if (format == "usda" && obj is CUE4Parse.UE4.Objects.Engine.UWorld or CUE4Parse.UE4.Objects.Engine.UBlueprintGeneratedClass)
+                        {
+                            if (lod != null) throw new SelectionError("invalid_argument");
+                            return SceneExport.Write(obj, plan.Id, new ObjectDependency(mount, index), profile,
+                                plan.Path, directory, overwrite, paths, token);
+                        }
                         if (format is "psa" or "ueanim" || obj.ExportType == "Skeleton" && format is "pskx" or "uemodel")
                         {
                             if (lod != null) throw new SelectionError("invalid_argument");

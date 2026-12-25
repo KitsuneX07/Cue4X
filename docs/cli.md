@@ -232,6 +232,14 @@ Scope covers serialized instance overrides through up to 32 chain objects and 12
 
 For a standalone Skeleton and its AnimSequence, select each exact object ID from inspect. Pair ActorX `pskx` with `psa`, or UEFormat `uemodel` with `ueanim`. Each request writes one file per object. The animation uses its referenced skeleton in memory. The UE4.27 sample verifies two bones and three frames of raw translation keys. Sequences require a complete raw track map with one track per bone. A missing or unresolved skeleton returns `missing_skeleton`. Absent raw tracks and unavailable compressed data return `codec_unavailable`. Invalid timing or track maps return `decode_failed`. Compressed-only sequences with loaded codecs, montages, composites, streaming animation, poses, DNA and USD remain outside this coverage.
 
+### Static scenes
+
+Select the exact World or BlueprintGeneratedClass export slot with inspect. Run `cue4x export "$world" --format usda --output ./scene` or `cue4x export "$class" --format usda --output ./scene`. Omit `--lod`. Open the primary and keep its sibling files together. The receipt lists primary then mesh companions in first-use order. Each scene owns its own companions. Within it, instances reference the same resolved mesh slot by relative path. Actor suffixes are zero-based export slots, including the class default object for a Blueprint. Transforms use centimeters, Z up and mirrored Y. Use ASCII letters, digits, dots, underscores and hyphens in scene names.
+
+Only the persistent level is selected. Streaming levels and partition cells are never traversed. Null actor slots, WorldSettings and LevelScriptActor are skipped. Other actors must be StaticMeshActor with one unattached StaticMeshComponent root. BlueprintGeneratedClass uses the serialized class default object's static mesh root only. Construction scripts, template graphs, attachments, landscape, splines, instancers and skinned actors are unsupported. Scene export uses the highest conventional geometry without material overrides, textures or game logic. Missing or ambiguous mesh dependencies fail the scene before publication. Empty scenes are unsupported.
+
+### Mesh selection
+
 Use an exact StaticMesh or SkeletalMesh object ID from inspect. `cue4x export "$mesh" --format glb --output ./out` writes the highest available conventional LOD as `NAME.glb`. The same default applies to these mesh writers.
 
 | Format | StaticMesh | SkeletalMesh | Dependencies |
