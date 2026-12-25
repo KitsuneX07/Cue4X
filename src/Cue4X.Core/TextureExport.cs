@@ -33,6 +33,9 @@ internal static class TextureExport
                 || source.ExportType is not ("Texture2D" or "Texture2DArray" or "TextureCube")
                 || source.PlatformData.VTData != null && source is not UTexture2D)
                 return () => Failed("unsupported");
+            if (extension == "hdr" && (source is UTextureCube || source.PlatformData.VTData != null ||
+                source.Format is not (EPixelFormat.PF_FloatRGBA or EPixelFormat.PF_R16F or EPixelFormat.PF_R32_FLOAT)))
+                return () => Failed("unsupported");
             texture = source;
             if (texture.PlatformData.VTData != null)
                 levels = VirtualTexture.Levels(texture, mip);
@@ -177,6 +180,15 @@ internal static class TextureExport
                     if (image.Width != data.SizeX || image.Height != 6 * data.SizeY ||
                         image.Data.LongLength < (long)data.SizeX * data.SizeY * 6 * stride) throw new SelectionError("decode_failed");
                     image = image.ToPanorama();
+                }
+                if (extension == "hdr")
+                {
+                    // The upstream RGBE writer reads raw components through an unchecked pointer.
+                    if (image.PixelFormat != texture.Format) throw new SelectionError("unsupported");
+                    var stride = PixelFormatUtils.PixelFormats[image.PixelFormat].BlockBytes;
+                    if (image.Width is < 8 or > 32767) throw new SelectionError("unsupported");
+                    if (image.Height <= 0 || image.Data.LongLength != (long)image.Width * image.Height * stride)
+                        throw new SelectionError("decode_failed");
                 }
                 var bytes = image.Encode(options, out var ext);
                 if (ext.TrimStart('.') != extension || bytes.Length == 0) throw new SelectionError("decode_failed");

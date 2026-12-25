@@ -158,7 +158,17 @@ public partial class CliTests
             File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
             foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", "textures"), "*.pak"))
                 File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+            var radiance = await ObjectId("Radiance", 0);
+            string[] hdr = ["--format", "hdr", "--output", "light", "--mip", "all"];
+            var light = (await Check(0, null, ["export", radiance, ..hdr]))[0].GetProperty("artifacts");
+            Assert.Equal(2, light.GetArrayLength());
+            foreach (var artifact in light.EnumerateArray())
+                VerifyRadiance(artifact.GetProperty("path").GetString()!, artifact.GetProperty("mip").GetInt32());
+            await Check(4, "output_exists", ["export", radiance, ..hdr]);
+            await Check(2, "invalid_argument", ["export", radiance, ..hdr, "--quality", "80"]);
+            await Check(5, "decode_failed", ["export", await ObjectId("Truncated", 0), ..hdr]);
             var steps = await ObjectId("Steps", 0);
+            await Check(5, "unsupported", ["export", steps, ..hdr]);
             var layers = await ObjectId("Layers", 0);
             var sky = await ObjectId("Sky", 0);
             string[] options = ["--format", "png", "--output", "out", "--mip", "all"];
@@ -225,5 +235,40 @@ public partial class CliTests
             if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
             directory.Delete(true);
         }
+    }
+
+    private static void VerifyRadiance(string path, int mip)
+    {
+        Assert.EndsWith(".hdr", path);
+        using var reader = new BinaryReader(File.OpenRead(path));
+        int width = 16 >> mip, height = 8 >> mip;
+        var header = $"#?RADIANCE\n# Written by CUE4Parse\nFORMAT=32-bit_rle_rgbe\n\n-Y {height} +X {width}\n";
+        Assert.Equal(header, new string(reader.ReadChars(header.Length)));
+        for (var y = 0; y < height; y++)
+        {
+            Assert.Equal(new byte[] { 2, 2, 0, (byte)width }, reader.ReadBytes(4));
+            var row = new byte[4, width];
+            for (var channel = 0; channel < 4; channel++)
+            {
+                var x = 0;
+                while (x < width)
+                {
+                    int packet = reader.ReadByte();
+                    var count = packet > 128 ? packet - 128 : packet;
+                    Assert.InRange(count, 1, width - x);
+                    var first = reader.ReadByte();
+                    for (var i = 0; i < count; i++)
+                        row[channel, x++] = packet > 128 || i == 0 ? first : reader.ReadByte();
+                }
+            }
+            for (var x = 0; x < width; x++)
+            {
+                var unit = Math.ScaleB(1, row[3, x] - 136);
+                Assert.Equal(2 + x / 4.0, row[0, x] * unit);
+                Assert.Equal(y / 2.0, row[1, x] * unit);
+                Assert.Equal(1 + mip, row[2, x] * unit);
+            }
+        }
+        Assert.Equal(reader.BaseStream.Length, reader.BaseStream.Position);
     }
 }
