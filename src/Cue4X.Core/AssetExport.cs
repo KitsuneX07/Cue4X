@@ -17,7 +17,7 @@ public sealed record Artifact(string Id, bool Written, string? Path = null, long
 public static class AssetExport
 {
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null)
+        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null)
     {
         var textureFormat = format switch
         {
@@ -25,9 +25,12 @@ public static class AssetExport
             "jpeg" => ETextureFormat.Jpeg,
             "webp" => ETextureFormat.Webp,
             "tga" => ETextureFormat.Tga,
-            "material" or "material-png" or "raw" or "audio" or "wav" or "pskx" or "uemodel" or "psa" or "ueanim" or "glb" or "json" or "metadata" => (ETextureFormat?)null,
+            "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "psa" or "ueanim" or "json" or "metadata" => (ETextureFormat?)null,
             _ => throw new SelectionError("invalid_argument")
         };
+        var mesh = format is "glb" or "psk" or "pskx" or "uemodel" or "usda";
+        if (lod != null && (!mesh || lod != "all" && !uint.TryParse(lod, System.Globalization.NumberStyles.None, null, out _)))
+            throw new SelectionError("invalid_argument");
         if (quality.HasValue && (format is not ("jpeg" or "webp") || quality is < 1 or > 100))
             throw new SelectionError("invalid_argument");
         var extension = format switch
@@ -74,7 +77,7 @@ public static class AssetExport
             }
             else
             {
-                if (format is "pskx" or "uemodel" or "psa" or "ueanim" or "glb" || textureFormat.HasValue || selection.File.IsUePackage) throw new SelectionError("invalid_argument");
+                if (mesh || format is "psa" or "ueanim" || textureFormat.HasValue || selection.File.IsUePackage) throw new SelectionError("invalid_argument");
                 name = selection.File.NameWithoutExtension;
             }
             if (string.IsNullOrWhiteSpace(name) || Unsafe(name)) throw new SelectionError("invalid_argument");
@@ -111,10 +114,18 @@ public static class AssetExport
                 {
                     if (textureFormat.HasValue)
                         bytes = Decode(plan.Package, plan.Slot, options, false, extension);
-                    else if (format is "pskx" or "uemodel" or "psa" or "ueanim")
-                        bytes = RigExport.Encode(Inspection.Decode(plan.Package, plan.Slot), format, options);
-                    else if (format == "glb")
-                        bytes = MeshExport.Encode(Inspection.Decode(plan.Package, plan.Slot), profile.Versions.Platform);
+                    else if (mesh || format is "psa" or "ueanim")
+                    {
+                        var obj = Inspection.Decode(plan.Package, plan.Slot);
+                        if (format is "psa" or "ueanim" || obj.ExportType == "Skeleton" && format is "pskx" or "uemodel")
+                        {
+                            if (lod != null) throw new SelectionError("invalid_argument");
+                            bytes = RigExport.Encode(obj, format, options);
+                        }
+                        else
+                            return MeshExport.Write(plan.Id, obj, profile.Versions.Platform, format, lod,
+                                plan.Path, directory, profile.Root, overwrite, paths, token);
+                    }
                     else
                     {
                         var wave = Sound(plan.Package, plan.Slot) ?? throw new SelectionError("unsupported");

@@ -41,9 +41,10 @@ The generator also writes `mapped/Probe.pak` and an uncompressed version-zero `m
 
 `meshes/Meshes.pak` contains original UE4.27 triangles. Triangle slots 0 and 1
 share a name and have 100 and 200 cm edges at the highest LOD and half
-those lengths at the lower LOD. Rig binds its second vertex to tip and the
+those lengths at the lower LOD. Rig has 100 and 50 cm first edges across two inline LODs
+and binds its second vertex to tip and the
 others to root. Run `dotnet test tests/Cue4X.Tests --filter ExportMesh`
-to verify the exported GLBs in both mounting modes.
+to verify GLB, ActorX, UEFormat and USDA files in both mounting modes.
 
 The materials directory contains original UE4.27 instances and a separate
 one-pixel Swatch package. Child overrides Base opacity and inherits roughness,

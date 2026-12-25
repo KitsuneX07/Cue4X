@@ -7,8 +7,6 @@ namespace Cue4X.Core;
 
 internal static class RawExport
 {
-    private sealed record Member(GameFile File, string Path);
-
     private static IEnumerable<GameFile> Part(IFileProvider provider, GameFile file)
     {
         yield return file;
@@ -32,14 +30,14 @@ internal static class RawExport
     internal static Artifact[] Write(IFileProvider provider, ResourceIndex index, string[] ids,
         string directory, string root, bool overwrite, HashSet<string> paths, CancellationToken token)
     {
-        var plans = new List<(string Id, Member[] Members)>();
+        var plans = new List<(string Id, Output[] Members)>();
         foreach (var id in ids)
         {
             var selection = index.Resolve(id);
             if (selection.Slot != null || selection.File.IsUePackagePayload ||
                 selection.File is FIoStoreEntry { IsOptionalSegmentPackage: true } or FIoStoreEntry { IsOptionalPackage: true })
                 throw new SelectionError("invalid_argument");
-            var members = new List<Member>();
+            var members = new List<Output>();
             foreach (var file in Members(provider, selection.File))
             {
                 var name = file.Name;
@@ -48,14 +46,16 @@ internal static class RawExport
                     throw new SelectionError("invalid_argument");
                 var path = Path.Combine(directory, name);
                 if (!paths.Add(path) || AssetExport.Linked(path)) throw new SelectionError("invalid_argument");
-                members.Add(new Member(file, path));
+                members.Add(new Output(path, () => file.Read()));
             }
             plans.Add((id, members.ToArray()));
         }
         return plans.Select(plan => Publish(plan.Id, plan.Members, directory, root, overwrite, token)).ToArray();
     }
 
-    private static Artifact Publish(string id, Member[] members, string directory, string root, bool overwrite, CancellationToken token)
+    internal sealed record Output(string Path, Func<byte[]> Read, string Role = "companion");
+
+    internal static Artifact Publish(string id, Output[] members, string directory, string root, bool overwrite, CancellationToken token)
     {
         var published = new List<MemberReceipt>();
         var staged = new List<string>();
@@ -74,7 +74,7 @@ internal static class RawExport
                 var temp = Path.Combine(directory, Path.GetRandomFileName());
                 using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 staged.Add(temp);
-                stream.Write(member.File.Read());
+                stream.Write(member.Read());
             }
             // Publish the primary last so a failed companion never commits a new primary.
             foreach (var i in Enumerable.Range(1, members.Length - 1).Append(0))
@@ -87,7 +87,7 @@ internal static class RawExport
                 try { File.Move(staged[i], path, overwrite); }
                 catch (IOException) when (!overwrite && File.Exists(path)) { throw new SelectionError("output_exists"); }
                 staged[i] = "";
-                published.Add(new MemberReceipt(i == 0 ? "primary" : "companion", path, size));
+                published.Add(new MemberReceipt(i == 0 ? "primary" : members[i].Role, path, size));
             }
             var primary = published[^1];
             return new Artifact(id, true, primary.Path, primary.Bytes,
