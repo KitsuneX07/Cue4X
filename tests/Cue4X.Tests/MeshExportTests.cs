@@ -11,6 +11,8 @@ public partial class CliTests
         var schema = JsonLine(await Success("schema", "export"));
         var help = await Success("help", "export");
         Assert.Contains("--lod", help);
+        Assert.Contains("--sockets", help);
+        Assert.Contains("--sockets", schema.ToString());
         Assert.Contains("LandscapeComponent", help);
         Assert.Contains("LandscapeComponent", schema.ToString());
         Assert.Contains("World", help);
@@ -60,6 +62,11 @@ public partial class CliTests
             string[] options = ["--format", "glb", "--output", "out"];
             var rows = await Check(0, null, ["export", mesh, ..options]);
             VerifyTriangle(rows[0], skinned: false);
+            await Check(2, "invalid_argument", ["export", mesh, ..options, "--sockets"]);
+            await Check(5, "unsupported", "export", mesh, "--format", "uemodel", "--sockets", "--output", "static");
+            var empty = await Check(0, null, "export", mesh, "--format", "pskx", "--sockets", "--output", "empty");
+            Assert.DoesNotContain("SKELSOCK", System.Text.Encoding.ASCII.GetString(
+                File.ReadAllBytes(empty[0].GetProperty("path").GetString()!)));
             var retry = await Check(6, "partial", ["export", mesh, rig, ..options]);
             Assert.Equal("output_exists", retry[0].GetProperty("code").GetString());
             VerifyTriangle(retry[1], skinned: true);
@@ -119,6 +126,55 @@ public partial class CliTests
                         VerifyLevel(files[i], format, item.GetProperty("id").GetString() == rig, i);
                     }
                 }
+            }
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExportSockets(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var config = directory.CreateSubdirectory("config").FullName;
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        async Task<JsonElement> Items(params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == 0, result.Stderr);
+            Assert.Empty(result.Stderr);
+            return JsonLine(result.Stdout).GetProperty("items");
+        }
+
+        try
+        {
+            var data = directory.CreateSubdirectory("data");
+            foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", "IoStore")))
+                File.Copy(file, Path.Combine(data.FullName, Path.GetFileName(file)));
+            File.WriteAllText(profile, """{"game":"GAME_UE5_8","root":"data"}""");
+            foreach (var (name, type, format) in new[] { ("SM_Fixture", "StaticMesh", "pskx"),
+                         ("SK_Fixture", "SkeletalMesh", "psk"), ("SKEL_Fixture", "Skeleton", "pskx") })
+            {
+                var package = (await Items("search", name))[0].GetProperty("id").GetString()!;
+                var obj = (await Items("inspect", package)).EnumerateArray().Single(item => item.GetProperty("type").GetString() == type);
+                var rows = await Items("export", obj.GetProperty("id").GetString()!, "--format", format, "--sockets", "--output", "out");
+                var bytes = File.ReadAllBytes(rows[0].GetProperty("path").GetString()!);
+                var chunk = bytes.AsSpan().IndexOf("SKELSOCK"u8);
+                Assert.True(chunk >= 0);
+                Assert.Equal(1, BitConverter.ToInt32(bytes, chunk + 28));
+                var start = chunk + 32;
+                Assert.Equal("FixtureSocket", System.Text.Encoding.ASCII.GetString(bytes, start, 64).TrimEnd('\0'));
+                var isStatic = type == "StaticMesh";
+                Assert.Equal(isStatic ? "" : "Joint_1", System.Text.Encoding.ASCII.GetString(bytes, start + 64, 64).TrimEnd('\0'));
+                float[] expected = isStatic ? [12.5f, -25, 37.5f, 10, 20, 30, 1.25f, .75f, 2]
+                    : [2.5f, -5, 7.5f, 5, 15, 25, 1, 1.25f, .75f];
+                for (var i = 0; i < expected.Length; i++)
+                    Assert.Equal(expected[i], BitConverter.ToSingle(bytes, start + 128 + i * 4));
             }
         }
         finally
