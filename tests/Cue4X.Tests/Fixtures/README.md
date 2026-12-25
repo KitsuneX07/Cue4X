@@ -36,3 +36,5 @@ missing RowStruct, a StringTable with a negative entry count, and a StringTable 
 references and an integer array. Run generate.py to recreate the samples.
 
 `images/Gradient.pak` contains an original 32×16 BGRA8 Texture2D. Red increases to the right, green downwards and alpha from transparent to opaque across each row. Run `generate.py` to regenerate it.
+
+The generator also writes `mapped/Probe.pak` and an uncompressed version-zero `mapped/Probe.usmap`. The synthetic Probe class has one unversioned IntProperty named Score with value 73.

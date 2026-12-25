@@ -1,3 +1,4 @@
+using CUE4Parse.UE4.IO.Objects;
 using System.Text.RegularExpressions;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
@@ -24,12 +25,17 @@ public static class AssetExport
             "jpeg" => ETextureFormat.Jpeg,
             "webp" => ETextureFormat.Webp,
             "tga" => ETextureFormat.Tga,
-            "raw" or "audio" or "wav" or "json" => (ETextureFormat?)null,
+            "raw" or "audio" or "wav" or "json" or "metadata" => (ETextureFormat?)null,
             _ => throw new SelectionError("invalid_argument")
         };
         if (quality.HasValue && (format is not ("jpeg" or "webp") || quality is < 1 or > 100))
             throw new SelectionError("invalid_argument");
-        var extension = format == "jpeg" ? "jpg" : format;
+        var extension = format switch
+        {
+            "jpeg" => "jpg",
+            "metadata" => "metadata.json",
+            _ => format
+        };
         if (mount.Info.Partial) throw new SelectionError("mount_failed");
         if (ids.Length is < 1 or > 20 || !Path.IsPathFullyQualified(directory) ||
             LocalProfile.Resolve(directory, Environment.CurrentDirectory, "output") != directory)
@@ -47,12 +53,13 @@ public static class AssetExport
             var selection = index.Resolve(id);
             var slot = selection.Slot ?? -1;
             string? name;
+            if (format == "metadata" && slot >= 0) throw new SelectionError("invalid_argument");
             if (slot >= 0)
             {
                 package = mount.Provider.LoadPackage(selection.File);
                 if (slot >= package.ExportMapLength) throw new SelectionError("not_found");
             }
-            if (format == "json")
+            if (format is "json" or "metadata")
             {
                 if (!selection.File.IsUePackage) throw new SelectionError("invalid_argument");
                 name = selection.File.NameWithoutExtension + (slot < 0 ? "" : $".{slot}");
@@ -82,10 +89,14 @@ public static class AssetExport
             byte[] bytes;
             try
             {
-                if (format == "json")
+                if (format is "json" or "metadata")
                 {
+                    if (format == "metadata" && plan.File is FIoStoreEntry)
+                        return new Artifact(plan.Id, false, Code: "unsupported");
                     var package = plan.Package ?? mount.Provider.LoadPackage(plan.File);
-                    bytes = JsonExport.Encode(package, ResourceId.Parse(plan.Id));
+                    bytes = format == "metadata"
+                        ? PackageMetadata.Encode(package, ResourceId.Parse(plan.Id))
+                        : JsonExport.Encode(package, ResourceId.Parse(plan.Id));
                 }
                 else if (plan.Package == null)
                 {
@@ -105,6 +116,10 @@ public static class AssetExport
                 }
             }
             catch (SelectionError error) { return new Artifact(plan.Id, false, Code: error.Code); }
+            catch (CUE4Parse.UE4.Exceptions.MappingException) when (format is "metadata" or "json")
+            {
+                return new Artifact(plan.Id, false, Code: "mapping_required");
+            }
             catch (NotSupportedException) { return new Artifact(plan.Id, false, Code: "unsupported"); }
             catch (Exception) { return new Artifact(plan.Id, false, Code: "decode_failed"); }
 

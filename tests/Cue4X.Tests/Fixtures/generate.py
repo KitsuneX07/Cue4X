@@ -38,7 +38,7 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     export_offset = import_offset + len(imports)
     header_size = export_offset + 104 * len(colors)
     summary = pack('<I', 0x9E2A83C1) + ints(-7, 0, 0, 0, 0, header_size)
-    summary += string('None') + pack('<I', 0x80000200)
+    summary += string('None') + pack('<I', 0x80002200 if kind == 'Probe' else 0x80000200)
     summary += ints(len(names), 256, 0, 0, len(colors), export_offset, 2, import_offset)
     # Empty optional summary fields, including engine versions and chunk IDs.
     summary += bytes(24 + 16 + 4 + 28 + 16 + 4 + 8 + 4)
@@ -47,7 +47,10 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     for red in colors:
         offset = header_size + len(payload)
         obj = b''
-        if kind == 'DataTable':
+        if kind == 'Probe':
+            # Last fragment, one nonzero property, then absent object GUID.
+            obj = pack('<Hii', 0x300, red, 0)
+        elif kind == 'DataTable':
             if red:
                 obj += name('RowStruct') + name('ObjectProperty') + ints(4, 0) + b'\0' + ints(-2)
             obj += name('None') + ints(0, 2)
@@ -133,3 +136,12 @@ pak('raw/Raw_1_P.pak', {'Set.uasset': b'patch', 'Set.uexp': b'exports', 'Set.ubu
 
 (Path(__file__).parent / 'images').mkdir(exist_ok=True)
 pak('images/Gradient.pak', package('Gradient', [60], 32, 16))
+
+
+# Version zero, uncompressed. One class with one scalar IntProperty.
+Path(__file__).with_name('mapped').mkdir(exist_ok=True)
+pak('mapped/Probe.pak', package('Mapped', [73], kind='Probe'))
+schema = ints(2) + bytes([5]) + b'Probe' + bytes([5]) + b'Score' + ints(0, 1)
+schema += ints(0, -1) + pack('<HHHBiB', 1, 1, 0, 1, 1, 2)
+mapping = pack('<HBBII', 0x30C4, 0, 0, len(schema), len(schema)) + schema
+(Path(__file__).parent / 'mapped/Probe.usmap').write_bytes(mapping)

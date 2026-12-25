@@ -3,6 +3,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="Fixtures/mapped/Probe.usmap" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/**/*.pak" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/Audio.pak" CopyToOutputDirectory="PreserveNewest" TargetPath="Audio.pak" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

@@ -28,7 +28,7 @@ internal static class Export
                         return new(Error: "invalid_argument");
                     if (Folder[..64] != resources.Version) return new(Error: "stale_id");
                     var prefix = Folder[65..] + "/";
-                    if (!ResourceId.ValidPath(Folder[65..]) || Format is not ("raw" or "json"))
+                    if (!ResourceId.ValidPath(Folder[65..]) || Format is not ("raw" or "json" or "metadata"))
                         return new(Error: "invalid_argument");
                     if (resources.Conflicts.Any(c => c.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
                         return new(Error: "ambiguous_source");
@@ -68,8 +68,8 @@ internal static class Export
 
     public static Command Create()
     {
-        var ids = new Argument<string[]>("id") { Arity = new ArgumentArity(0, 20), Description = "1–20 package or file IDs from search for raw, package or object IDs for JSON, object IDs from inspect or standalone audio file IDs from search." };
-        var format = new Option<string>("--format") { Required = true, Description = "json (package or object properties and tables), raw (mounted files with available package companions), png, jpeg (.jpg, drops alpha), webp (100 lossless), tga (32-bit RLE) for Texture2D, audio (original .audio payload), wav (PCM16 WAV or decoded Ogg Vorbis). Mono/stereo non-streaming SoundWave or standalone .wav/.ogg, PCM16 or Vorbis only." };
+        var ids = new Argument<string[]>("id") { Arity = new ArgumentArity(0, 20), Description = "1–20 package or file IDs from search for raw, package IDs for metadata, package or object IDs for JSON, object IDs from inspect or standalone audio file IDs from search." };
+        var format = new Option<string>("--format") { Required = true, Description = "metadata (legacy package summary, imports and exports as JSON), json (package or object properties and tables), raw (mounted files with available package companions), png, jpeg (.jpg, drops alpha), webp (100 lossless), tga (32-bit RLE) for Texture2D, audio (original .audio payload), wav (PCM16 WAV or decoded Ogg Vorbis). Mono/stereo non-streaming SoundWave or standalone .wav/.ogg, PCM16 or Vorbis only." };
         var quality = new Option<int?>("--quality") { Description = "JPEG or WebP only, 1–100 (default 100). JPEG is lossy. WebP below 100 is lossy and preserves alpha." };
         var output = new Option<string>("--output") { Required = true, Description = "Destination directory relative to caller or absolute." };
         var overwrite = new Option<bool>("--overwrite") { Arity = ArgumentArity.Zero, Description = "Replace each existing file atomically." };
@@ -79,13 +79,13 @@ internal static class Export
             "cue4x export 'obj:<version>:Fixture/Content/Shield.uasset#1' --format png --output ./out",
             new { partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { role = "primary or companion for multi-file raw", path = "absolute path", bytes = "integer" } }, code = "failure only" } } })
         {
-            Conversions = ["raw", "png", "jpeg", "webp", "tga", "audio", "wav", "json"],
+            Conversions = ["raw", "png", "jpeg", "webp", "tga", "audio", "wav", "json", "metadata"],
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
                 "mapping_required", "unsupported", "decode_failed", "io_error", "output_exists", "daemon_unavailable", "partial"],
             Cost = "1–20 positional IDs or up to 100 batch items. Default synchronous.",
             Recovery = "Retry only failed IDs after fixing the destination or data."
         };
-        var folder = new Option<string>("--folder") { Description = "VERSION:mounted/path, recursive, raw or json packages (1–100). Use a fresh output directory." };
+        var folder = new Option<string>("--folder") { Description = "VERSION:mounted/path, recursive, raw, json or metadata packages (1–100). Use a fresh output directory." };
         var manifest = new Option<string>("--ids-file") { Description = "UTF-8 file with 1–100 exact IDs, one per line. Batch output uses one directory per mounted path." };
         var background = new Option<bool>("--async") { Arity = ArgumentArity.Zero, Description = "Queue export and page receipts with jobs result." };
         command.Add(folder);
@@ -101,7 +101,7 @@ internal static class Export
         command.SetAction((p, cancellation) => Task.FromResult(Profiles.Execute(() =>
         {
             var target = p.GetValue(format);
-            if (target is not ("raw" or "png" or "jpeg" or "webp" or "tga" or "audio" or "wav" or "json")) return Output.Invalid("Use --format raw, png, jpeg, webp, tga, audio, wav or json.");
+            if (target is not ("raw" or "png" or "jpeg" or "webp" or "tga" or "audio" or "wav" or "json" or "metadata")) return Output.Invalid("Use --format raw, png, jpeg, webp, tga, audio, wav, json or metadata.");
             var level = p.GetValue(quality);
             if (level.HasValue && (target is not ("jpeg" or "webp") || level is < 1 or > 100))
                 return Output.Invalid("Use --quality 1–100 only with jpeg or webp.");
@@ -125,12 +125,13 @@ internal static class Export
                     var valid = target switch
                     {
                         "json" => id.IsPackage,
+                        "metadata" => id.IsPackage && id.Slot == null,
                         "raw" => id.Slot == null,
                         "png" or "jpeg" or "webp" or "tga" => id.Slot != null,
                         _ => !id.IsPackage || id.Slot != null
                     };
                     if (!valid)
-                        return Output.Invalid("Pass package/file IDs for raw, package/object IDs for JSON, object IDs for textures or object/file IDs for audio.");
+                        return Output.Invalid("Pass package/file IDs for raw, package IDs for metadata, package/object IDs for JSON, object IDs for textures or object/file IDs for audio.");
                 }
             }
             catch (SelectionError) { return Output.Invalid("Pass valid resource IDs."); }
@@ -141,8 +142,8 @@ internal static class Export
             try { directory = LocalProfile.Resolve(p.GetValue(output)!, Environment.CurrentDirectory, "output"); }
             catch (InvalidSetting) { return Output.Invalid("Invalid output path."); }
             if (scope != null && (scope.Length < 66 || scope[64] != ':' || !ResourceId.ValidVersion(scope[..64]) ||
-                !ResourceId.ValidPath(scope[65..]) || target is not ("raw" or "json")))
-                return Output.Invalid("Use VERSION:mounted/path with raw or json.");
+                !ResourceId.ValidPath(scope[65..]) || target is not ("raw" or "json" or "metadata")))
+                return Output.Invalid("Use VERSION:mounted/path with raw, json or metadata.");
             var settings = Profiles.Read(selection);
             try
             {

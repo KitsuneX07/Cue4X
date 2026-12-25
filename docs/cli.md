@@ -86,6 +86,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `refs <package-id>` | Find incoming package imports recorded in mounted IoStore headers. Always return `scope:"iostore-imports"` and coverage counts. |
 | `preview <audio-id> [--duration-ms N]` | Write the first 1–30000 ms of one track as PCM16 WAV (default 5000 ms). |
 | `preview <object-id>... [--size N]` | One Texture2D at first available mip or fit within N pixels without enlargement (64–512). For 2–16 IDs, render a numbered row-major sheet (default 256 per cell). |
+| `export <id>... --format metadata --output DIR [--overwrite]` | Write a legacy package summary and ordered import and export maps. |
 | `export <id>... --format json --output DIR [--overwrite]` | Write all package exports or one exact object slot per document. |
 | `export <id>... --format png\|jpeg\|webp\|tga\|audio\|wav [--quality N] --output DIR [--overwrite]` | Write one artifact per ID in input order (1–20). Image formats accept Texture2D object IDs. Audio accepts SoundWave object IDs and standalone track file IDs. |
 
@@ -206,6 +207,8 @@ The Audio.pak fixture yields 200 and 800 frames respectively. Preview accepts on
 2. Handle decoding, existing files and I/O per item. Stage each file locally and publish it atomically. Existing files require `--overwrite`. Report paths and byte counts only after publication. A successful write confirms bytes on disk, not visual correctness.
 3. For a mixed batch, exit 6 and return one row per input. Retry only failed rows after addressing their errors. If every item fails, return the first failure's exit class with per-item diagnostics on stderr. A lost receipt requires checking destinations before retrying.
 
+Use `cue4x export "$package" --format metadata --output ./meta` with a package ID from search. Open the receipt path (`Shield.metadata.json` for Shield). Legacy UE4/UE5 packages expose header size, numeric package flags and name/import/export counts under `summary`. IoStore packages return `unsupported` because their maps use different references. The pinned loader requires mappings for unversioned properties even when reading metadata (`mapping_required`). Metadata reads the header without decoding properties or following references. In `imports` and `exports`, signed package indices start at −1 for imports and +1 for exports. Zero denotes a null reference. Use the zero-based export `slot` and object `id` for selection. Serial offsets and sizes describe logical package bytes.
+
 Run `cue4x search Shield`, then `cue4x inspect "$package"` with the returned package ID. Use `cue4x export "$package" "$object" --format json --output ./out` with the package and one inspected object ID. Open the receipt paths (`Shield.json` and `Shield.1.json` for slot 1). Each UTF-8 document has the requested `id` and an `objects` array in export order. Each object carries its exact `id`, zero-based `slot`, `name`, `type`, ordered `properties` and nullable `table`.
 
 Properties use the inspect tree (`at`, `name`, `type`, `value`, `children`) without paging or text slicing. Preserve repeated names by position. Map entries contain key then value. References retain IDs or descriptions without expanding the target. Unsupported native values carry `reason: unsupported`. DataTable adds `rowStructName` and `rows` with names and properties. StringTable adds `tableNamespace`, key/value `entries` and per-key `metadata` when available. Missing decoded tables fail the item. Verification covers tagged UE4.27 fixtures. Unversioned properties require compatible mappings. Independent package metadata such as the summary and import map, native media payloads and localized text histories are outside this format.
@@ -285,7 +288,7 @@ Each live page reads all effective content again, using memory for inventory and
 
 ### Export batches
 
-Choose one selector. Positional IDs retain the flat layout and 1–20 limit. For larger selections use a local UTF-8 file containing 1–100 exact IDs in request order, one per line, with the same input rules as positional IDs. For recursive selection copy the version from a current package ID and specify a nonempty mounted folder. Raw includes packages and standalone files. JSON selects packages. Folder selection rejects ambiguous sources and over 100 matching entries before writing. Narrow the folder or split the list to fit the daemon's 64 KiB request bound.
+Choose one selector. Positional IDs retain the flat layout and 1–20 limit. For larger selections use a local UTF-8 file containing 1–100 exact IDs in request order, one per line, with the same input rules as positional IDs. For recursive selection copy the version from a current package ID and specify a nonempty mounted folder. Raw includes packages and standalone files. JSON and metadata select packages. Folder selection rejects ambiguous sources and over 100 matching entries before writing. Narrow the folder or split the list to fit the daemon's 64 KiB request bound.
 
 ```sh
 cue4x export --folder "${version}:Fixture/Content" --format raw --output ./tree
