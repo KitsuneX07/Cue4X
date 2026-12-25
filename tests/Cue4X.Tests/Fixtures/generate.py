@@ -13,6 +13,15 @@ def string(value):
     return ints(len(value) + 1) + value.encode('ascii') + b'\0'
 
 
+def wstring(value):
+    data = value.encode('utf-16le')
+    return ints(-(len(data) // 2 + 1)) + data + b'\0\0'
+
+
+def rawstring(value):
+    return ints(len(value) + 1) + value + b'\0'
+
+
 def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     fmt = 'PF_FloatRGBA' if asset in ('Radiance', 'Truncated') else 'PF_B8G8R8A8'
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
@@ -34,6 +43,12 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
         names.extend(['SvgData', 'ArrayProperty', 'ByteProperty', 'SourceFile', 'StrProperty'])
     if kind == 'SwfMovie':
         names.extend(['RawData', 'ArrayProperty', 'ByteProperty'])
+    if kind == 'LuaScript':
+        names.extend(['Code', 'StrProperty'])
+    if kind == 'VerseDigest':
+        names.extend(['DigestCode', 'ArrayProperty', 'ByteProperty'])
+    if kind == 'ScriptHost':
+        names.extend(['Code', 'StrProperty'])
     if asset == 'Packed':
         names.extend(['Stride', 'Broken'])
     if kind == 'Skeleton':
@@ -43,6 +58,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
                           'AnimTrack', 'AnimationTrack', 'AnimSegments', 'AnimSegment', 'AnimReference',
                           'StartPos', 'AnimEndTime', 'AnimPlayRate', 'LoopingCount'])
         names.extend(['root', 'tip', 'AnimSequence', 'Move', 'Missing', 'NoCodec', 'ObjectProperty', 'NumFrames', 'SequenceLength', 'FloatProperty'])
+    if asset in ('Bound', 'Similar'):
+        names.extend(['MaterialInstanceConstant', '/Game/Instances', 'Child', '/Game/Twin'])
     if kind == 'SkeletalMesh':
         names.extend(['root', 'tip'])
     if kind == 'MaterialInstanceConstant':
@@ -67,6 +84,12 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     table = b''.join(string(key) + ints(0) for key in names)
     imports = name(names[1]) + name('Package') + ints(0) + name(names[3])
     imports += name(names[1]) + name('Class') + ints(-1) + name(kind)
+    if asset in ('Bound', 'Similar'):
+        imports += name(names[1]) + name('Package') + ints(0) + name('/Game/Instances')
+        imports += name(names[3]) + name('MaterialInstanceConstant') + ints(-3) + name('Child')
+        if asset == 'Similar':
+            imports += name(names[1]) + name('Package') + ints(0) + name('/Game/Twin')
+            imports += name(names[3]) + name('MaterialInstanceConstant') + ints(-5) + name('Child')
     if kind == 'MaterialInstanceConstant':
         imports += name(names[1]) + name('Package') + ints(0) + name('/Game/Swatch')
         imports += name(names[3]) + name('Texture2D') + ints(-3) + name('Swatch')
@@ -185,6 +208,27 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
         elif kind == 'SwfMovie':
             obj = name('RawData') + name('ArrayProperty') + ints(4 + red, 0) + name('ByteProperty')
             obj += bytes(1) + ints(red) + bytes([red]) * red + name('None') + ints(0)
+        elif kind == 'LuaScript':
+            if red == 5:
+                obj = name('None') + ints(0)
+            else:
+                data = {0: wstring('return "界🚀"\r\n'), 1: string('print("second")\n'),
+                        2: rawstring(b'\x1bLua\x54\x00\x93\r\n\x1a\n'),
+                        3: rawstring(b'local x = "a\x00b"'), 4: string('')}[red]
+                obj = name('Code') + name('StrProperty') + ints(len(data), 0) + bytes(1) + data
+                obj += name('None') + ints(0)
+        elif kind == 'VerseDigest':
+            if red == 5:
+                obj = name('None') + ints(0)
+            else:
+                data = {0: b'\xef\xbb\xbf' + 'option { Message := "界🚀" }\r\n'.encode('utf-8'),
+                        1: b'second := 2\n', 2: bytes([0xFF, 0xFE, 0x41]),
+                        3: b'line\x00end', 4: b''}[red]
+                obj = name('DigestCode') + name('ArrayProperty') + ints(4 + len(data), 0) + name('ByteProperty')
+                obj += bytes(1) + ints(len(data)) + data + name('None') + ints(0)
+        elif kind == 'ScriptHost':
+            data = string('print("fake")')
+            obj = name('Code') + name('StrProperty') + ints(len(data), 0) + bytes(1) + data + name('None') + ints(0)
         elif kind == 'MaterialInstanceConstant':
             def prop(key, tag, data, extra=b''):
                 return name(key) + name(tag) + ints(len(data), 0) + extra + bytes(1) + data
@@ -286,18 +330,26 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
                 obj += ints(len(buffers)) + buffers
             obj += bytes([1, 1]) + ints(0)
         elif kind == 'StaticMesh':
-            # Cooked UE4.27 triangle, no body, navigation, sockets or material dependencies.
+            # Cooked UE4.27 triangle without body, navigation or sockets.
             obj = name('None') + ints(0) + bytes([1, 0]) + ints(1, 0, 0) + bytes(16) + ints(0)
             obj += ints(2)
             # Two inline LODs with different edge lengths and the same topology.
             for size in (red, red // 2):
-                obj += bytes([1, 0]) + ints(1, 0, 0, 1, 0, 2, 1, 1, 0, 1, 0, 0, 1)
+                slot = 1 if asset in ('Bound', 'Similar') and size == red // 2 else 0
+                obj += bytes([1, 0]) + ints(1, slot, 0, 1, 0, 2, 1, 1, 0, 1, 0, 0, 1)
                 obj += bytes([1, 13]) + vertices(size)
                 obj += bytes([1, 0]) + ints(0, 0)
                 obj += (ints(0, 1, 6) + pack('<3H', 0, 1, 2) + ints(0)) * 2
                 obj += bytes(36)  # Two samplers and buffer sizes.
             obj += bytes([2, 1, 1]) + pack('<7f', 50, 50, 0, 50, 50, 0, 71)
-            obj += ints(0) + ints(1, 0) * 8 + ints(0, 0, 1, 0) + name('None') + bytes(24)
+            obj += ints(0) + ints(1, 0) * 8 + ints(0, 0)
+            if asset in ('Bound', 'Similar'):
+                # Duplicate material, same-name distinct asset, or unresolved unused slot.
+                obj += ints(3)
+                for pointer in (-4, -4 if asset == 'Bound' else -6, 0):
+                    obj += ints(pointer) + name('None') + bytes(24)
+            else:
+                obj += ints(1, 0) + name('None') + bytes(24)
         elif kind == 'DataTable':
             if red:
                 obj += name('RowStruct') + name('ObjectProperty') + ints(4, 0) + b'\0' + ints(-2)
@@ -415,6 +467,11 @@ pak('textures/Levels.pak', package('Steps', [10], 16, 16) |
 Path(__file__).with_name('embedded').mkdir(exist_ok=True)
 pak('embedded/Vector.pak', package('Vector', [1, 1], kind='SvgAsset') |
     package('MissingSource', [0], kind='SvgAsset'))
+pak('embedded/Scripts.pak', package('LuaSource', [0, 1], kind='LuaScript') |
+    package('LuaFailure', [2, 3, 4, 5], kind='LuaScript') |
+    package('VerseSource', [0, 1], kind='VerseDigest') |
+    package('VerseFailure', [2, 3, 4, 5], kind='VerseDigest') |
+    package('FakeSource', [0], kind='ScriptHost'))
 pak('embedded/Inside.pak', package('Toolbox', [3, 5, 0], kind='HoudiniAsset') |
     package('Movie', [7], kind='SwfMovie') | package('Chunks', [1], kind='AkMediaAssetData') |
     package('Library', [0], kind='WwiseAssetLibrary') | package('Unsafe', [1], kind='WwiseAssetLibrary') |
@@ -428,6 +485,9 @@ pak('meshes/Scene.pak', package('Stage', range(6), kind='World'))
 pak('meshes/Packed.pak', package('Packed', [0, 4, 5], kind='Skeleton'))
 pak('meshes/Segments.pak', package('Rigs', [0, 1, 6, 7, 8, 9, 10, 11], kind='Skeleton'))
 pak('meshes/Motion.pak', package('Bones', [0, 1, 2, 3], kind='Skeleton'))
+pak('meshes/Bound.pak', package('Bound', [100], kind='StaticMesh') |
+    package('Similar', [100], kind='StaticMesh') |
+    package('Twin', [0, 1], kind='MaterialInstanceConstant'))
 pak('meshes/Meshes.pak', package('Rig', [100], kind='SkeletalMesh') |
     package('Triangle', [100, 200], kind='StaticMesh') |
     package('Other', [1], kind='Object'))

@@ -2,6 +2,8 @@ using System.Text.RegularExpressions;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.UE4.Assets.Exports.Material;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.Sound;
 using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Assets;
@@ -20,7 +22,7 @@ public sealed record Artifact(string Id, bool Written, string? Path = null, long
 public static class AssetExport
 {
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null, bool morphs = false, string? streamingLevel = null, string? audioFormat = null)
+        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null, bool morphs = false, string? streamingLevel = null, string? audioFormat = null, bool materials = false)
     {
         if (morphs && (nanite != null || format is not ("glb" or "psk" or "uemodel" or "usda")))
             throw new SelectionError("invalid_argument");
@@ -33,7 +35,7 @@ public static class AssetExport
         {
             mount.Provider.ReadScriptData = format == "cpp";
             mount.Provider.ReadNaniteData = nanite is "only" or "first" or "last";
-            return Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs, streamingLevel, audioFormat);
+            return Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs, streamingLevel, audioFormat, materials);
         }
         finally
         {
@@ -44,7 +46,7 @@ public static class AssetExport
 
     private static Artifact[] Export(LocalProfile profile, GameMount mount, ResourceIndex index,
         string[] ids, string directory, bool overwrite, string format, int? quality, CancellationToken token,
-        HashSet<string>? destinations, string? lod, string? mip, bool sockets, string? nanite, bool morphs, string? streamingLevel, string? audioFormat)
+        HashSet<string>? destinations, string? lod, string? mip, bool sockets, string? nanite, bool morphs, string? streamingLevel, string? audioFormat, bool includeMaterials)
     {
         var textureFormat = format switch
         {
@@ -56,6 +58,7 @@ public static class AssetExport
             "heightmap" or "weightmap" or "embedded" or "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "abc" or "psa" or "ueanim" or "uepose" or "cpp" or "json" or "metadata" => (ETextureFormat?)null,
             _ => throw new SelectionError("invalid_argument")
         };
+        if (includeMaterials && format != "usda") throw new SelectionError("unsupported");
         if (streamingLevel != null && (format != "usda" || ids.Length != 1)) throw new SelectionError("invalid_argument");
         if (!ValidMip(format, mip)) throw new SelectionError("invalid_argument");
         var mesh = format is "glb" or "psk" or "pskx" or "uemodel" or "usda";
@@ -172,6 +175,7 @@ public static class AssetExport
                     if (mesh || format is "heightmap" or "weightmap" or "abc" or "psa" or "ueanim" or "uepose")
                     {
                         var obj = Inspection.Decode(plan.Package, plan.Slot);
+                        if (includeMaterials && obj is not (UStaticMesh or USkeletalMesh)) throw new SelectionError("unsupported");
                         if (format is "heightmap" or "weightmap")
                             return LandscapeImages.Write(plan.Id, obj, profile.Versions.Platform, format, plan.Path,
                                 directory, profile.Root, overwrite, paths, token);
@@ -206,7 +210,7 @@ public static class AssetExport
                         }
                         else
                             return MeshExport.Write(plan.Id, obj, profile.Versions.Platform, format, lod, socketFormat, nanite, morphs,
-                                plan.Path, directory, profile.Root, overwrite, paths, token);
+                                plan.Path, directory, profile.Root, overwrite, paths, token, includeMaterials ? materials : null);
                     }
                     else
                     {

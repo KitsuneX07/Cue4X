@@ -100,7 +100,7 @@ internal static class MeshExport
     }
 
     internal static Artifact Write(string id, UObject obj, ETexturePlatform platform, string format, string? lod, ESocketFormat socketFormat, string? nanite, bool morphs,
-        string path, string directory, string root, bool overwrite, HashSet<string> paths, CancellationToken token)
+        string path, string directory, string root, bool overwrite, HashSet<string> paths, CancellationToken token, MaterialExport? materials = null)
     {
         var mode = nanite switch
         {
@@ -111,6 +111,7 @@ internal static class MeshExport
         };
         var options = new ExportOptions(naniteMeshFormat: mode, meshQuality: lod == null ? EMeshQuality.Highest : EMeshQuality.All,
             texturePlatform: platform, exportMaterials: false, exportMorphTargets: morphs, socketFormat: socketFormat);
+        Dictionary<string, string>? bindings = null;
         if (obj is ALandscapeProxy or ULandscapeComponent)
         {
             using var terrain = obj is ALandscapeProxy actor
@@ -153,14 +154,14 @@ internal static class MeshExport
                     throw new SelectionError("decode_failed");
             }
             using var dto = new StaticMeshDto(mesh, options);
-            return Export(dto, writer => writer.BuildStaticMesh(mesh.Name, mesh.GetPathName(), options, dto));
+            return Export(dto, writer => writer.BuildStaticMesh(mesh.Name, mesh.GetPathName(), options, dto, bindings));
         }
         if (obj is USkeletalMesh { ExportType: "SkeletalMesh" } rig)
         {
             if (options.ExportSockets && !rig.Skeleton.IsNull && !rig.Skeleton.TryLoad<CUE4Parse.UE4.Assets.Exports.Animation.USkeleton>(out _))
                 throw new SelectionError("missing_skeleton");
             using var dto = new SkeletalMeshDto(rig, options);
-            return Export(dto, writer => writer.BuildSkeletalMesh(rig.Name, rig.GetPathName(), options, dto));
+            return Export(dto, writer => writer.BuildSkeletalMesh(rig.Name, rig.GetPathName(), options, dto, bindings));
         }
         throw new SelectionError("unsupported");
 
@@ -194,7 +195,19 @@ internal static class MeshExport
                     Path.GetFileName(destination).Length > 255)) throw new SelectionError("invalid_argument");
                 outputs.Add(new(destination, () => Encode(level), level.IsNanite ? "nanite" : "lod"));
             }
-            return RawExport.Publish(id, outputs.ToArray(), directory, root, overwrite, token);
+            var shared = new List<MemberReceipt>();
+            if (materials != null)
+            {
+                var indices = selected.SelectMany(level => level.Sections).Select(section => section.MaterialIndex);
+                bindings = materials.Bind(id, dto.Materials, indices, outputs, shared);
+            }
+            var result = RawExport.Publish(id, outputs.ToArray(), directory, root, overwrite, token);
+            if (!result.Written || materials == null) return result;
+            materials.Remember(result.Artifacts ?? []);
+            return shared.Count == 0 ? result : result with
+            {
+                Artifacts = [.. result.Artifacts ?? [new("primary", result.Path!, result.Bytes!.Value)], .. shared]
+            };
 
             byte[] Encode(MeshLodDto<T> level)
             {
