@@ -23,15 +23,21 @@ internal static class RigExport
             throw new SelectionError("unsupported");
         if (sequence.Skeleton == null || !sequence.Skeleton.TryLoad<USkeleton>(out var rig))
             throw new SelectionError("missing_skeleton");
-        if (sequence.RawAnimationData.Length == 0 && sequence.CompressedDataStructure == null)
-            throw new SelectionError("codec_unavailable");
-        if (sequence.RawAnimationData.Length == 0)
-            throw new SelectionError("unsupported");
+        var raw = sequence.RawAnimationData.Length > 0;
+        if (!raw)
+        {
+            if (sequence.CompressedDataStructure == null) throw new SelectionError("codec_unavailable");
+            if (sequence.CompressedDataStructure is not FUECompressedAnimData data)
+                throw new SelectionError("unsupported");
+            var stride = data.KeyEncodingFormat == AnimationKeyFormat.AKF_PerTrackCompression ? 2 : 4;
+            if (data.CompressedTrackOffsets.Length != rig.BoneCount * stride)
+                throw new SelectionError("decode_failed");
+        }
 
         // The pinned converter asserts one raw track per bone before reading keys.
         var map = sequence.GetTrackMap();
         if (sequence.NumFrames <= 0 || !float.IsFinite(sequence.SequenceLength) || sequence.SequenceLength <= 0 ||
-            sequence.RawAnimationData.Length != rig.BoneCount || map.Length != rig.BoneCount ||
+            (raw && sequence.RawAnimationData.Length != rig.BoneCount) || map.Length != rig.BoneCount ||
             map.Any(track => (uint)track.BoneTreeIndex >= rig.BoneCount) ||
             map.Select(track => track.BoneTreeIndex).Distinct().Count() != map.Length)
             throw new SelectionError("decode_failed");

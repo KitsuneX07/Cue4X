@@ -31,6 +31,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
         names.extend(['PackagingStrategy', 'ByteProperty', 'EWwisePackagingStrategy', 'EWwisePackagingStrategy::BulkData', 'PathName', 'NameProperty', 'Tone.wem', '../Escape.wem'])
     if kind == 'SwfMovie':
         names.extend(['RawData', 'ArrayProperty', 'ByteProperty'])
+    if asset == 'Packed':
+        names.extend(['Stride', 'Broken'])
     if kind == 'Skeleton':
         names.extend(['root', 'tip', 'AnimSequence', 'Move', 'Missing', 'NoCodec', 'ObjectProperty', 'NumFrames', 'SequenceLength', 'FloatProperty'])
     if kind == 'SkeletalMesh':
@@ -194,18 +196,27 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
                 obj += pack('<10f', 0, 0, 0, 1, x, 0, 0, 1, 1, 1)
             obj += ints(2) + name('root') + ints(0) + name('tip') + ints(1, 0) + bytes(16) + ints(0, 1)
         elif kind == 'Skeleton':
-            if red in (1, 3):
+            if red in (1, 3, 4, 5):
                 obj += name('Skeleton') + name('ObjectProperty') + ints(4, 0) + bytes(1) + ints(1)
             obj += name('NumFrames') + name('IntProperty') + ints(4, 0) + bytes(1) + ints(3)
             obj += name('SequenceLength') + name('FloatProperty') + ints(4, 0) + bytes(1) + pack('<f', 1)
-            obj += name('None') + bytes(20) + bytes([int(red == 3), 0])
-            if red != 3:
+            obj += name('None') + bytes(20) + bytes([int(red >= 3), 0])
+            if red < 3:
                 obj += ints(2)
                 for x in (0, 100):
                     obj += ints(12, 3) + pack('<9f', x, 0, 0, x+5, 0, 0, x+10, 0, 0)
                     obj += ints(16, 1) + pack('<4f', 0, 0, 0, 1) + ints(12, 1) + pack('<3f', 1, 1, 1)
                 obj += ints(0)
-            obj += ints(1, 0, 2, 0, 1) + bytes(32)
+            obj += ints(1, 0, 2, 0, 0 if red == 5 else 1)
+            if red >= 4:
+                # UE4.24 inline constant key lerp. Each track has three positions and one XYZ quaternion.
+                stream = ints(0, 3, 36, 1, 48, 3, 84, 1)
+                for x in (0, 100):
+                    stream += pack('<12f', x, 0, 0, x+5, 0, 0, x+10, 0, 0, 0, 0, 0)
+                obj += ints(0) + bytes([0, 0, 1, 0]) + ints(3) + ints(8, 0, 2, 96)
+                obj += ints(len(stream), 0) + stream + bytes(12)
+            else:
+                obj += bytes(32)
         elif kind == 'SkeletalMesh':
             # Two bones with identity bind rotations, one section and two inline LODs.
             obj = name('None') + ints(0) + bytes([1, 0]) + pack('<7f', 50, 50, 0, 50, 50, 0, 71)
@@ -293,7 +304,7 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             label = ['', 'A', 'B', 'Loop', 'MissingSheet', 'Blank', 'BadRate', 'BadSize'][red]
             exports += ints(-3 if red in (1, 2, 4, 7) else -4, 0, 0, 0) + name(label) + ints(3)
         else:
-            exports += ints(-3 if sequence else -2, 0, 0, 0) + name(['', 'Move', 'Missing', 'NoCodec'][red] if sequence else label) + ints(3)
+            exports += ints(-3 if sequence else -2, 0, 0, 0) + name(['', 'Move', 'Missing', 'NoCodec', 'Stride', 'Broken'][red] if sequence else label) + ints(3)
         exports += pack('<qq', len(obj), offset)
         if kind == 'GroomAsset':
             # UE5 removes the GUID and adds inherited/hash flags and script offsets.
@@ -353,6 +364,7 @@ Path(__file__).with_name('meshes').mkdir(exist_ok=True)
 pak('meshes/Block.pak', package('Block_C', range(3), kind='BlueprintGeneratedClass'))
 pak('meshes/Tile.pak', package('Tile', [100], kind='StaticMesh'))
 pak('meshes/Scene.pak', package('Stage', range(6), kind='World'))
+pak('meshes/Packed.pak', package('Packed', [0, 4, 5], kind='Skeleton'))
 pak('meshes/Motion.pak', package('Bones', [0, 1, 2, 3], kind='Skeleton'))
 pak('meshes/Meshes.pak', package('Rig', [100], kind='SkeletalMesh') |
     package('Triangle', [100, 200], kind='StaticMesh') |
