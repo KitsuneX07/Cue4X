@@ -38,7 +38,7 @@ internal static class Preview
         var size = new Option<int?>("--size") { Description = "Fit within 64–512 pixels. Default original for one, 256 per sheet cell." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
-        var command = new CliCommand("preview", "Generate a WAV clip, PNG or numbered contact sheet in input order.",
+        var command = new CliCommand("preview", "Generate a WAV clip, PNG or numbered contact sheet in input order. Images use the first available mip, Texture2DArray slice 0, TextureCube panorama, PaperSprite crop or PaperFlipbook first key frame.",
             "cue4x preview 'obj:<version>:Demo/Content/UI/T_Shield.uasset#1' --size 256\ncue4x preview 'file:<version>:Fixture/Content/Impulse.ogg' --duration-ms 25",
             new
             {

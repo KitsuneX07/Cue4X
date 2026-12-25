@@ -613,6 +613,26 @@ pak('documents/Pages.pak', {
     'Broken.locres': ints(1, 0, 2147483647),
 })
 
+pak('documents/Text.pak', {
+    'Readme.md': ('界' * 255 + '🚀tail\n').encode(),
+    'Server.log': b'log line\n',
+    'Engine.cfg': '倍频=2\n'.encode('utf-16'),
+    'Wide.log': b'\xfe\xff' + '界\n'.encode('utf-16-be'),
+    'Config.json5': b'{ // note\n key: "value" }',
+    'Module.verse': 'option { Message := "界🚀" }\n'.encode(),
+    'Scene.usda': b'#usda 1.0\n',
+    'Project.uproject': b'{"FileVersion":3}',
+    'Plugin.uplugin': b'{"FileVersion":3}',
+    'Tool.py': b'print("inert")\n',
+    'Page.html': b'<p>&external;</p>',
+    'Style.css': b'body { color: red; }\n',
+    'Program.cs': b'class Demo {}\n',
+    'Query.sql': b'select * from rows;',
+    'Sheet.tsv': 'a\tb\n1\t2\n'.encode(),
+    'Zero.log': b'a\x00b',
+    'Broken.py': bytes([0xFF, 0x00, 0xFE]),
+})
+
 # Synthetic shader metadata documents for the pinned FShaderTypeHashes and
 # FShaderCodeArchive readers. Shader code bytes are distinct sentinels.
 def shader_types(groups):
