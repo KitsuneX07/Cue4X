@@ -2,6 +2,22 @@
 
 Cue4X helps AI agents find, inspect, and export Unreal Engine assets through a C# CLI and an agent skill.
 
+## Development workflow
+
+- Follow GitHub Flow for all changes, including documentation. Start each independent change from the latest `main` on a short-lived branch such as `feat/search`, `fix/export`, or `docs/agent-workflow`.
+- Work serially in the current worktree by default. Complete shared prerequisites before splitting work.
+- The lead agent decides when independent tasks justify parallel work. Give each worker a separate Git worktree and branch. Initialize recursive submodules before building in a new worktree.
+- When Orca is available, use its `orchestration` skill to dispatch and monitor workers automatically. Otherwise, use available local tools or continue serially.
+
+## Delivery
+
+Unless the user requests a review or a stopping point, the lead agent is authorized and expected to complete the entire delivery workflow without further prompts.
+
+1. Review the diff and verify the change. Use one Conventional Commit per logical step.
+2. Push the branch and open or update one pull request per independent change, even when it spans multiple commits.
+3. Monitor required checks, resolve failures, and merge into `main` once repository requirements are met. Report any blocker that requires human action, with the PR link if available.
+4. Verify the merge on the remote, sync local `main`, and remove merged task branches and worktrees only when all work is preserved. Report the PR link and verification results.
+
 ## Implementation
 
 - Reuse the parser APIs in the pinned `external/CUE4Parse` submodule. Keep Cue4X-specific changes outside it.
@@ -17,4 +33,4 @@ Cue4X helps AI agents find, inspect, and export Unreal Engine assets through a C
 ## Verification
 
 - For each changed command, check stdout, stderr, and the exit code on both success and failure.
-- When a workflow changes, update the affected skill examples and run them against the CLI.
+- When a CLI workflow changes, update the affected skill examples and run them against the CLI.
