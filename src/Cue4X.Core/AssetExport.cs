@@ -40,7 +40,7 @@ public static class AssetExport
         var textureFormat = format switch
         {
             "media" => (ETextureFormat?)null,
-            "png" or "gif" => ETextureFormat.Png,
+            "png" or "hdr" or "gif" => ETextureFormat.Png,
             "jpeg" => ETextureFormat.Jpeg,
             "webp" => ETextureFormat.Webp,
             "tga" => ETextureFormat.Tga,
@@ -116,7 +116,7 @@ public static class AssetExport
         var options = new ExportOptions(socketFormat: sockets ? ESocketFormat.Socket : ESocketFormat.Bone,
             texturePlatform: profile.Versions.Platform,
             animatedTextureFormat: format == "gif" ? EAnimatedTextureFormat.Gif : EAnimatedTextureFormat.Auto,
-            textureFormat: textureFormat ?? ETextureFormat.Png, textureQuality: quality ?? 100, exportHdrTexturesAsHdr: false);
+            textureFormat: textureFormat ?? ETextureFormat.Png, textureQuality: quality ?? 100, exportHdrTexturesAsHdr: format == "hdr");
         if (textureFormat.HasValue)
         {
             var images = plans.Select(plan => plan.Package == null
@@ -212,7 +212,7 @@ public static class AssetExport
     }
 
     public static bool ValidMip(string format, string? mip) =>
-        mip == null || format is ("png" or "jpeg" or "webp" or "tga") &&
+        mip == null || format is ("png" or "jpeg" or "webp" or "tga" or "hdr") &&
         (mip == "all" || int.TryParse(mip, System.Globalization.NumberStyles.None, null, out _));
 
     internal static USoundWave? Sound(IPackage package, int slot)

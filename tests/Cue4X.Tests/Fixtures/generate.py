@@ -14,7 +14,7 @@ def string(value):
 
 
 def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
-    fmt = 'PF_B8G8R8A8'
+    fmt = 'PF_FloatRGBA' if asset in ('Radiance', 'Truncated') else 'PF_B8G8R8A8'
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
              'Class', kind, asset, 'Score', 'IntProperty', fmt]
 
@@ -326,12 +326,17 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             obj += name('None') + ints(0) + bytes([1, 0, 1, 0]) + ints(1)
             obj += name(fmt)
             slices = {'TextureCube': 6, 'Texture2DArray': 2}.get(kind, 1)
-            levels = 2 if asset in ('Layers', 'Steps', 'Sky', 'Gap') else 1
+            levels = 2 if asset in ('Radiance', 'Layers', 'Steps', 'Sky', 'Gap') else 1
             platform = ints(width, height, slices) + string(fmt) + ints(0, levels)
             for level in range(levels):
                 w, h = width >> level, height >> level
                 pixels = b''.join(bytes([3, 2, red + layer * 30 + level, 255]) * (w * h)
                                   for layer in range(slices))
+                if fmt == 'PF_FloatRGBA':
+                    pixels = b''.join(pack('<4e', 2 + x / 4, y / 2, 1 + level, 0.25)
+                                      for y in range(h) for x in range(w))
+                    if asset == 'Truncated':
+                        pixels = pixels[:-8]
                 if asset in ('Gradient', 'Tiles'):
                     pixels = bytes(c for y in range(height) for x in range(width)
                                    for c in (40, 20 + y * 8, x * 60 if asset == 'Tiles' else red + x * 5,
@@ -397,6 +402,7 @@ pak('meshes/Groom.pak', package('Lock', [2], kind='GroomAsset') |
 Path(__file__).with_name('textures').mkdir(exist_ok=True)
 Path(__file__).with_name('paper').mkdir(exist_ok=True)
 pak('paper/Tiles.pak', package('Tiles', [100, 1, 2, 3, 4, 5, 6, 7], 4, 4))
+pak('textures/Radiance.pak', package('Radiance', [1], 16, 8) | package('Truncated', [1], 8, 8))
 pak('textures/Levels.pak', package('Steps', [10], 16, 16) |
     package('Layers', [20], 16, 16, 'Texture2DArray') |
     package('Sky', [30], 16, 16, 'TextureCube') | package('Gap', [40], 16, 16))
