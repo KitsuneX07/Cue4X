@@ -96,3 +96,7 @@ ogg = subprocess.check_output(['ffmpeg', '-loglevel', 'error', '-f', 'wav', '-i'
 pak('Audio.pak', package('Pulse', [0], kind='SoundWave', wave=wave) | {
     'Click.wav': wave, 'Impulse.ogg': ogg, 'Broken.wav': wave[:-4],
     'Unsupported.wav': wave[:20] + pack('<H', 0x161) + wave[22:]})
+
+(Path(__file__).parent / 'raw').mkdir(exist_ok=True)
+pak('raw/Raw.pak', {'Solo.uasset': b'only', 'Set.uasset': b'base', 'Set.uexp': b'old', 'Read.me.txt': b'text', 'LICENSE': b'opaque'})
+pak('raw/Raw_1_P.pak', {'Set.uasset': b'patch', 'Set.uexp': b'exports', 'Set.ubulk': b'bulk', 'Set.uptnl': b'optional'})
