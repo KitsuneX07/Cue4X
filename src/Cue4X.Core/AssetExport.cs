@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
+using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Exports.Sound;
 using CUE4Parse.UE4.Assets.Exports.Animation;
 using CUE4Parse.UE4.Assets;
@@ -129,6 +130,7 @@ public static class AssetExport
                 mip, paths, options, extension, directory, profile.Root, overwrite, token)).ToArray();
             return images.Select(write => write()).ToArray();
         }
+        var materials = new MaterialExport(mount, index, profile, directory, overwrite, paths, token, true);
         return plans.Select(WriteOne).ToArray();
 
         Artifact WriteOne((string Id, IPackage? Package, int Slot, GameFile File, string Path) plan)
@@ -160,6 +162,11 @@ public static class AssetExport
                         if (nanite != null && obj.ExportType != "StaticMesh") throw new SelectionError("invalid_argument");
                         if (sockets && obj.ExportType is not ("StaticMesh" or "SkeletalMesh" or "Skeleton"))
                             throw new SelectionError("invalid_argument");
+                        if (format == "usda" && obj is UMaterialInterface)
+                        {
+                            if (lod != null) throw new SelectionError("invalid_argument");
+                            return materials.WriteOne(plan.Id, plan.Package!, plan.Slot, plan.Path);
+                        }
                         if (format == "usda" && obj is UWorld or UBlueprintGeneratedClass)
                         {
                             if (lod != null) throw new SelectionError("invalid_argument");

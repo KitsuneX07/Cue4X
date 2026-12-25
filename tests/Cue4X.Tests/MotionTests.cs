@@ -149,11 +149,11 @@ public sealed class MotionTests(CliHost host) : CliTestBase(host)
                 var id = (await Check(0, null, "search", asset))[0].GetProperty("id").GetString()!;
                 var items = await Check(0, null, "inspect", id);
                 var clip = items.EnumerateArray().Single(item => item.GetProperty("name").GetString() == asset);
+                using var provider = new DefaultFileProvider(root, SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_UE5_8));
+                provider.Initialize();
+                provider.Mount();
                 if (asset == "PA_Fixture")
                 {
-                    using var provider = new DefaultFileProvider(root, SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_UE5_8));
-                    provider.Initialize();
-                    provider.Mount();
                     var entry = provider.Files.Keys.Single(path => path.EndsWith("/PA_Fixture.uasset"));
                     var posePackage = provider.LoadPackage(entry);
                     var source = Assert.IsType<UPoseAsset>(posePackage.GetExport("PA_Fixture"));
@@ -187,6 +187,13 @@ public sealed class MotionTests(CliHost host) : CliTestBase(host)
                     Assert.Equal("unsupported", mixed[1].GetProperty("code").GetString());
                     return;
                 }
+                var packageSource = provider.LoadPackage(provider.Files.Keys.Single(path => path.EndsWith("/AS_Fixture.uasset")));
+                var fixtureSequence = Assert.IsType<UAnimSequence>(packageSource.GetExport("AS_Fixture"));
+                Assert.Equal("AnimCompress_PerTrackCompression_1", fixtureSequence.BoneCodecDDCHandle);
+                Assert.Null(fixtureSequence.BoneCompressionSettings);
+                Assert.Equal(3, fixtureSequence.GetTrackMap().Length);
+                Assert.Null(fixtureSequence.CompressedDataStructure);
+                Assert.Equal(0, fixtureSequence.NumFrames);
                 foreach (var format in new[] { "psa", "ueanim", "usda" })
                     await Check(5, "codec_unavailable", "export", clip.GetProperty("id").GetString()!, "--format", format, "--output", "out");
                 return;

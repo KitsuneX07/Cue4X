@@ -67,8 +67,26 @@ public sealed class MaterialTests(CliHost host) : CliTestBase(host)
             }
             await Check(4, "output_exists", ["export", child, ..options]);
             await Check(0, null, ["export", child, "--overwrite", ..options]);
+            string[] usd = ["--format", "usda", "--output", "usd"];
+            var previews = await Check(0, null, ["export", child, parent, ..usd]);
+            var outputs = previews[0].GetProperty("artifacts");
+            Assert.Equal(2, outputs.GetArrayLength());
+            var png = outputs[1].GetProperty("path").GetString()!;
+            Assert.Equal(png, previews[1].GetProperty("artifacts")[1].GetProperty("path").GetString());
+            Assert.Equal(File.ReadAllBytes(path), File.ReadAllBytes(png));
+            var stage = File.ReadAllText(outputs[0].GetProperty("path").GetString()!);
+            Assert.StartsWith("#usda 1.0", stage);
+            Assert.Contains("def Material \"Child\"", stage);
+            Assert.Contains("outputs:surface.connect = </Child/PBRShader.outputs:surface>", stage);
+            Assert.Contains("info:id = \"UsdPreviewSurface\"", stage);
+            Assert.Contains("inputs:roughness = 0.5", stage);
+            Assert.Contains("inputs:opacity = 0.75", stage);
+            Assert.Equal(2, stage.Split($"@{Path.GetFileName(png)}@").Length - 1);
+            Assert.DoesNotContain("UsdUVTexture", stage);
+            await Check(4, "output_exists", ["export", child, ..usd]);
             var broken = await ObjectId("Instances", 2);
             var cycle = await ObjectId("Instances", 3);
+            await Check(6, "partial", ["export", cycle, child, "--overwrite", ..usd]);
             var failed = await Check(6, "partial", ["export", broken, cycle, swatch, child, "--overwrite", ..options]);
             Assert.All(failed.EnumerateArray().Take(3), item => Assert.False(item.GetProperty("written").GetBoolean()));
             Assert.True(failed[3].GetProperty("written").GetBoolean());
@@ -146,6 +164,18 @@ public sealed class MaterialTests(CliHost host) : CliTestBase(host)
             var child = await ObjectId("MI_Fixture.uasset", 0);
             var parent = await ObjectId("/M_Fixture.uasset", 0);
             var texture = await ObjectId("T_BC3.uasset", 0);
+            var stages = await Check(0, null, "export", child, parent, "--format", "usda", "--output", "usd");
+            var preview = stages[0].GetProperty("artifacts");
+            Assert.Equal(2, preview.GetArrayLength());
+            Assert.All(preview.EnumerateArray(), file =>
+                Assert.Equal(file.GetProperty("bytes").GetInt64(), new FileInfo(file.GetProperty("path").GetString()!).Length));
+            var layer = File.ReadAllText(preview[0].GetProperty("path").GetString()!);
+            Assert.Contains("def Material \"MI_Fixture\"", layer);
+            Assert.Contains("FixtureRoughness", layer);
+            Assert.Contains("0.8125", layer);
+            Assert.Contains("FixtureTexture", layer);
+            Assert.Contains($"@{Path.GetFileName(preview[1].GetProperty("path").GetString())}@", layer);
+            Assert.Contains("def Material \"M_Fixture\"", File.ReadAllText(stages[1].GetProperty("path").GetString()!));
             foreach (var format in new[] { "material", "material-png" })
             {
                 var item = (await Check(0, null, "export", child, "--format", format, "--output", format))[0];
