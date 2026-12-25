@@ -123,6 +123,7 @@ internal static class Standalone
         var extension = file.Extension.ToLowerInvariant();
         if (extension == "stinfo") return ShaderTypes(file);
         if (extension is "ushaderbytecode" or "ushadercode") return ShaderArchive(file);
+        if (extension == "upipelinecache") return PipelineCache(file);
         if (BinaryConfig(file) || (extension == "bin" && file.Name.Contains("AssetRegistry", StringComparison.OrdinalIgnoreCase)))
         {
             if (file.Size is < 0 or > MaxBytes) throw new SelectionError("unsupported");
@@ -352,6 +353,297 @@ internal static class Standalone
                 shaderIndices = serialized.ShaderIndices
             }
         });
+    }
+
+    private static object Float(float value) =>
+        float.IsFinite(value) ? value : value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static object PipelineCachePso(uint key, FPipelineCacheFileFormatPSO pso, uint version)
+    {
+        if (pso.Type == DescriptorType.Compute)
+        {
+            var compute = pso.ComputeDesc!.Value;
+            return new
+            {
+                key,
+                type = "compute",
+                compute = new { shader = HashHex(compute.ComputeShader, 20) }
+            };
+        }
+
+        var graphics = pso.GraphicsDesc!.Value;
+        var shaders = new Dictionary<string, object?>
+        {
+            ["vertex"] = HashHex(graphics.VertexShader, 20),
+            ["fragment"] = HashHex(graphics.FragmentShader, 20),
+            ["geometry"] = HashHex(graphics.GeometryShader, 20)
+        };
+        if (graphics.HullShader.HasValue) shaders["hull"] = HashHex(graphics.HullShader.Value, 20);
+        if (graphics.DomainShader.HasValue) shaders["domain"] = HashHex(graphics.DomainShader.Value, 20);
+        if (graphics.MeshShader.HasValue) shaders["mesh"] = HashHex(graphics.MeshShader.Value, 20);
+        if (graphics.AmplificationShader.HasValue) shaders["amplification"] = HashHex(graphics.AmplificationShader.Value, 20);
+
+        var rasterizer = new Dictionary<string, object?>
+        {
+            ["depthBias"] = Float(graphics.RasterizerState.DepthBias),
+            ["slopeScaleDepthBias"] = Float(graphics.RasterizerState.SlopeScaleDepthBias),
+            ["fillMode"] = (int)graphics.RasterizerState.FillMode,
+            ["cullMode"] = (int)graphics.RasterizerState.CullMode,
+            ["allowMSAA"] = graphics.RasterizerState.bAllowMSAA
+        };
+        if (graphics.RasterizerState.DepthClipMode.HasValue) rasterizer["depthClipMode"] = (int)graphics.RasterizerState.DepthClipMode.Value;
+        if (version < 27) rasterizer["enableLineAA"] = graphics.RasterizerState.bEnableLineAA;
+
+        var blend = new
+        {
+            renderTargets = graphics.BlendState.RenderTargets.Select(target => new
+            {
+                colorBlendOp = (int)target.ColorBlendOp,
+                colorSrcBlend = (int)target.ColorSrcBlend,
+                colorDestBlend = (int)target.ColorDestBlend,
+                alphaBlendOp = (int)target.AlphaBlendOp,
+                alphaSrcBlend = (int)target.AlphaSrcBlend,
+                alphaDestBlend = (int)target.AlphaDestBlend,
+                colorWriteMask = (int)target.ColorWriteMask
+            }).ToArray(),
+            independentRenderTargetBlendStates = graphics.BlendState.bUseIndependentRenderTargetBlendStates,
+            alphaToCoverage = graphics.BlendState.bUseAlphaToCoverage
+        };
+        var depthStencil = new
+        {
+            enableDepthWrite = graphics.DepthStencilState.bEnableDepthWrite,
+            depthTest = (int)graphics.DepthStencilState.DepthTest,
+            enableFrontFaceStencil = graphics.DepthStencilState.bEnableFrontFaceStencil,
+            frontFaceStencilTest = (int)graphics.DepthStencilState.FrontFaceStencilTest,
+            frontFaceStencilFailStencilOp = (int)graphics.DepthStencilState.FrontFaceStencilFailStencilOp,
+            frontFaceDepthFailStencilOp = (int)graphics.DepthStencilState.FrontFaceDepthFailStencilOp,
+            frontFacePassStencilOp = (int)graphics.DepthStencilState.FrontFacePassStencilOp,
+            enableBackFaceStencil = graphics.DepthStencilState.bEnableBackFaceStencil,
+            backFaceStencilTest = (int)graphics.DepthStencilState.BackFaceStencilTest,
+            backFaceStencilFailStencilOp = (int)graphics.DepthStencilState.BackFaceStencilFailStencilOp,
+            backFaceDepthFailStencilOp = (int)graphics.DepthStencilState.BackFaceDepthFailStencilOp,
+            backFacePassStencilOp = (int)graphics.DepthStencilState.BackFacePassStencilOp,
+            stencilReadMask = (int)graphics.DepthStencilState.StencilReadMask,
+            stencilWriteMask = (int)graphics.DepthStencilState.StencilWriteMask
+        };
+        var row = new Dictionary<string, object?>
+        {
+            ["shaders"] = shaders,
+            ["vertexDescriptor"] = graphics.VertexDescriptor.Select(vertex => new
+            {
+                streamIndex = (int)vertex.StreamIndex,
+                offset = (int)vertex.Offset,
+                type = (int)vertex.Type,
+                attributeIndex = (int)vertex.AttributeIndex,
+                stride = (int)vertex.Stride,
+                useInstanceIndex = (int)vertex.bUseInstanceIndex
+            }).ToArray(),
+            ["blendState"] = blend,
+            ["rasterizerState"] = rasterizer,
+            ["depthStencilState"] = depthStencil,
+            ["renderTargetFormats"] = graphics.RenderTargetFormats.Select(format => (int)format).ToArray(),
+            ["renderTargetFlags"] = graphics.RenderTargetFlags.Select(flags => (ulong)flags).ToArray(),
+            ["renderTargetsActive"] = graphics.RenderTargetsActive,
+            ["msaaSamples"] = graphics.MSAASamples,
+            ["primitiveType"] = (int)graphics.PrimitiveType,
+            ["depthStencilFormat"] = (int)graphics.DepthStencilFormat,
+            ["depthStencilFlags"] = (ulong)graphics.DepthStencilFlags,
+            ["depthLoad"] = (int)graphics.DepthLoad,
+            ["stencilLoad"] = (int)graphics.StencilLoad,
+            ["depthStore"] = (int)graphics.DepthStore,
+            ["stencilStore"] = (int)graphics.StencilStore,
+            ["subpassHint"] = (int)graphics.SubpassHint,
+            ["subpassIndex"] = (int)graphics.SubpassIndex,
+            ["multiViewCount"] = (int)graphics.MultiViewCount,
+            ["hasFragmentDensityAttachment"] = graphics.bHasFragmentDensityAttachment
+        };
+        if (version >= 28) row["depthBounds"] = graphics.bDepthBounds;
+        return new Dictionary<string, object?> { ["key"] = key, ["type"] = "graphics", ["graphics"] = row };
+    }
+
+    private static JsonDocument PipelineCache(GameFile file)
+    {
+        using var source = OpenBinary(file);
+        if (source.Length is < 0 or > MaxBytes) throw new SelectionError("unsupported");
+        var data = source.ReadBytes(checked((int)source.Length));
+        var versions = (VersionContainer)source.Versions.Clone();
+        if (versions.Game >= EGame.GAME_UE5_8) versions.Game = EGame.GAME_UE5_7;
+        var sharedGuid = ValidatePipelineCache(data, versions.Game == EGame.GAME_GearsofWarEDay);
+        using var reader = new FByteArchive(file.Name, data, versions);
+        var cache = new FPipelineCacheFile(reader);
+        var version = (uint)cache.Header.Version;
+
+        var header = new Dictionary<string, object?>
+        {
+            ["version"] = version,
+            ["gameVersion"] = cache.Header.GameVersion,
+            ["platform"] = (int)cache.Header.Platform,
+            ["guid"] = cache.Header.Guid.ToString(),
+            ["tableOffset"] = cache.Header.TableOffset
+        };
+        if (cache.Header.LastGCUnixTime.HasValue) header["lastGCUnixTime"] = cache.Header.LastGCUnixTime.Value;
+
+        var entries = cache.TOC.MetaData.Select(pair =>
+        {
+            var entry = pair.Value;
+            var row = new Dictionary<string, object?>
+            {
+                ["key"] = pair.Key,
+                ["fileOffset"] = entry.FileOffset,
+                ["fileSize"] = entry.FileSize
+            };
+            if (entry.FileGuid.HasValue) row["fileGuid"] = entry.FileGuid.Value.ToString();
+            row["stats"] = new
+            {
+                firstFrameUsed = entry.Stats.FirstFrameUsed,
+                lastFrameUsed = entry.Stats.LastFrameUsed,
+                createCount = entry.Stats.CreateCount,
+                totalBindCount = entry.Stats.TotalBindCount,
+                psoHash = entry.Stats.PSOHash
+            };
+            if (entry.IDs != null) row["ids"] = entry.IDs;
+            if (entry.Shaders != null) row["shaders"] = entry.Shaders.Select(hash => HashHex(hash, 20)).ToArray();
+            if (entry.UsageMask.HasValue) row["usageMask"] = entry.UsageMask.Value;
+            if (entry.EngineFlags.HasValue) row["engineFlags"] = entry.EngineFlags.Value;
+            if (entry.LastUsedUnixTime.HasValue) row["lastUsedUnixTime"] = entry.LastUsedUnixTime.Value;
+            return row;
+        }).ToArray();
+        var toc = new Dictionary<string, object?>
+        {
+            ["sortedOrder"] = (int)cache.TOC.SortedOrder,
+            ["entries"] = entries
+        };
+        if (sharedGuid != null) toc["sharedGuid"] = sharedGuid;
+        var psos = cache.PSOs.Select(pair => PipelineCachePso(pair.Key, pair.Value, version)).ToArray();
+        return JsonSerializer.SerializeToDocument(new Dictionary<string, object?>
+        {
+            ["header"] = header,
+            ["toc"] = toc,
+            ["psos"] = psos
+        });
+    }
+
+    // Validate the pinned FPipelineCacheFile layout before its count-driven allocations.
+    private static string? ValidatePipelineCache(byte[] data, bool gears)
+    {
+        using var reader = new BinaryReader(new MemoryStream(data));
+        var stream = reader.BaseStream;
+        bool At(long end, long length) => length >= 0 && stream.Position <= end - length;
+        void Need(long end, long length) { if (!At(end, length)) throw new InvalidDataException(); }
+        void Skip(long end, long length) { Need(end, length); stream.Position += length; }
+        byte U8(long end) { Need(end, 1); return reader.ReadByte(); }
+        uint U32(long end) { Need(end, 4); return reader.ReadUInt32(); }
+        ulong U64(long end) { Need(end, 8); return reader.ReadUInt64(); }
+        int I32(long end) { Need(end, 4); return reader.ReadInt32(); }
+        int Count(long end, int elementSize)
+        {
+            var count = I32(end);
+            if (count is < 0 or > MaxCount || elementSize > 0 && count > (end - stream.Position) / elementSize)
+                throw new InvalidDataException();
+            return count;
+        }
+        string GuidHex(long end)
+        {
+            Need(end, 16);
+            var offset = (int)stream.Position;
+            var guid = new FGuid(
+                BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset, 4)),
+                BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 4, 4)),
+                BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 8, 4)),
+                BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 12, 4)));
+            stream.Position += 16;
+            return guid.ToString();
+        }
+
+        var fileLimit = (long)data.Length;
+        var limit = fileLimit - 8;
+        if (data.Length < 12 || U64(fileLimit) != 0x5049504543414348UL) throw new InvalidDataException();
+        var version = U32(fileLimit);
+        if (version is < 20 or > 28) throw new SelectionError("unsupported");
+        Skip(fileLimit, 4 + 1 + 16);
+        var tableOffset = U64(fileLimit);
+        if (version >= 22) Skip(fileLimit, 8);
+        var headerEnd = stream.Position;
+        if (tableOffset > (ulong)fileLimit) throw new InvalidDataException();
+        var table = (long)tableOffset;
+        if (table < headerEnd || table > limit - 8) throw new InvalidDataException();
+        stream.Position = table;
+        if (U64(limit) != 0x544F435354415232UL) throw new InvalidDataException();
+        stream.Position = limit;
+        if (U64(fileLimit) != 0x454F462D4D41524BUL) throw new InvalidDataException();
+        stream.Position = table + 8;
+
+        var allSameGuid = U8(limit) != 0;
+        var sharedGuid = allSameGuid ? GuidHex(limit) : null;
+        if (U32(limit) > 2) throw new InvalidDataException(); // PSOOrder
+        var metaEntries = I32(limit);
+        var minEntry = 4 + 8 + 8 + 16 + 36 + 4 + 8 + 2 + (version >= 22 ? 8 : 0);
+        if (metaEntries is < 0 or > MaxCount || metaEntries > (limit - stream.Position) / minEntry)
+            throw new InvalidDataException();
+        var keys = new HashSet<uint>((int)metaEntries);
+        var entries = new List<(long Offset, long Size)>(metaEntries);
+        for (var i = 0; i < metaEntries; i++)
+        {
+            var key = U32(limit);
+            if (!keys.Add(key)) throw new InvalidDataException();
+            var offset = U64(limit);
+            var size = U64(limit);
+            if (size < 4 || offset < (ulong)headerEnd || offset > tableOffset || size > tableOffset - offset)
+                throw new InvalidDataException();
+            Skip(limit, 16); // FileGuid
+            Skip(limit, 36); // Stats
+            var shaders = Count(limit, 20);
+            Skip(limit, shaders * 20L);
+            Skip(limit, 8); // UsageMask
+            Skip(limit, 2); // EngineFlags
+            if (version >= 22) Skip(limit, 8); // LastUsedUnixTime
+            entries.Add(((long)offset, (long)size));
+        }
+        if (stream.Position != limit) throw new InvalidDataException();
+        entries.Sort((left, right) => left.Offset.CompareTo(right.Offset));
+        for (var i = 1; i < entries.Count; i++)
+            if (entries[i - 1].Offset + entries[i - 1].Size > entries[i].Offset)
+                throw new InvalidDataException();
+
+        foreach (var (offset, size) in entries)
+        {
+            stream.Position = offset;
+            var end = offset + size;
+            var type = U32(end);
+            if (gears) Skip(end, 4);
+            if (type == 2) throw new SelectionError("unsupported"); // RayTracing descriptor is not read by the pinned reader.
+            if (type > 2) throw new InvalidDataException();
+            if (type == 0)
+            {
+                Skip(end, 20); // ComputeShader
+            }
+            else
+            {
+                Skip(end, 60); // Vertex, Fragment and Geometry shaders
+                if (version < 21) Skip(end, 40); // Hull and Domain shaders
+                if (version >= 20) Skip(end, 40); // Mesh and Amplification shaders
+                var vertices = Count(end, 8);
+                Skip(end, vertices * 8L);
+                Skip(end, 8 * 7 + 2 * 4); // BlendState: eight FRenderTarget records and two 32-bit booleans
+                Skip(end, 8); // DepthBias and SlopeScaleDepthBias
+                Skip(end, 2); // FillMode and CullMode
+                if (version >= 25) Skip(end, 1); // DepthClipMode
+                Skip(end, 4); // bAllowMSAA
+                if (version < 27) Skip(end, 4); // bEnableLineAA
+                Skip(end, 23); // FDepthStencilStateInitializerRHI
+                Skip(end, 8L * (4 + (version >= 23 ? 8 : 4) + 2)); // Render target formats, flags and load/store
+                Skip(end, 16); // RenderTargetsActive, MSAASamples, PrimitiveType and DepthStencilFormat
+                Skip(end, version >= 23 ? 8 : 4); // DepthStencilFlags
+                Skip(end, 4); // Depth/stencil load and store actions
+                Skip(end, 2); // SubpassHint and SubpassIndex
+                Skip(end, 1); // MultiViewCount
+                Skip(end, 4); // bHasFragmentDensityAttachment
+                if (version >= 28) Skip(end, 4); // bDepthBounds
+            }
+            if (stream.Position != end) throw new InvalidDataException();
+        }
+
+        return sharedGuid;
     }
 
     // Check lengths, dictionary capacities and lookup indices before the native-style archive reads.

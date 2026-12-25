@@ -98,5 +98,9 @@ StoreArchive.ushaderbytecode is version 1 IoStore metadata with 20-byte hashes f
 through UE5.7. StoreArchive8.ushadercode is version 1 IoStore metadata with 8-byte hashes
 for UE5.8 and newer, one chunk ID, two packed shader entries and one shader group entry.
 The other entries are empty, truncated, trailing-byte, negative or oversized count,
-unsupported-version and non-target GlobalShaderCache .bin and .upipelinecache inputs.
+unsupported-version and non-target GlobalShaderCache .bin inputs. Pipeline caches use
+synthetic PIPECACH headers, TOC metadata and Compute, Graphics or RayTracing descriptors
+without shader code: Compute24 (format 24), Graphics28 (format 28, shared GUID),
+EmptyCache (format 28, no entries), RayTrace28, Old19 and Future29. Shader.upipelinecache
+carries shader type-hash bytes under the target extension as a malformed counterexample.
 No entry contains executable code.
