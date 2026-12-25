@@ -13,6 +13,8 @@ public partial class CliTests
         Assert.Contains("mediaId", schema.ToString());
         Assert.Contains("PCM16", await Success("help", "export"));
         Assert.Contains("fsb/pcm16", await Success("schema", "export"));
+        Assert.Contains("awb/adx", await Success("schema", "export"));
+        Assert.Contains("awb", await Success("help", "inspect"));
         Assert.Contains("fsb", await Success("help", "inspect"));
         Assert.Contains("channels", await Success("schema", "inspect"));
         Assert.Contains("BNK", await Success("help", "export"));
@@ -101,6 +103,35 @@ public partial class CliTests
             Save("Codec.fsb", solo);
             pair[68] = 18;
             Save("Overlap.fsb", pair);
+            // AFS2 duplicate IDs, 16-byte alignment. Raw ends are 100 and 180.
+            byte[] adx = [
+                128,0,0,28, 3,18,4,1, 0,0,187,128, 0,0,0,32, 1,244,3,0,
+                .. new byte[6], .. "(c)CRI"u8, .. new byte[18], 128,1,0,14, .. new byte[14]
+            ];
+            var other = adx.ToArray();
+            other[34] = 17;
+            byte[] waves = [
+                .. "AFS2"u8, 1,4,2,0, 2,0,0,0, 16,0,0,0, 7,0,7,0,
+                32,0,0,0, 100,0,0,0, 180,0,0,0, .. adx, .. new byte[12], .. other
+            ];
+            using (var reader = new CUE4Parse.UE4.Criware.Readers.AwbReader(new MemoryStream(waves)))
+            {
+                using var firstStream = reader.GetWaveSubfileStream(reader.Waves[0]);
+                using var copy = new MemoryStream();
+                firstStream.CopyTo(copy);
+                Assert.Equal(waves[32..112], copy.ToArray());
+                Assert.Equal(112, reader.Waves[1].Offset);
+                Assert.Equal(other.Length, reader.Waves[1].Length);
+            }
+            Save("Voices.awb", waves);
+            Save("Cut.awb", waves[..^1]);
+            Save("Zero.awb", new byte[16]);
+            waves[24] = 31;
+            Save("Invalid.awb", waves);
+            waves[24] = 100;
+            var unknown = other.ToArray();
+            unknown[19] = 1;
+            Save("Unknown.awb", [.. waves[..112], .. unknown]);
             var toolbox = await Track("Toolbox.bnk");
             var streams = await Track("Streams.pck");
             var broken = await Track("Damaged.bnk");
@@ -135,6 +166,28 @@ public partial class CliTests
             var original = await Check(0, null, "export", duo, "--format", "raw", "--output", "whole");
             Assert.Equal(File.ReadAllBytes(Path.Combine(root.FullName, "Pair.bank")),
                 File.ReadAllBytes(original[0].GetProperty("path").GetString()!));
+            var voices = await Track("Voices.awb");
+            rows = await Check(0, null, "inspect", voices);
+            Assert.Equal(2, rows.GetArrayLength());
+            var tracks = (await Check(0, null, "export", voices, "--format", "media", "--output", "tracks"))[0].GetProperty("artifacts");
+            Assert.Equal(2, tracks.GetArrayLength());
+            for (var i = 0; i < 2; i++)
+            {
+                Assert.Equal("7", rows[i].GetProperty("name").GetString());
+                Assert.Equal(68, rows[i].GetProperty("value").GetProperty("bytes").GetInt32());
+                Assert.Equal(i, tracks[i].GetProperty("index").GetInt32());
+                Assert.Equal(i == 0 ? 32 : 112, tracks[i].GetProperty("offset").GetInt32());
+                Assert.Equal("awb/adx", tracks[i].GetProperty("source").GetString());
+                Assert.Equal(i == 0 ? adx : other,
+                    File.ReadAllBytes(tracks[i].GetProperty("path").GetString()!));
+            }
+            foreach (var name in new[] { "Cut.awb", "Invalid.awb", "Zero.awb", "Unknown.awb" })
+            {
+                var id = await Track(name);
+                var code = name is "Zero.awb" or "Unknown.awb" ? "unsupported" : "decode_failed";
+                await Check(5, code, "inspect", id);
+                await Check(5, code, "export", id, "--format", "media", "--output", "failed");
+            }
             var clips = await Check(0, null, ["export", single, duo, .. options]);
             void Clip(int item, int ordinal, int offset, byte[] expected)
             {
