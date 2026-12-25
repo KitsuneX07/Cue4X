@@ -115,6 +115,8 @@ For a named profile, replace `mappings` with a public HTTPS metadata source you 
 {"root":"./data","game":"GAME_UE4_26","mappingsEndpoint":{"url":"https://example.invalid/builds","path":"$[0]['url','fileName']"}}
 ```
 
+On Windows a named profile may also use a user-controlled HTTPS service for authorized keys. Replace `keysFile` with `"keysEndpoint":{"url":"https://localhost/authorized","path":"$.inputs"}` to select a keysFile object. Use a credential-free URL. The current Windows user protects the combined cache with DPAPI. Look for `keysFile` in refresh changes and offline checks.
+
 Save the settings offline with `cue4x profile create demo --from ./demo.json`. Run `cue4x profile update demo` to download and validate the mapping. A successful refresh lists `mappings` in `changed` when the bytes change. On failure, check the `mappings` flag on stderr for availability of the previous cache. Run `cue4x profile check demo` offline to verify it. Replacing the source, root or preset with `--from` requires a fresh download.
 
 ## Design

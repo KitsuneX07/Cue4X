@@ -44,10 +44,10 @@ internal static class Profiles
         var from = new Option<string>("--from") { Required = !update, HelpName = "file", Description = "Source JSON profile." };
         var verb = update ? "update" : "create";
         var description = update
-            ? "Refresh cached mappings over HTTPS or replace settings offline with --from."
+            ? "Refresh mappingsEndpoint and keysEndpoint over HTTPS or replace settings offline with --from."
             : "Save a new profile.";
         object result = update
-            ? new { name = "string", game = "string", changed = "string[] (refresh only)" }
+            ? new { name = "string", game = "string", changed = "string[] (mappings, keysFile on refresh)" }
             : new { name = "string", game = "string" };
         var command = new CliCommand(verb, description, $"cue4x profile {verb} demo --from ./demo.json", result)
         {
@@ -146,21 +146,23 @@ internal static class Profiles
     private static int Refresh(string name)
     {
         var profile = LocalProfile.ReadSaved(Saved(name));
-        var endpoint = profile.MappingsEndpoint ?? throw new InvalidSetting("mappingsEndpoint");
-        if (Validate(ProfileCheck.Check(profile with { Mappings = null })) is int failure)
+        if (profile.MappingsEndpoint == null && profile.KeysEndpoint == null)
+            throw new InvalidSetting("mappingsEndpoint");
+        if (Validate(ProfileCheck.Check(profile.LocalInputs())) is int failure)
             return failure;
         try
         {
-            var changed = endpoint.Refresh(profile);
-            return Output.Json(new { name, profile.Game, changed = changed ? new[] { "mappings" } : [] });
+            var changed = MappingEndpoint.RefreshInputs(profile);
+            return Output.Json(new { name, profile.Game, changed });
         }
         catch (Exception)
         {
+            var report = ProfileCheck.Check(profile);
             Console.Error.WriteLine(JsonSerializer.Serialize(new
             {
-                code = "io_error", message = "Mapping refresh failed.",
-                hint = "Check the HTTPS endpoint, selection path and mapping file, then retry profile update.",
-                mappings = ProfileCheck.Check(profile).Mappings
+                code = "io_error", message = "Profile refresh failed.",
+                hint = "Check the HTTPS endpoint, selection path and authorized inputs, then retry profile update.",
+                mappings = report.Mappings, keysFile = report.KeysFile
             }));
             return (int)Exit.Unavailable;
         }
@@ -172,7 +174,7 @@ internal static class Profiles
         var file = LocalProfile.Resolve(source, Environment.CurrentDirectory, "--from");
         var json = File.ReadAllText(file);
         var profile = LocalProfile.Parse(file, json, true);
-        var local = profile.MappingsEndpoint == null ? profile : profile with { Mappings = null };
+        var local = profile.LocalInputs();
         if (Validate(ProfileCheck.Check(local)) is int failure)
             return failure;
         var relative = Path.GetRelativePath(profile.Root, DirectoryPath);
@@ -187,7 +189,7 @@ internal static class Profiles
             data["keysFile"] = profile.KeysFile;
 
         var previous = update ? LocalProfile.ReadSaved(target) : null;
-        var nextMapping = profile.MappingsEndpoint?.Cache(target, profile.Root, profile.Game) ?? profile.Mappings;
+        var next = LocalProfile.Parse(target, data.ToJsonString(), true);
         Directory.CreateDirectory(DirectoryPath);
         var temp = Path.Combine(DirectoryPath, Path.GetRandomFileName() + ".tmp");
         try
@@ -211,8 +213,10 @@ internal static class Profiles
         {
             File.Delete(temp);
         }
-        if (previous?.MappingsEndpoint != null && previous.Mappings != nextMapping)
-            File.Delete(previous.Mappings!);
+        if (previous?.KeyCache != null && previous.KeyCache != next.KeyCache)
+            File.Delete(previous.KeyCache);
+        if (previous?.Mappings != null && previous.MappingsEndpoint != null && previous.Mappings != next.Mappings)
+            File.Delete(previous.Mappings);
         return Output.Json(new { name, profile.Game });
     }
 
@@ -224,7 +228,7 @@ internal static class Profiles
         Console.Error.WriteLine(JsonSerializer.Serialize(new
         {
             code = "io_error", message = "A configured input is unavailable.",
-            hint = "For cached mappings run profile update <name>. Check directory access, mapping data and key file format for inputs marked false.",
+            hint = "For cached inputs run profile update <name>. Check directory access, mapping data and key file format for inputs marked false.",
             root = report.Root, mappings = report.Mappings, keysFile = report.KeysFile
         }));
         return (int)Exit.Unavailable;
