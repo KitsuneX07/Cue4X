@@ -13,8 +13,9 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             var help = await Success("help", command);
             Assert.Contains("locres", help);
             Assert.Contains("AssetRegistry.bin", help);
-            Assert.Contains("BinaryConfig.ini", await Success("schema", command));
-            Assert.Contains("locmeta", await Success("schema", command));
+            var schema = await Success("schema", command);
+            Assert.Contains("BinaryConfig.ini", schema);
+            Assert.Contains("locmeta", schema);
         }
     }
 
@@ -51,32 +52,32 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
             var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
             File.Copy(Path.Combine(fixtures, "documents/Pages.pak"), Path.Combine(root.FullName, "Pages.pak"));
-            async Task<string> Find(string term) =>
-                (await Check(0, null, "search", term, "--kind", "file"))[0].GetProperty("id").GetString()!;
+            var files = (await Check(0, null, "search", "--kind", "file", "--limit", "100")).EnumerateArray()
+                .ToDictionary(item => Path.GetFileName(item.GetProperty("path").GetString()!), item => item.GetProperty("id").GetString()!);
             async Task<JsonElement> Save(string id) =>
                 Read((await Check(0, null, "export", id, "--format", "json", "--output", "out"))[0]);
 
-            var registry = await Find("SampleAssetRegistry.bin");
+            var registry = files["SampleAssetRegistry.bin"];
             await Check(0, null, "inspect", registry, "--at", "/1/0/4");
             var state = await Save(registry);
             Assert.Equal("/Game/Star", state.GetProperty("assets")[0].GetProperty("packageName").GetString());
             Assert.Equal("Blue", state.GetProperty("assets")[0].GetProperty("tags").GetProperty("Color").GetString());
             Assert.Equal(0, state.GetProperty("dependencies")[0].GetProperty("packages")[0].GetInt32());
-            var binary = await Find("SampleBinaryConfig.ini");
+            var binary = files["SampleBinaryConfig.ini"];
             await Check(0, null, "inspect", binary);
             var branches = (await Save(binary)).GetProperty("KnownFiles").GetProperty("Branches");
             var section = branches[0].GetProperty("InMemoryFile").GetProperty("ConfigFileMap").GetProperty("Display");
             Assert.Equal("Night", section.GetProperty("ConfigSectionMap").GetProperty("Mode")[0].GetProperty("SavedValue").GetString());
-            foreach (var term in new[] { "Other.bin", "FutureAssetRegistry", "ShortAssetRegistry", "BrokenBinaryConfig" })
+            foreach (var term in new[] { "Other.bin", "FutureAssetRegistry.bin", "ShortAssetRegistry.bin", "BrokenBinaryConfig.ini" })
             {
-                var bad = await Find(term);
-                var error = term is "Other.bin" or "FutureAssetRegistry" ? "unsupported" : "decode_failed";
+                var bad = files[term];
+                var error = term is "Other.bin" or "FutureAssetRegistry.bin" ? "unsupported" : "decode_failed";
                 await Check(5, error, "inspect", bad);
                 await Check(0, null, "export", bad, "--format", "raw", "--output", "original");
                 await Check(5, error, "export", bad, "--format", "json", "--output", "out");
             }
 
-            var text = await Find("Guide");
+            var text = files["Guide.ini"];
             var preview = await Check(0, null, "inspect", text);
             Assert.Equal(new string('界', 256), preview.GetProperty("value").GetString());
             Assert.Equal(256, preview.GetProperty("nextOffset").GetInt32());
@@ -86,10 +87,10 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             Assert.Equal("🚀e", slice.GetProperty("value").GetString());
             Assert.Equal(302, slice.GetProperty("nextOffset").GetInt32());
             await Check(5, "unsupported", "export", text, "--format", "json", "--output", "out");
-            foreach (var (term, expected) in new[] { ("Sheet", "a,b"), ("Plain", "a: null"), ("Layout", "<root>&external;</root>") })
-                Assert.Equal(expected, (await Check(0, null, "inspect", await Find(term))).GetProperty("value").GetString());
+            foreach (var (term, expected) in new[] { ("Sheet.csv", "a,b"), ("Plain.yaml", "a: null"), ("Layout.xml", "<root>&external;</root>") })
+                Assert.Equal(expected, (await Check(0, null, "inspect", files[term])).GetProperty("value").GetString());
 
-            var options = await Find("Options");
+            var options = files["Options.json"];
             var page = await Check(0, null, "inspect", options, "--limit", "1");
             Assert.Equal("中文", page[0].GetProperty("value").GetString());
             var children = await Check(0, null, "inspect", options, "--at", "/1");
@@ -99,7 +100,7 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             Assert.Equal(42, saved.GetProperty("values")[1].GetInt32());
             await Check(4, "output_exists", "export", options, "--format", "json", "--output", "out");
 
-            var words = await Find("Words");
+            var words = files["Words.locres"];
             await Check(0, null, "inspect", words);
             var ns = (await Save(words))[0];
             Assert.Equal("Menu", ns.GetProperty("namespace").GetString());
@@ -107,14 +108,14 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             Assert.Equal("Play", entry.GetProperty("key").GetString());
             Assert.Equal("开始", entry.GetProperty("translation").GetString());
             Assert.Equal(73, entry.GetProperty("sourceStringHash").GetInt32());
-            var meta = await Find("Target");
+            var meta = files["Target.locmeta"];
             await Check(0, null, "inspect", meta);
             Assert.Equal("zh", (await Save(meta)).GetProperty("compiledCultures")[1].GetString());
-            foreach (var term in new[] { "Invalid", "Bad", "Broken" })
+            foreach (var term in new[] { "Invalid.txt", "Bad.json", "Broken.locres" })
             {
-                var id = await Find(term);
+                var id = files[term];
                 await Check(5, "decode_failed", "inspect", id);
-                if (term != "Invalid") await Check(5, "decode_failed", "export", id, "--format", "json", "--output", "out");
+                if (term != "Invalid.txt") await Check(5, "decode_failed", "export", id, "--format", "json", "--output", "out");
             }
             await Check(2, "invalid_argument", "inspect", profile);
             await Check(2, "invalid_argument", "export", profile, "--format", "json", "--output", "out");
