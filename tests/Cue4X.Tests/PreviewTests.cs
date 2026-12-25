@@ -54,6 +54,16 @@ public partial class CliTests
     }
 
     [Fact]
+    public void NonPcmWaveDoesNotRequestAnExternalDecoder()
+    {
+        var pak = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Audio.pak"));
+        var wave = pak.AsSpan(pak.AsSpan().IndexOf("RIFF"u8), 1644).ToArray();
+        wave[20] = 2; // WAVE_FORMAT_ADPCM
+        Assert.Throws<NotSupportedException>(() => AudioExport.Convert(wave, "wav", codec: "adpcm"));
+        Assert.Throws<NotSupportedException>(() => AudioExport.Convert(wave, "wav", 25, "adpcm"));
+    }
+
+    [Fact]
     public void PreviewRoundsDownToWholeStereoFrames()
     {
         var pak = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Audio.pak"));
@@ -262,9 +272,13 @@ public partial class CliTests
                 new VersionContainer(Enum.Parse<EGame>("GAME_" + version)));
             provider.Initialize();
             provider.Mount();
+            Task<(int Exit, string Stdout, string Stderr)> Invoke(params string[] args) =>
+                Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile,
+                    Path.Combine(config, "vgmstream-cli.exe"), Path.Combine(config, "radadec.exe"));
+
             async Task<JsonElement> Check(params string[] args)
             {
-                var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+                var result = await Invoke(args);
                 Assert.True(result.Exit == 0, result.Stderr);
                 Assert.Empty(result.Stderr);
                 return JsonLine(result.Stdout).GetProperty("items")[0];
@@ -289,13 +303,24 @@ public partial class CliTests
                     chunk.BulkData.Data!.Take(chunk.AudioDataSize)).ToArray();
                 var item = await Check("export", id, "--format", "audio", "--output", name);
                 Assert.Equal(expected, File.ReadAllBytes(item.GetProperty("path").GetString()!));
-                if (codec == "OGG")
+                if (codec is "BINKA" or "OPUS" or "RADA")
                 {
-                    Assert.True(expected.AsSpan().StartsWith("OggS"u8));
+                    var error = codec == "RADA" ? "radadec_missing" : "vgmstream_missing";
+                    var failed = await Invoke("preview", id, "--duration-ms", "25");
+                    Assert.Equal(5, failed.Exit);
+                    Assert.Empty(failed.Stdout);
+                    Assert.Equal(error, JsonLine(failed.Stderr).GetProperty("code").GetString());
+                    var batch = await Invoke("export", id, "--format", "wav", "--output", name + "Wave");
+                    Assert.Equal(5, batch.Exit);
+                    Assert.Empty(batch.Stdout);
+                    Assert.Equal(error, JsonLine(batch.Stderr).GetProperty("code").GetString());
+                }
+                else
+                {
+                    Assert.True(expected.AsSpan().StartsWith(codec == "OGG" ? "OggS"u8 : "RIFF"u8));
                     var converted = await Check("export", id, "--format", "wav", "--output", name + "Wave");
                     var full = File.ReadAllBytes(converted.GetProperty("path").GetString()!);
-                    var preview = await Run(independent ? ["preview", id, "--duration-ms", "25", "--no-daemon"]
-                        : ["preview", id, "--duration-ms", "25"], directory.FullName, config, profile);
+                    var preview = await Invoke("preview", id, "--duration-ms", "25");
                     Assert.True(preview.Exit == 0, preview.Stderr);
                     Assert.Empty(preview.Stderr);
                     var clip = JsonLine(preview.Stdout);
@@ -303,11 +328,17 @@ public partial class CliTests
                     Assert.Equal(frames, clip.GetProperty("frames").GetInt32());
                     var pcm = File.ReadAllBytes(clip.GetProperty("path").GetString()!)[44..];
                     Assert.Equal(frames * BitConverter.ToInt16(full, 32), pcm.Length);
-                    Assert.Equal(full[44..(44 + pcm.Length)], pcm);
+                    if (codec == "ADPCM") Assert.Equal(expected, full);
+                    var offset = full.AsSpan().IndexOf("data"u8) + 8;
+                    Assert.Equal(full[offset..(offset + pcm.Length)], pcm);
                     Assert.Contains(pcm, sample => sample != 0);
                 }
             }
         }
-        finally { directory.Delete(true); }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"]);
+            directory.Delete(true);
+        }
     }
 }
