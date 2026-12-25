@@ -55,7 +55,7 @@ public static class AssetExport
             "jpeg" => ETextureFormat.Jpeg,
             "webp" => ETextureFormat.Webp,
             "tga" => ETextureFormat.Tga,
-            "embedded" or "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "abc" or "psa" or "ueanim" or "uepose" or "cpp" or "json" or "metadata" => (ETextureFormat?)null,
+            "heightmap" or "weightmap" or "embedded" or "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "abc" or "psa" or "ueanim" or "uepose" or "cpp" or "json" or "metadata" => (ETextureFormat?)null,
             _ => throw new SelectionError("invalid_argument")
         };
         if (includeMaterials && format != "usda") throw new SelectionError("unsupported");
@@ -69,6 +69,7 @@ public static class AssetExport
             throw new SelectionError("invalid_argument");
         var extension = format switch
         {
+            "heightmap" or "weightmap" => format + ".png",
             "jpeg" => "jpg",
             "metadata" => "metadata.json",
             _ => format
@@ -118,7 +119,7 @@ public static class AssetExport
             }
             else
             {
-                if (mesh || format is "abc" or "psa" or "ueanim" || selection.File.IsUePackage ||
+                if (mesh || format is "heightmap" or "weightmap" or "abc" or "psa" or "ueanim" || selection.File.IsUePackage ||
                     textureFormat.HasValue && (mip != null || format == "gif" || !ResourceId.Parse(id).IsImageFile)) throw new SelectionError("invalid_argument");
                 name = selection.File.NameWithoutExtension;
             }
@@ -171,10 +172,13 @@ public static class AssetExport
                 }
                 else
                 {
-                    if (mesh || format is "abc" or "psa" or "ueanim" or "uepose")
+                    if (mesh || format is "heightmap" or "weightmap" or "abc" or "psa" or "ueanim" or "uepose")
                     {
                         var obj = Inspection.Decode(plan.Package, plan.Slot);
                         if (includeMaterials && obj is not (UStaticMesh or USkeletalMesh)) throw new SelectionError("unsupported");
+                        if (format is "heightmap" or "weightmap")
+                            return LandscapeImages.Write(plan.Id, obj, profile.Versions.Platform, format, plan.Path,
+                                directory, profile.Root, overwrite, paths, token);
                         if (streamingLevel != null && obj is not UWorld) throw new SelectionError("invalid_argument");
                         if (morphs && obj.ExportType != "SkeletalMesh") throw new SelectionError("invalid_argument");
                         if (nanite != null && obj.ExportType != "StaticMesh") throw new SelectionError("invalid_argument");
