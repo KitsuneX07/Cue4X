@@ -10,6 +10,7 @@ internal sealed class CliCommand(string name, string description, string example
     public string Cost { get; init; } = "Local, no profile or mount.";
     public string Recovery { get; init; } = "Run cue4x --help to list commands.";
     public string[] Conversions { get; init; } = [];
+    public string[] Fields { get; init; } = [];
     public string[] Errors { get; init; } = ["invalid_argument", "internal"];
 }
 
@@ -47,7 +48,7 @@ internal static class Discovery
                 o.Name, o.Description, o.Required, type = o.ValueType == typeof(bool) ? "boolean" : (o.ValueType == typeof(int) || o.ValueType == typeof(int?)) ? "integer" : "string",
                 @default = o.HasDefaultValue ? o.GetDefaultValue() : null
             }),
-            fields = Array.Empty<string>(),
+            fields = task.Fields,
             task.Conversions,
             task.Result, task.Errors, task.Cost, task.Example, task.Recovery
         });
