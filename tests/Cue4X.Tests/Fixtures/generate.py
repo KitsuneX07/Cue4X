@@ -13,6 +13,15 @@ def string(value):
     return ints(len(value) + 1) + value.encode('ascii') + b'\0'
 
 
+def wstring(value):
+    data = value.encode('utf-16le')
+    return ints(-(len(data) // 2 + 1)) + data + b'\0\0'
+
+
+def rawstring(value):
+    return ints(len(value) + 1) + value + b'\0'
+
+
 def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     fmt = 'PF_FloatRGBA' if asset in ('Radiance', 'Truncated') else 'PF_B8G8R8A8'
     names = ['None', '/Script/CoreUObject', 'Package', '/Script/Engine',
@@ -34,6 +43,12 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
         names.extend(['SvgData', 'ArrayProperty', 'ByteProperty', 'SourceFile', 'StrProperty'])
     if kind == 'SwfMovie':
         names.extend(['RawData', 'ArrayProperty', 'ByteProperty'])
+    if kind == 'LuaScript':
+        names.extend(['Code', 'StrProperty'])
+    if kind == 'VerseDigest':
+        names.extend(['DigestCode', 'ArrayProperty', 'ByteProperty'])
+    if kind == 'ScriptHost':
+        names.extend(['Code', 'StrProperty'])
     if asset == 'Packed':
         names.extend(['Stride', 'Broken'])
     if kind == 'Skeleton':
@@ -193,6 +208,27 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
         elif kind == 'SwfMovie':
             obj = name('RawData') + name('ArrayProperty') + ints(4 + red, 0) + name('ByteProperty')
             obj += bytes(1) + ints(red) + bytes([red]) * red + name('None') + ints(0)
+        elif kind == 'LuaScript':
+            if red == 5:
+                obj = name('None') + ints(0)
+            else:
+                data = {0: wstring('return "界🚀"\r\n'), 1: string('print("second")\n'),
+                        2: rawstring(b'\x1bLua\x54\x00\x93\r\n\x1a\n'),
+                        3: rawstring(b'local x = "a\x00b"'), 4: string('')}[red]
+                obj = name('Code') + name('StrProperty') + ints(len(data), 0) + bytes(1) + data
+                obj += name('None') + ints(0)
+        elif kind == 'VerseDigest':
+            if red == 5:
+                obj = name('None') + ints(0)
+            else:
+                data = {0: b'\xef\xbb\xbf' + 'option { Message := "界🚀" }\r\n'.encode('utf-8'),
+                        1: b'second := 2\n', 2: bytes([0xFF, 0xFE, 0x41]),
+                        3: b'line\x00end', 4: b''}[red]
+                obj = name('DigestCode') + name('ArrayProperty') + ints(4 + len(data), 0) + name('ByteProperty')
+                obj += bytes(1) + ints(len(data)) + data + name('None') + ints(0)
+        elif kind == 'ScriptHost':
+            data = string('print("fake")')
+            obj = name('Code') + name('StrProperty') + ints(len(data), 0) + bytes(1) + data + name('None') + ints(0)
         elif kind == 'MaterialInstanceConstant':
             def prop(key, tag, data, extra=b''):
                 return name(key) + name(tag) + ints(len(data), 0) + extra + bytes(1) + data
@@ -431,6 +467,11 @@ pak('textures/Levels.pak', package('Steps', [10], 16, 16) |
 Path(__file__).with_name('embedded').mkdir(exist_ok=True)
 pak('embedded/Vector.pak', package('Vector', [1, 1], kind='SvgAsset') |
     package('MissingSource', [0], kind='SvgAsset'))
+pak('embedded/Scripts.pak', package('LuaSource', [0, 1], kind='LuaScript') |
+    package('LuaFailure', [2, 3, 4, 5], kind='LuaScript') |
+    package('VerseSource', [0, 1], kind='VerseDigest') |
+    package('VerseFailure', [2, 3, 4, 5], kind='VerseDigest') |
+    package('FakeSource', [0], kind='ScriptHost'))
 pak('embedded/Inside.pak', package('Toolbox', [3, 5, 0], kind='HoudiniAsset') |
     package('Movie', [7], kind='SwfMovie') | package('Chunks', [1], kind='AkMediaAssetData') |
     package('Library', [0], kind='WwiseAssetLibrary') | package('Unsafe', [1], kind='WwiseAssetLibrary') |
