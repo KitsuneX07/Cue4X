@@ -57,7 +57,7 @@ internal static class Discovery
         Console.WriteLine(command.Description);
         if (command is CliCommand task)
         {
-            var args = task.Arguments.Select(a => $"[{a.Name}]");
+            var args = task.Arguments.Select(a => a.Arity.MinimumNumberOfValues > 0 ? $"<{a.Name}>" : $"[{a.Name}]");
             var options = task.Options.Select(o => $"[{o.Name} <{o.HelpName}>]");
             Console.WriteLine($"Usage: cue4x {Path(task)} {string.Join(' ', args.Concat(options))}");
             foreach (var symbol in task.Children)
@@ -69,7 +69,7 @@ internal static class Discovery
             foreach (var name in Commands(command))
                 Console.WriteLine($"  cue4x {name}");
             Console.WriteLine("Use cue4x help <command> for details or cue4x --version for the version.");
-            Console.WriteLine($"Example: {Games.Example}");
+            Console.WriteLine($"Example: {(command.Name == "profile" ? Profiles.Example : Games.Example)}");
         }
         return (int)Exit.Success;
     }

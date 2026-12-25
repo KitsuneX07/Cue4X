@@ -35,6 +35,20 @@ dotnet run --no-build --project src/Cue4X.Cli -- games search Wuthering
 
 The search returns `GAME_WutheringWaves` with base engine `GAME_UE4_26`. Keep the returned `id` to preserve game-specific behavior. A matching preset does not guarantee compatibility with a particular build.
 
+## Check a local profile
+
+Save this as `demo.json` beside a readable directory named `Paks`.
+
+```json
+{"root":"./Paks","game":"GAME_WutheringWaves"}
+```
+
+```sh
+dotnet run --no-build --project src/Cue4X.Cli -- profile check ./demo.json
+```
+
+Paths inside the profile resolve from its directory. The offline check reads only the configured inputs and never mounts archives. A successful result reports the preset and availability of each input. Omitted optional inputs return null. Invalid settings exit with 2. Missing or unreadable inputs and malformed mapping or key files exit with 5 and a diagnostic on stderr.
+
 ## Design
 
 Start with the [CLI walkthrough](docs/cli.md#one-task-across-three-processes) or see [game profiles](docs/game-profiles.md) for preset selection and updates. The [glossary](GLOSSARY.md) defines the terms used in both documents.

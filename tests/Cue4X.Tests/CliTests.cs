@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public class CliTests
+public partial class CliTests
 {
     [Fact]
     public async Task HelpExplainsHowToDiscoverCommands()
@@ -46,7 +46,10 @@ public class CliTests
             var help = await Success(["help", ..path]);
             var example = detail.GetProperty("example").GetString()!;
             Assert.Contains(example, help);
-            await Success(example.Split(' ')[1..]);
+            if (name == "profile check")
+                Assert.Equal("cue4x profile check ./demo.json", example);
+            else
+                await Success(example.Split(' ')[1..]);
         }
         await Failure(2, "invalid_argument", "schema", "export");
     }
@@ -162,7 +165,7 @@ public class CliTests
         return stdout;
     }
 
-    private static async Task<(int Exit, string Stdout, string Stderr)> Run(string[] args)
+    private static async Task<(int Exit, string Stdout, string Stderr)> Run(string[] args, string? directory = null)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -171,6 +174,7 @@ public class CliTests
             UseShellExecute = false,
             CreateNoWindow = true
         };
+        start.WorkingDirectory = directory ?? Environment.CurrentDirectory;
         start.Environment.Remove("CUE4X_PROFILE");
         start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "cue4x.dll"));
         foreach (var arg in args)
