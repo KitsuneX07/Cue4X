@@ -54,6 +54,8 @@ internal static class EmbeddedExport
                         if (entry.Bytes == 0) continue;
                         total += entry.Source switch
                         {
+                            "fsb/pcm8" or "fsb/pcm32" => entry.Bytes + 46 + (entry.Bytes & 1),
+                            "fsb/gcadpcm" => entry.Bytes / 8 * 28 + 46,
                             "fsb/imaadpcm" => entry.Bytes / 36 * 128 + 46,
                             "fsb/fadpcm" => entry.Bytes / 140 * 512 + 46,
                             _ => entry.Bytes

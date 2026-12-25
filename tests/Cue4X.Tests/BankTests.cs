@@ -14,6 +14,9 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
         var schema = JsonLine(exportSchema);
         Assert.Contains("media", schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
         Assert.Contains("mediaId", schema.ToString());
+        Assert.Contains("fsb/pcm8", exportSchema);
+        Assert.Contains("fsb/pcm32", exportSchema);
+        Assert.Contains("fsb/gcadpcm", exportSchema);
         Assert.Contains("fsb/pcm16", exportSchema);
         Assert.Contains("fsb/fadpcm", exportSchema);
         Assert.Contains("awb/adx", exportSchema);
@@ -152,6 +155,31 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
         Assert.Throws<SelectionError>(() => new FmodBank(bytes[..20]));
     }
 
+    private static byte[] Dsp() => [
+        .. "FSB5"u8, 1,0,0,0, 1,0,0,0, 58,0,0,0, 0,0,0,0, 8,0,0,0, 6,0,0,0,
+        .. new byte[32], 19,0,0,0,56,0,0,0, 92,0,0,14,
+        4,0, .. new byte[44], 0,0x48, .. new byte[6]
+    ];
+
+    [Fact]
+    public void DspCoefficients()
+    {
+        var bytes = Dsp();
+        var bank = new FmodBank(bytes);
+        var track = Assert.Single(bank.Entries);
+        Assert.Equal("fsb/gcadpcm", track.Source);
+        Assert.Equal(118, track.Offset);
+        using var wave = new WaveFileReader(new MemoryStream(bank.Read(track)));
+        Assert.Equal(14, wave.SampleCount);
+        // Predictor 0 adds half the preceding sample, rounding toward positive infinity on ties.
+        Assert.Equal(new short[] { 4, -6, -3, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+            Enumerable.Range(0, 14).Select(_ => (short)(wave.ReadNextSampleFrame()![0] * 32768)));
+        bytes[118] = 128;
+        Assert.Throws<SelectionError>(() => new FmodBank(bytes));
+        bytes[68] = 90;
+        Assert.Throws<SelectionError>(() => new FmodBank(bytes));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -220,6 +248,22 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             ];
             void Save(string name, byte[] content) => File.WriteAllBytes(Path.Combine(root.FullName, name), content);
             Save("Pulse.fsb", solo);
+            var wide = solo.ToArray();
+            wide[24] = 4;
+            wide[60] = 50; // Stereo, one frame, signed min and max.
+            wide[64] = 4;
+            byte[] extremes = [0,0,0,128, 255,255,255,127];
+            extremes.CopyTo(wide, 68);
+            Save("Wide.fsb", wide);
+            wide[64] = 8;
+            Save("ShortWide.fsb", wide);
+            var narrow = solo.ToArray();
+            narrow[24] = 1;
+            narrow[64] = 12;
+            narrow[68] = 0;
+            narrow[69] = 128;
+            narrow[70] = 255;
+            Save("Narrow.fsb", narrow);
             Save("Blocks.fsb", Blocks(true));
             Save("Cut.fsb", Blocks(false)[..^1]);
             Save("Pair.bank", studio);
@@ -335,6 +379,28 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
                 Wave(File.ReadAllBytes(path), 64, i + 1);
             }
             await Check(5, "decode_failed", ["export", Track("Cut.fsb"), .. options]);
+            await Check(5, "decode_failed", ["export", Track("ShortWide.fsb"), .. options]);
+            var pcm = await Check(0, null, "export", Track("Narrow.fsb"), Track("Wide.fsb"), "--format", "media", "--output", "native");
+            for (var i = 0; i < 2; i++)
+            {
+                var artifact = pcm[i].GetProperty("artifacts")[0];
+                Assert.Equal(i == 0 ? "fsb/pcm8" : "fsb/pcm32", artifact.GetProperty("source").GetString());
+                var path = artifact.GetProperty("path").GetString()!;
+                Assert.EndsWith(".0.wav", path);
+                var bytes = File.ReadAllBytes(path);
+                Assert.Equal(bytes.Length - 8, BitConverter.ToInt32(bytes, 4));
+                Assert.Equal(0, bytes.Length % 2);
+                using var wave = new WaveFileReader(new MemoryStream(bytes));
+                Assert.Equal(WaveFormatEncoding.Pcm, wave.WaveFormat.Encoding);
+                Assert.Equal(48000, wave.WaveFormat.SampleRate);
+                Assert.Equal(i + 1, wave.WaveFormat.Channels);
+                Assert.Equal(i == 0 ? 8 : 32, wave.WaveFormat.BitsPerSample);
+                byte[] expected = i == 0 ? [0, 128, 255] : extremes;
+                Assert.Equal(expected.Length, wave.Length);
+                var actual = new byte[expected.Length];
+                wave.ReadExactly(actual);
+                Assert.Equal(expected, actual);
+            }
             var single = Track("Pulse.fsb");
             var duo = Track("Pair.bank");
             rows = await Check(0, null, "inspect", single);
