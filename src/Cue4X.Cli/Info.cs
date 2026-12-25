@@ -20,19 +20,21 @@ internal static class Info
             })
         {
             Cost = "Scan local files and mount archive indexes offline.",
-            Errors = ["invalid_argument", "invalid_field", "profile_required", "io_error", "mount_failed", "partial", "internal"],
+            Errors = ["invalid_argument", "invalid_field", "profile_required", "io_error", "mount_failed", "daemon_unavailable", "partial", "internal"],
             Recovery = "Run profile check and verify the preset, archives, payloads and authorized keys."
         };
+        var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
+        command.Add(independent);
         command.Add(profile);
         command.SetAction((p, cancellation) =>
         {
             var selection = p.GetValue(profile) ?? Environment.GetEnvironmentVariable("CUE4X_PROFILE");
-            return Task.FromResult(Profiles.Execute(() => Run(selection, cancellation)));
+            return Task.FromResult(Profiles.Execute(() => Run(selection, p.GetValue(independent), cancellation)));
         });
         return command;
     }
 
-    private static int Run(string? selection, CancellationToken cancellation)
+    private static int Run(string? selection, bool independent, CancellationToken cancellation)
     {
         if (string.IsNullOrWhiteSpace(selection))
             return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.",
@@ -42,8 +44,11 @@ internal static class Info
         MountInfo result;
         try
         {
-            using var mount = GameMount.Open(settings, cancellation);
-            result = mount.Info;
+            result = Daemon.Query(selection, settings, independent, null, cancellation).Info;
+        }
+        catch (Daemon.Unavailable)
+        {
+            return Daemon.Error();
         }
         catch (Exception)
         {

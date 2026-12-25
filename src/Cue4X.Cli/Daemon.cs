@@ -1,0 +1,308 @@
+using System.CommandLine;
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Cue4X.Core;
+using Microsoft.Win32.SafeHandles;
+
+namespace Cue4X.Cli;
+
+internal static class Daemon
+{
+    internal sealed class Unavailable : Exception;
+    internal static bool Supported => OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
+    private static readonly Guid Build = typeof(Daemon).Module.ModuleVersionId;
+    private static readonly string AssemblyFile = typeof(Daemon).Assembly.Location;
+    private static readonly int Session = Process.GetCurrentProcess().SessionId;
+    private static readonly string Name = !OperatingSystem.IsWindows() ? "" : "Cue4X-" + Convert.ToHexString(SHA256.HashData(
+        Encoding.UTF8.GetBytes($"{WindowsIdentity.GetCurrent().User}|{Session}|{AssemblyFile.ToUpperInvariant()}|{Environment.ProcessPath}")));
+
+    private sealed record Request(Guid Build, string Action, string? Profile = null, bool Saved = false,
+        Search.Filter? Filter = null);
+    private sealed record Reply(bool Running, int Opens = 0, int Hits = 0, MountInfo? Info = null,
+        bool Mismatch = false, Search.Page? Page = null, bool TimedOut = false);
+
+    public static Command Create()
+    {
+        var group = new Command("daemon", "Manage the local Windows x64 mount process.");
+        foreach (var action in new[] { "status", "stop", "restart" })
+        {
+            var command = new CliCommand(action, action switch
+            {
+                "status" => "Check the local process without starting it.",
+                "stop" => "Release mounts and stop the local process.",
+                _ => "Stop the local process and start a fresh instance."
+            }, $"cue4x daemon {action}", new { running = "boolean", opens = "integer", hits = "integer" })
+            {
+                Errors = ["invalid_argument", "daemon_unavailable", "internal"],
+                Recovery = "Run cue4x daemon restart or use info --no-daemon."
+            };
+            command.SetAction(_ => Control(action));
+            group.Add(command);
+        }
+        return group;
+    }
+
+    public static int Error() => Output.Error(Exit.Unavailable, "daemon_unavailable",
+        "Local daemon unavailable or incompatible.", "Run cue4x daemon restart or use info --no-daemon.");
+
+    private static int Control(string action)
+    {
+        try
+        {
+            if (!Supported)
+                return Error();
+            var reply = Exchange(new Request(Build, action == "restart" ? "stop" : action), false, default);
+            if (action == "restart")
+                reply = Exchange(new Request(Build, "status"), true, default);
+            return Output.Json(new { reply.Running, reply.Opens, reply.Hits });
+        }
+        catch (Exception)
+        {
+            return Error();
+        }
+    }
+
+    public static (MountInfo Info, Search.Page? Page) Query(string selection, LocalProfile settings,
+        bool independent, Search.Filter? filter, CancellationToken cancellation)
+    {
+        if (independent || !Supported)
+        {
+            using var session = new MountSession();
+            return session.Use(settings, (mount, index) => (mount.Info, filter?.Find(mount.Info, index)), cancellation);
+        }
+
+        var file = Profiles.Location(selection);
+        var saved = !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+        var request = new Request(Build, filter == null ? "info" : "search", file, saved, filter);
+        Reply reply;
+        try
+        {
+            reply = Exchange(request, true, cancellation);
+        }
+        catch (Exception)
+        {
+            throw new Unavailable();
+        }
+        if (reply.TimedOut)
+            throw new RegexMatchTimeoutException();
+        return (reply.Info ?? throw new InvalidDataException(), reply.Page);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StartupInfo
+    {
+        public int Size;
+        public IntPtr Reserved, Desktop, Title;
+        public int X, Y, Width, Height, Columns, Rows, Attributes, Flags;
+        public short Show, ReservedSize;
+        public IntPtr ReservedBytes, Input, Output, Error;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInfo
+    {
+        public IntPtr Process, Thread;
+        public int ProcessId, ThreadId;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcess(string app, StringBuilder args, IntPtr processAttributes,
+        IntPtr threadAttributes, bool inheritHandles, uint flags, IntPtr environment, string directory,
+        ref StartupInfo startup, out ProcessInfo process);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    private static void Start()
+    {
+        // Keep inherited test runner and caller pipes out of the background process.
+        var host = Environment.ProcessPath!;
+        var args = new StringBuilder($"\"{host}\" ");
+        if (Path.GetFileNameWithoutExtension(host).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            args.Append($"\"{AssemblyFile}\" ");
+        args.Append("--serve-local");
+        var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };
+        const uint createNoWindow = 0x08000000;
+        if (!CreateProcess(host, args, IntPtr.Zero, IntPtr.Zero, false, createNoWindow,
+                IntPtr.Zero, AppContext.BaseDirectory, ref startup, out var process))
+            throw new Unavailable();
+        CloseHandle(process.Thread);
+        CloseHandle(process.Process);
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out int pid);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out int pid);
+
+    private static Process Peer(PipeStream pipe)
+    {
+        int pid;
+        var known = pipe is NamedPipeClientStream
+            ? GetNamedPipeServerProcessId(pipe.SafePipeHandle, out pid)
+            : GetNamedPipeClientProcessId(pipe.SafePipeHandle, out pid);
+        if (!known)
+            throw new Unavailable();
+        var peer = Process.GetProcessById(pid);
+        if (peer.SessionId == Session && string.Equals(peer.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+            return peer;
+        peer.Dispose();
+        throw new Unavailable();
+    }
+
+    private static Reply Exchange(Request request, bool launch, CancellationToken cancellation)
+    {
+        using var client = new NamedPipeClientStream(".", Name, PipeDirection.InOut,
+            PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
+        using var gate = new Mutex(false, Name + "-startup");
+        try
+        {
+            if (!gate.WaitOne(30000))
+                throw new Unavailable();
+        }
+        catch (AbandonedMutexException) { }
+        try
+        {
+            if (Mutex.TryOpenExisting(Name + "-owner", out var existing))
+                existing.Dispose();
+            else
+            {
+                if (!launch)
+                    return new Reply(false);
+                Start();
+            }
+            client.ConnectAsync(30000, cancellation).GetAwaiter().GetResult();
+            using var peer = Peer(client);
+            if (!OperatingSystem.IsWindows())
+                throw new Unavailable();
+            client.ReadMode = PipeTransmissionMode.Message;
+            using var handshake = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            handshake.CancelAfter(TimeSpan.FromSeconds(5));
+            var version = Read<Guid>(client, handshake.Token);
+            if (version != Build && request.Action != "stop")
+                throw new Unavailable();
+            var payload = JsonSerializer.SerializeToUtf8Bytes(request);
+            if (payload.Length > MaxMessage)
+                throw new Unavailable();
+            client.Write(payload);
+            var reply = Read<Reply>(client, cancellation);
+            if (reply.Mismatch || (!reply.Running && !peer.WaitForExit(5000)))
+                throw new Unavailable();
+            return reply;
+        }
+        finally
+        {
+            gate.ReleaseMutex();
+        }
+    }
+
+    private const int MaxMessage = 65536;
+
+    private static T Read<T>(PipeStream pipe, CancellationToken cancellation)
+    {
+        var buffer = new byte[MaxMessage];
+        var count = 0;
+        do
+        {
+            if (count == buffer.Length)
+            {
+                // A result can contain 101 full paths, including JSON escapes.
+                if (typeof(T) != typeof(Reply) || count >= 32 * 1024 * 1024)
+                    throw new InvalidDataException();
+                Array.Resize(ref buffer, count * 2);
+            }
+            var n = pipe.ReadAsync(buffer.AsMemory(count), cancellation).AsTask().GetAwaiter().GetResult();
+            if (n == 0)
+                throw new InvalidDataException();
+            count += n;
+        } while (!pipe.IsMessageComplete);
+        return JsonSerializer.Deserialize<T>(buffer.AsSpan(0, count)) ?? throw new InvalidDataException();
+    }
+
+    public static int Serve()
+    {
+        if (!OperatingSystem.IsWindows())
+            return 1;
+        using var owner = new Mutex(true, Name + "-owner", out var first);
+        if (!first)
+            return 1;
+        using var mounts = new MountSession();
+        var idle = Stopwatch.StartNew();
+        var lifetime = TimeSpan.FromSeconds(30);
+        while (idle.Elapsed < lifetime)
+        {
+            using var pipe = new NamedPipeServerStream(Name, PipeDirection.InOut, 1,
+                PipeTransmissionMode.Message, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            var remaining = lifetime - idle.Elapsed;
+            if (remaining <= TimeSpan.Zero)
+                return 0;
+            using var wait = new CancellationTokenSource(remaining);
+            try
+            {
+                pipe.WaitForConnectionAsync(wait.Token).GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException) { return 0; }
+
+            try
+            {
+                using var peer = Peer(pipe);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                pipe.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(Build), timeout.Token).AsTask().GetAwaiter().GetResult();
+                var request = Read<Request>(pipe, timeout.Token);
+                var reply = Handle(request, mounts);
+                if (request.Action is ("info" or "search") && !reply.Mismatch)
+                    idle.Restart();
+                using var write = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                pipe.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(reply), write.Token).AsTask().GetAwaiter().GetResult();
+                if (!reply.Running)
+                    return 0;
+            }
+            catch (Exception) { mounts.Dispose(); }
+        }
+        return 0;
+    }
+
+    private static Reply Handle(Request request, MountSession mounts)
+    {
+        if (request.Action == "stop")
+        {
+            mounts.Dispose();
+            return new Reply(false);
+        }
+        if (request.Build != Build)
+            return new Reply(true, Mismatch: true);
+
+        MountInfo? info = null;
+        Search.Page? page = null;
+        if (request.Action is "info" or "search")
+        {
+            try
+            {
+                var file = request.Profile!;
+                if (!Path.IsPathFullyQualified(file) || !file.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+                    file.AsSpan(2).Contains(':') || LocalProfile.Resolve(file, AppContext.BaseDirectory, "file") != file)
+                    throw new InvalidDataException();
+                var profile = request.Saved ? Profiles.ReadSavedLocation(file) : LocalProfile.Read(file);
+                if ((request.Action == "search") != (request.Filter != null))
+                    throw new InvalidDataException();
+                (info, page) = mounts.Use(profile, (mount, index) =>
+                    (mount.Info, request.Filter?.Find(mount.Info, index)));
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return new Reply(true, TimedOut: true);
+            }
+            catch (Exception) { mounts.Dispose(); }
+        }
+        else if (request.Action != "status")
+            throw new InvalidDataException();
+        return new Reply(true, mounts.Opens, mounts.Hits, info, Page: page);
+    }
+}

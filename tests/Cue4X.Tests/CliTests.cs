@@ -46,7 +46,7 @@ public partial class CliTests
             var help = await Success(["help", ..path]);
             var example = detail.GetProperty("example").GetString()!;
             Assert.Contains(example, help);
-            if (name is "info" or "search" || name.StartsWith("profile ", StringComparison.Ordinal))
+            if (name is "info" or "search" || name.StartsWith("daemon ", StringComparison.Ordinal) || name.StartsWith("profile ", StringComparison.Ordinal))
                 Assert.StartsWith($"cue4x {name}", example);
             else
                 await Success(example.Split(' ')[1..]);

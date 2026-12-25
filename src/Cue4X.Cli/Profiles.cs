@@ -71,17 +71,31 @@ internal static class Profiles
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             if (!Path.IsPathFullyQualified(config))
                 throw new IOException();
-            var directory = Path.Combine(LocalProfile.Resolve(config, Environment.CurrentDirectory, "config"), "Cue4X", "profiles");
-            for (var current = new DirectoryInfo(directory); current != null; current = current.Parent)
-            {
-                if (current.LinkTarget != null)
-                    throw new InvalidSetting("name");
-            }
-            return directory;
+            return ProfileDirectory(config);
         }
     }
 
-    private static string Saved(string name)
+    private static string ProfileDirectory(string config)
+    {
+        var directory = Path.Combine(LocalProfile.Resolve(config, Environment.CurrentDirectory, "config"), "Cue4X", "profiles");
+        for (var current = new DirectoryInfo(directory); current != null; current = current.Parent)
+        {
+            if (current.LinkTarget != null)
+                throw new InvalidSetting("name");
+        }
+        return directory;
+    }
+
+    internal static LocalProfile ReadSavedLocation(string file)
+    {
+        var parent = new FileInfo(file).Directory?.Parent?.Parent ?? throw new InvalidSetting("name");
+        var expected = Saved(Path.GetFileNameWithoutExtension(file), ProfileDirectory(parent.FullName));
+        if (expected != file)
+            throw new InvalidSetting("name");
+        return LocalProfile.ReadSaved(expected);
+    }
+
+    private static string Saved(string name, string? directory = null)
     {
         if (string.IsNullOrWhiteSpace(name) || name.StartsWith('-') || name.EndsWith('.') ||
             name.EndsWith(' ') || name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
@@ -89,16 +103,21 @@ internal static class Profiles
             System.Text.RegularExpressions.Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             throw new InvalidSetting("name");
-        var path = Path.Combine(DirectoryPath, name + ".json");
+        var path = Path.Combine(directory ?? DirectoryPath, name + ".json");
         if (new FileInfo(path).LinkTarget != null)
             throw new InvalidSetting("name");
         return path;
     }
 
+    internal static string Location(string selection) =>
+        selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+            ? LocalProfile.Resolve(selection, Environment.CurrentDirectory, "file.json")
+            : Saved(selection);
+
     internal static LocalProfile Read(string selection) =>
         selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-            ? LocalProfile.Read(LocalProfile.Resolve(selection, Environment.CurrentDirectory, "file.json"))
-            : LocalProfile.ReadSaved(Saved(selection));
+            ? LocalProfile.Read(Location(selection))
+            : LocalProfile.ReadSaved(Location(selection));
 
     private static int List(int limit, string? cursor)
     {

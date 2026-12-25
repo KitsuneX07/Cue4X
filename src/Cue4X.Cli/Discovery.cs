@@ -43,7 +43,7 @@ internal static class Discovery
             }),
             options = task.Options.Select(o => new
             {
-                o.Name, o.Description, o.Required, type = o.ValueType == typeof(int) ? "integer" : "string",
+                o.Name, o.Description, o.Required, type = o.ValueType == typeof(bool) ? "boolean" : o.ValueType == typeof(int) ? "integer" : "string",
                 @default = o.HasDefaultValue ? o.GetDefaultValue() : null
             }),
             fields = Array.Empty<string>(),
@@ -58,7 +58,7 @@ internal static class Discovery
         if (command is CliCommand task)
         {
             var args = task.Arguments.Select(a => a.Arity.MinimumNumberOfValues > 0 ? $"<{a.Name}>" : $"[{a.Name}]");
-            var options = task.Options.Select(o => $"[{o.Name} <{o.HelpName}>]");
+            var options = task.Options.Select(o => o.ValueType == typeof(bool) ? $"[{o.Name}]" : $"[{o.Name} <{o.HelpName}>]");
             Console.WriteLine($"Usage: cue4x {Path(task)} {string.Join(' ', args.Concat(options))}");
             foreach (var symbol in task.Children)
                 Console.WriteLine($"  {symbol.Name}  {symbol.Description}");
