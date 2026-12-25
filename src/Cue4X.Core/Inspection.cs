@@ -17,7 +17,7 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
         if (!id.IsPackage)
         {
             var file = index.Resolve(id.ToString()).File;
-            if (file.Extension.ToLowerInvariant() is "bnk" or "pck" or "bank" or "fsb" or "awb") return MediaBank.Open(file).Page();
+            if (file.Extension.ToLowerInvariant() is "bnk" or "pck" or "bank" or "fsb" or "awb" or "acb") return MediaBank.Open(file, index).Page();
             return Standalone.Open(file);
         }
         IPackage? loaded = null;
