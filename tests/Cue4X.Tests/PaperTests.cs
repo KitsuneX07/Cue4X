@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -42,6 +43,7 @@ public partial class CliTests
                 File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
             var a = await ObjectId("Tiles", 1);
             var loop = await ObjectId("Tiles", 3);
+            var region = await ObjectId("Tiles", 8);
             foreach (var format in new[] { "png", "webp", "gif" })
             {
                 var items = await Check(0, null, "export", loop, "--format", format, "--output", "out");
@@ -68,6 +70,36 @@ public partial class CliTests
             using var crop = Image.Load<Rgba32>(sprite[0].GetProperty("path").GetString()!);
             Assert.Equal(new Rgba32(60, 28, 40, 255), crop[0, 0]);
             Assert.Equal(new Rgba32(60, 36, 40, 12), crop[0, 1]);
+            foreach (var (quality, chunk) in new (string?, string)[] { (null, "VP8L"), ("80", "VP8X") })
+            {
+                var folder = quality == null ? "region-webp" : "region-webp-" + quality;
+                string[] args = ["export", region, "--format", "webp", "--output", folder];
+                if (quality != null) args = [.. args, "--quality", quality];
+                var image = await Check(0, null, args);
+                var row = image[0];
+                var path = Path.Combine(directory.FullName, folder, "Region.webp");
+                Assert.Equal(region, row.GetProperty("id").GetString());
+                Assert.True(row.GetProperty("written").GetBoolean());
+                Assert.Equal(path, row.GetProperty("path").GetString());
+                var bytes = File.ReadAllBytes(path);
+                Assert.Equal(bytes.LongLength, row.GetProperty("bytes").GetInt64());
+                Assert.Equal("webp", Image.DetectFormat(bytes).Name.ToLowerInvariant());
+                Assert.Equal(chunk, Encoding.ASCII.GetString(bytes, 12, 4));
+                using var decoded = Image.Load<Rgba32>(bytes);
+                Assert.Equal((4, 3), (decoded.Width, decoded.Height));
+                for (var y = 0; y < decoded.Height; y++)
+                for (var x = 0; x < decoded.Width; x++)
+                {
+                    var pixel = decoded[x, y];
+                    var alpha = y == 0 ? 255 : x * 12;
+                    Assert.Equal(alpha, pixel.A);
+                    if (alpha == 0) continue;
+                    var tolerance = quality == null ? 0 : 40;
+                    Assert.InRange(Math.Abs(pixel.R - x * 60), 0, tolerance);
+                    Assert.InRange(Math.Abs(pixel.G - (20 + (y + 1) * 8)), 0, tolerance);
+                    Assert.InRange(Math.Abs(pixel.B - 40), 0, tolerance);
+                }
+            }
             for (var slot = 4; slot <= 7; slot++)
             {
                 var failed = await Check(6, "partial", "export", loop, await ObjectId("Tiles", slot), "--format", "png", "--output", "bad" + slot);
@@ -76,6 +108,15 @@ public partial class CliTests
             }
             await Check(5, "unsupported", "export", loop, "--format", "jpeg", "--output", "bad");
             await Check(5, "unsupported", "export", a, "--format", "png", "--mip", "all", "--output", "bad");
+            await Check(5, "unsupported", "export", region, "--format", "gif", "--output", "bad-region-gif");
+            await Check(5, "unsupported", "export", region, "--format", "webp", "--mip", "0", "--output", "bad-region-mip");
+            foreach (var slot in new[] { 4, 7 })
+            {
+                await Check(5, "decode_failed", "export", await ObjectId("Tiles", slot), "--format", "webp", "--output", "bad-region-" + slot);
+                var bad = Path.Combine(directory.FullName, "bad-region-" + slot);
+                if (Directory.Exists(bad)) Assert.Empty(Directory.GetFiles(bad));
+            }
+            await Check(4, "output_exists", "export", region, "--format", "webp", "--output", "region-webp");
             await Check(4, "output_exists", "export", loop, "--format", "png", "--output", "out");
         }
         finally
