@@ -15,12 +15,12 @@ namespace Cue4X.Core;
 
 public sealed record MemberReceipt(string Role, string Path, long Bytes, string? Owner = null, int? Index = null, int? Mip = null, int? Slice = null,
     string? MediaId = null, string? Source = null, int? Offset = null, uint? Folder = null);
-public sealed record Artifact(string Id, bool Written, string? Path = null, long? Bytes = null, string? Code = null, MemberReceipt[]? Artifacts = null);
+public sealed record Artifact(string Id, bool Written, string? Path = null, long? Bytes = null, string? Code = null, MemberReceipt[]? Artifacts = null, string? StreamingLevel = null);
 
 public static class AssetExport
 {
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null, bool morphs = false)
+        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null, bool morphs = false, string? streamingLevel = null)
     {
         if (morphs && (nanite != null || format is not ("glb" or "psk" or "uemodel" or "usda")))
             throw new SelectionError("invalid_argument");
@@ -33,7 +33,7 @@ public static class AssetExport
         {
             mount.Provider.ReadScriptData = format == "cpp";
             mount.Provider.ReadNaniteData = nanite is "only" or "first" or "last";
-            return Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs);
+            return Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs, streamingLevel);
         }
         finally
         {
@@ -44,7 +44,7 @@ public static class AssetExport
 
     private static Artifact[] Export(LocalProfile profile, GameMount mount, ResourceIndex index,
         string[] ids, string directory, bool overwrite, string format, int? quality, CancellationToken token,
-        HashSet<string>? destinations, string? lod, string? mip, bool sockets, string? nanite, bool morphs)
+        HashSet<string>? destinations, string? lod, string? mip, bool sockets, string? nanite, bool morphs, string? streamingLevel)
     {
         var textureFormat = format switch
         {
@@ -56,6 +56,7 @@ public static class AssetExport
             "embedded" or "material" or "material-png" or "raw" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "abc" or "psa" or "ueanim" or "uepose" or "cpp" or "json" or "metadata" => (ETextureFormat?)null,
             _ => throw new SelectionError("invalid_argument")
         };
+        if (streamingLevel != null && (format != "usda" || ids.Length != 1)) throw new SelectionError("invalid_argument");
         if (!ValidMip(format, mip)) throw new SelectionError("invalid_argument");
         var mesh = format is "glb" or "psk" or "pskx" or "uemodel" or "usda";
         if (sockets && format is not ("psk" or "pskx" or "uemodel" or "usda")) throw new SelectionError("invalid_argument");
@@ -168,6 +169,7 @@ public static class AssetExport
                     if (mesh || format is "abc" or "psa" or "ueanim" or "uepose")
                     {
                         var obj = Inspection.Decode(plan.Package, plan.Slot);
+                        if (streamingLevel != null && obj is not UWorld) throw new SelectionError("invalid_argument");
                         if (morphs && obj.ExportType != "SkeletalMesh") throw new SelectionError("invalid_argument");
                         if (nanite != null && obj.ExportType != "StaticMesh") throw new SelectionError("invalid_argument");
                         if (sockets && obj.ExportType is not ("StaticMesh" or "SkeletalMesh" or "Skeleton"))
@@ -181,7 +183,7 @@ public static class AssetExport
                         {
                             if (lod != null) throw new SelectionError("invalid_argument");
                             return SceneExport.Write(obj, plan.Id, new ObjectDependency(mount, index), profile,
-                                plan.Path, directory, overwrite, paths, token);
+                                plan.Path, directory, overwrite, paths, token, streamingLevel);
                         }
                         if (format == "uepose")
                             bytes = RigExport.Pose(obj, options);
