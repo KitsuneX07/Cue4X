@@ -442,6 +442,98 @@ public partial class CliTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RawPreservesStandaloneFontAndExtensionlessBytes(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        var output = Path.Combine(directory.FullName, "out");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+        async Task<(string Id, string Path)> Find(string name)
+        {
+            var item = Assert.Single((await Check(0, null, "search", name, "--kind", "file")).EnumerateArray());
+            Assert.Equal("Fixture/Content/" + name, item.GetProperty("path").GetString());
+            Assert.Equal("file", item.GetProperty("kind").GetString());
+            var id = item.GetProperty("id").GetString()!;
+            Assert.StartsWith("file:", id);
+            Assert.EndsWith(":Fixture/Content/" + name, id);
+            return (id, item.GetProperty("path").GetString()!);
+        }
+        void Verify(JsonElement row, string id, string name, byte[] expected)
+        {
+            var path = Path.Combine(output, name);
+            Assert.True(row.GetProperty("written").GetBoolean());
+            Assert.Equal(id, row.GetProperty("id").GetString());
+            Assert.Equal(path, row.GetProperty("path").GetString());
+            Assert.Equal(expected.LongLength, row.GetProperty("bytes").GetInt64());
+            Assert.False(row.TryGetProperty("artifacts", out _));
+            Assert.Equal(expected, File.ReadAllBytes(path));
+        }
+
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", "raw"), "Raw*.pak"))
+                File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+            (string Name, byte[] Bytes)[] entries =
+            [
+                ("Glyphs.ufont", [0x00, 0x55, 0x46, 0x4F, 0x4E, 0x54, 0xFF, 0x80, 0x7F, 0x0D, 0x0A, 0x00]),
+                ("Face.otf", [0x4F, 0x54, 0x54, 0x4F, 0x00, 0x01, 0x02, 0xFE, 0xFF, 0x80]),
+                ("Text.ttf", [0x00, 0x01, 0x00, 0x00, 0x00, 0x7F, 0x80, 0xFF, 0x0D, 0x0A]),
+                ("Blob", [.. Enumerable.Range(0, 256).Select(value => (byte)value)]),
+                ("Read.me.txt", "text"u8.ToArray()),
+            ];
+            var found = new List<(string Id, string Name, byte[] Bytes)>();
+            foreach (var entry in entries)
+            {
+                var (id, path) = await Find(entry.Name);
+                Assert.Equal("Fixture/Content/" + entry.Name, path);
+                found.Add((id, entry.Name, entry.Bytes));
+            }
+            string[] options = ["--format", "raw", "--output", "out"];
+            var font = found[0];
+            var blob = found[3];
+            await Check(2, "invalid_argument", ["export", font.Id, font.Id, .. options]);
+            await Check(3, "not_found", ["export", "pkg" + font.Id[4..], .. options]);
+            await Check(2, "invalid_argument", ["export", "obj" + font.Id[4..] + "#0", .. options]);
+            await Check(3, "not_found", ["export", font.Id[..^"Glyphs.ufont".Length] + "Missing.ufont", .. options]);
+            await Check(4, "stale_id", ["export", font.Id[..5] + new string('0', 64) + font.Id[69..], .. options]);
+            Assert.False(Directory.Exists(output));
+            var rows = await Check(0, null, ["export", .. found.Select(item => item.Id), .. options]);
+            Assert.Equal(found.Count, rows.GetArrayLength());
+            for (var i = 0; i < found.Count; i++) Verify(rows[i], found[i].Id, found[i].Name, found[i].Bytes);
+            Directory.Delete(output, true);
+            Directory.CreateDirectory(output);
+            var occupied = Path.Combine(output, "Glyphs.ufont");
+            File.WriteAllText(occupied, "occupied");
+            var mixed = await Check(6, "partial", ["export", font.Id, blob.Id, .. options]);
+            Assert.False(mixed[0].GetProperty("written").GetBoolean());
+            Assert.Equal("output_exists", mixed[0].GetProperty("code").GetString());
+            Verify(mixed[1], blob.Id, blob.Name, blob.Bytes);
+            Assert.Equal("occupied", File.ReadAllText(occupied));
+            var replaced = await Check(0, null, ["export", font.Id, .. options, "--overwrite"]);
+            Verify(replaced[0], font.Id, font.Name, font.Bytes);
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+
     [Fact]
     public async Task RawIncludesIoStoreOptionalSegment()
     {

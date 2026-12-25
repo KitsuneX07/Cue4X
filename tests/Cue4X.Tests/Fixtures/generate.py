@@ -458,7 +458,14 @@ pak('Audio.pak', package('Pulse', [0], kind='SoundWave', wave=wave) | {
     'Unsupported.wav': wave[:20] + pack('<H', 0x161) + wave[22:]})
 
 (Path(__file__).parent / 'raw').mkdir(exist_ok=True)
-pak('raw/Raw.pak', {'Solo.uasset': b'only', 'Set.uasset': b'base', 'Set.uexp': b'old', 'Read.me.txt': b'text', 'LICENSE': b'opaque'})
+pak('raw/Raw.pak', {
+    'Solo.uasset': b'only', 'Set.uasset': b'base', 'Set.uexp': b'old', 'Read.me.txt': b'text',
+    'LICENSE': b'opaque',
+    'Glyphs.ufont': bytes([0x00, 0x55, 0x46, 0x4F, 0x4E, 0x54, 0xFF, 0x80, 0x7F, 0x0D, 0x0A, 0x00]),
+    'Face.otf': bytes([0x4F, 0x54, 0x54, 0x4F, 0x00, 0x01, 0x02, 0xFE, 0xFF, 0x80]),
+    'Text.ttf': bytes([0x00, 0x01, 0x00, 0x00, 0x00, 0x7F, 0x80, 0xFF, 0x0D, 0x0A]),
+    'Blob': bytes(range(256)),
+})
 pak('raw/Raw_1_P.pak', {'Set.uasset': b'patch', 'Set.uexp': b'exports', 'Set.ubulk': b'bulk', 'Set.uptnl': b'optional'})
 
 (Path(__file__).parent / 'images').mkdir(exist_ok=True)
