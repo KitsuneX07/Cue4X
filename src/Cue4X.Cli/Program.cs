@@ -29,11 +29,15 @@ static int Run(string[] args)
     root.Add(helpCommand);
     root.Add(schema);
     root.Add(Games.Create());
+    root.Add(Profiles.Create());
     root.SetAction(_ => Discovery.Help(root));
     helpCommand.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], false));
     schema.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], true));
 
     var parsed = root.Parse(args, new ParserConfiguration { ResponseFileTokenReplacer = null });
+    if (parsed.GetValue(help) && parsed.CommandResult.Command is CliCommand command &&
+        args.Length == Discovery.Path(command).Split(' ').Length + 1 && !parsed.UnmatchedTokens.Any())
+        return Discovery.Help(parsed.CommandResult.Command);
     if (parsed.Errors.Count > 0)
     {
         if (parsed.CommandResult.Command is CliCommand task)
