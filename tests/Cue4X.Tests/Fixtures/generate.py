@@ -895,6 +895,99 @@ def blueprint_package():
 
 Path(__file__).with_name('blueprints').mkdir(exist_ok=True)
 pak('blueprints/Multi.pak', blueprint_package())
+# Synthetic GameFeatureVersePaths.bin and Oodle dictionary header metadata.
+# Only headers, tables and placeholder payload bytes are present; nothing is decompressed or executed.
+def fstring(value):
+    return string(value) if value.isascii() else wstring(value)
+
+def lookup_tag_new(name, nodes, value):
+    out = fstring(name)
+    for node, inner in nodes:
+        out += fstring(node) + ints(inner)
+    return out + ints(len(value)) + bytes([0]) + value
+
+def lookup_tag_old(name, kind, value, inner=None):
+    out = fstring(name) + fstring(kind) + ints(len(value), 0)
+    if kind == 'ArrayProperty':
+        out += fstring(inner)
+    return out + bytes([0]) + value
+
+def gfp_info(uri, deps, implicit, legacy=False):
+    if legacy:
+        return (lookup_tag_old('GfpUri', 'StrProperty', fstring(uri)) +
+                lookup_tag_old('Dependencies', 'ArrayProperty',
+                               ints(len(deps)) + b''.join(fstring(x) for x in deps), 'NameProperty') +
+                lookup_tag_old('ImplicitDependencies', 'ArrayProperty',
+                               ints(len(implicit)) + b''.join(fstring(x) for x in implicit), 'NameProperty') +
+                fstring('None'))
+    return (lookup_tag_new('GfpUri', [('StrProperty', 0)], fstring(uri)) +
+            lookup_tag_new('Dependencies', [('ArrayProperty', 1), ('NameProperty', 0)],
+                           ints(len(deps)) + b''.join(fstring(x) for x in deps)) +
+            lookup_tag_new('ImplicitDependencies', [('ArrayProperty', 1), ('NameProperty', 0)],
+                           ints(len(implicit)) + b''.join(fstring(x) for x in implicit)) +
+            fstring('None'))
+
+def verse_lookup(paths, gfps):
+    out = pack('<II', 0x50564647, 1) + ints(len(paths))
+    for path, gfp in paths:
+        out += fstring(path) + fstring(gfp)
+    out += ints(len(gfps))
+    for name, info in gfps:
+        out += fstring(name) + info
+    return out
+
+new_paths = [('/Verse/Fixture/Alpha', 'GfpAlpha'), ('/Verse/Fixture/界', 'Gfp界')]
+new_gfps = [('GfpAlpha', gfp_info('/Verse/Fixture/Alpha', ['Dep.One', 'Dep.Two'], [])),
+            ('Gfp界', gfp_info('/Verse/Fixture/界', [], ['Imp.One']))]
+verse_new = verse_lookup(new_paths, new_gfps)
+legacy_paths = [('/Verse/Legacy/One', 'LegacyGfp')]
+legacy_gfps = [('LegacyGfp', gfp_info('/Verse/Legacy/One', ['Dep.Legacy'], [], legacy=True))]
+verse_legacy = verse_lookup(legacy_paths, legacy_gfps)
+verse_duplicate = verse_lookup(
+    [('/Verse/Fixture/Alpha', 'GfpAlpha'), ('/Verse/Fixture/Alpha', 'GfpAlpha')],
+    [('GfpAlpha', gfp_info('/Verse/Fixture/Alpha', [], []))])
+verse_unsupported = verse_lookup([], [('GfpUnsupported',
+    lookup_tag_new('Count', [('IntProperty', 0)], ints(7)) + fstring('None'))])
+
+def oodle_section(offset, compressed, decompressed):
+    return pack('<III', offset, compressed, decompressed)
+
+def oodle_dictionary(magic=0x1B1BACD4, version=1, major=9, hash_size=19,
+                     dictionary=(40, 12, 24), compressor=(52, 4, 8)):
+    header = pack('<4I', magic, version, major, hash_size)
+    header += oodle_section(*dictionary) + oodle_section(*compressor)
+    return header + bytes(range(1, 13)) + bytes([0xA1, 0xB2, 0xC3, 0xD4])
+
+oodle_valid = oodle_dictionary()
+oodle_zero = pack('<4I', 0x1B1BACD4, 1, 9, 19) + oodle_section(0, 0, 0) + oodle_section(0, 0, 0)
+
+pak('documents/Metadata.pak', {
+    'GameFeatureVersePaths.bin': verse_new,
+    'LegacyGameFeatureVersePaths.bin': verse_legacy,
+    'EmptyGameFeatureVersePaths.bin': b'',
+    'BadMagicGameFeatureVersePaths.bin': pack('<I', 0x50564648) + verse_new[4:],
+    'FutureGameFeatureVersePaths.bin': pack('<II', 0x50564647, 2),
+    'TruncatedGameFeatureVersePaths.bin': verse_new[:-1],
+    'TrailingGameFeatureVersePaths.bin': verse_new + b'\0',
+    'HugeGameFeatureVersePaths.bin': pack('<II', 0x50564647, 1) + ints(100001),
+    'DuplicateGameFeatureVersePaths.bin': verse_duplicate,
+    'UnsupportedGameFeatureVersePaths.bin': verse_unsupported,
+    'NoTarget.bin': verse_new,
+    'Dictionary.udic': oodle_valid,
+    'Empty.udic': b'',
+    'Short.udic': oodle_valid[:39],
+    'Truncated.udic': oodle_valid[:-1],
+    'BadMagic.udic': oodle_dictionary(magic=0x1B1BACD5),
+    'Future.udic': oodle_dictionary(version=2),
+    'ZeroPayload.udic': oodle_zero,
+    'Range.udic': oodle_dictionary(dictionary=(40, 100, 200)),
+    'Overlap.udic': oodle_dictionary(dictionary=(40, 12, 24), compressor=(44, 4, 8)),
+    'HeaderOffset.udic': oodle_dictionary(dictionary=(36, 4, 8), compressor=(52, 4, 8)),
+    'Mismatch.udic': oodle_dictionary(dictionary=(40, 12, 0)),
+    'Huge.udic': oodle_dictionary(dictionary=(40, 12, 0xFFFFFFFF)),
+    'OodleHeader.bin': oodle_valid,
+    'Verse.udic': verse_new,
+})
 
 pak('documents/Shaders.pak', {
     'ShaderTypes.stinfo': shader_types_file,

@@ -20,12 +20,16 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             Assert.Contains("AssetRegistry.bin", help);
             Assert.Contains("ushadercode", help);
             Assert.Contains("upipelinecache", help);
+            Assert.Contains("GameFeatureVersePaths", help);
+            Assert.Contains("udic", help);
             var schema = await Success("schema", command);
             Assert.Contains("BinaryConfig.ini", schema);
             Assert.Contains("locmeta", schema);
             Assert.Contains("stinfo", schema);
             Assert.Contains("ushaderbytecode", schema);
             Assert.Contains("upipelinecache", schema);
+            Assert.Contains("GameFeatureVersePaths", schema);
+            Assert.Contains("udic", schema);
             if (command != "inspect") continue;
             Assert.Contains("lua, luac", help);
             Assert.Contains("lua, luac", schema);

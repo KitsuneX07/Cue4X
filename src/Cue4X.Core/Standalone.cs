@@ -3,9 +3,13 @@ using System.Text;
 using System.Text.Json;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.UE4.AssetRegistry;
+using CUE4Parse.UE4.Assets.Objects;
+using CUE4Parse.UE4.Assets.Objects.Properties;
 using CUE4Parse.UE4.BinaryConfig;
 using CUE4Parse.UE4.BinaryConfig.Objects;
+using CUE4Parse.UE4.GameFeatures;
 using CUE4Parse.UE4.IO.Objects;
+using CUE4Parse.UE4.Oodle.Objects;
 using CUE4Parse.UE4.Versions;
 using CUE4Parse.UE4.Localization;
 using CUE4Parse.UE4.Objects.Core.Misc;
@@ -18,6 +22,10 @@ internal static class Standalone
 {
     private const int MaxBytes = 8 * 1024 * 1024;
     private const int MaxCount = 100_000;
+    private const uint VerseLookupMagic = 0x50564647;
+    private const uint OodleDictionaryMagic = 0x1B1BACD4;
+    private const int OodleDictionaryHeaderSize = 40;
+    private const uint MaxOodleBuffer = 1024u * 1024u * 2047u;
 
     private static bool BinaryConfig(GameFile file) =>
         file.Extension.Equals("ini", StringComparison.OrdinalIgnoreCase) &&
@@ -141,6 +149,7 @@ internal static class Standalone
         if (extension == "stinfo") return ShaderTypes(file);
         if (extension is "ushaderbytecode" or "ushadercode") return ShaderArchive(file);
         if (extension == "upipelinecache") return PipelineCache(file);
+        if (extension == "udic") return OodleDictionary(file);
         if (BinaryConfig(file) || (extension == "bin" && file.Name.Contains("AssetRegistry", StringComparison.OrdinalIgnoreCase)))
         {
             if (file.Size is < 0 or > MaxBytes) throw new SelectionError("unsupported");
@@ -156,6 +165,8 @@ internal static class Standalone
                 throw new InvalidDataException();
             return JsonDocument.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(cache));
         }
+        if (extension == "bin" && file.Name.Contains("GameFeatureVersePaths", StringComparison.OrdinalIgnoreCase))
+            return VersePathLookup(file);
         if (extension is not ("json" or "locres" or "locmeta")) throw new SelectionError("unsupported");
         var data = Read(file);
         if (extension == "json")
@@ -539,6 +550,271 @@ internal static class Standalone
             ["toc"] = toc,
             ["psos"] = psos
         });
+    }
+
+    private static JsonDocument OodleDictionary(GameFile file)
+    {
+        using var source = OpenBinary(file);
+        if (source.Length is < 0 or > MaxBytes) throw new SelectionError("unsupported");
+        var data = source.ReadBytes(checked((int)source.Length));
+        if (data.Length < OodleDictionaryHeaderSize) throw new InvalidDataException();
+        using var reader = new FByteArchive(file.Name, data, source.Versions);
+        var header = new FDictionaryHeader(reader);
+        if (header.Magic != OodleDictionaryMagic) throw new InvalidDataException();
+        if (header.DictionaryVersion > 1) throw new SelectionError("unsupported");
+        ValidateOodleSection(header.DictionaryData, data.Length);
+        ValidateOodleSection(header.CompressorData, data.Length);
+        if (header.DictionaryData.CompressedLength == 0 && header.CompressorData.CompressedLength == 0)
+            throw new InvalidDataException();
+        if (header.DictionaryData.CompressedLength > 0 && header.CompressorData.CompressedLength > 0)
+        {
+            var dictionaryEnd = (ulong)header.DictionaryData.Offset + header.DictionaryData.CompressedLength;
+            var compressorEnd = (ulong)header.CompressorData.Offset + header.CompressorData.CompressedLength;
+            if (header.DictionaryData.Offset < compressorEnd && header.CompressorData.Offset < dictionaryEnd)
+                throw new InvalidDataException();
+        }
+        return JsonSerializer.SerializeToDocument(new Dictionary<string, object?>
+        {
+            ["magic"] = header.Magic,
+            ["dictionaryVersion"] = header.DictionaryVersion,
+            ["oodleMajorHeaderVersion"] = header.OodleMajorHeaderVersion,
+            ["hashTableSize"] = header.HashTableSize,
+            ["dictionaryData"] = OodleSection(header.DictionaryData),
+            ["compressorData"] = OodleSection(header.CompressorData)
+        });
+    }
+
+    private static void ValidateOodleSection(FOodleCompressedData section, long length)
+    {
+        if (section.CompressedLength > MaxOodleBuffer || section.DecompressedLength > MaxOodleBuffer)
+            throw new InvalidDataException();
+        if ((section.CompressedLength == 0) != (section.DecompressedLength == 0)) throw new InvalidDataException();
+        if ((ulong)section.Offset + section.CompressedLength > (ulong)length) throw new InvalidDataException();
+        if (section.CompressedLength > 0 && section.Offset < OodleDictionaryHeaderSize) throw new InvalidDataException();
+    }
+
+    private static Dictionary<string, object?> OodleSection(FOodleCompressedData section) => new()
+    {
+        ["offset"] = section.Offset,
+        ["compressedLength"] = section.CompressedLength,
+        ["decompressedLength"] = section.DecompressedLength
+    };
+
+    private static JsonDocument VersePathLookup(GameFile file)
+    {
+        using var source = OpenBinary(file);
+        if (source.Length is < 0 or > MaxBytes) throw new SelectionError("unsupported");
+        var data = source.ReadBytes(checked((int)source.Length));
+        var counts = ValidateVersePathLookup(data, source.Versions);
+        using var reader = new FByteArchive(file.Name, data, source.Versions);
+        var lookup = new FGameFeatureVersePathLookup(reader);
+        if (reader.Position != reader.Length || lookup.VersePathToGfpMap.Count != counts.VersePaths ||
+            lookup.GfpInfoMap.Count != counts.Gfps)
+            throw new InvalidDataException();
+        var versePaths = new Dictionary<string, string>();
+        foreach (var pair in lookup.VersePathToGfpMap)
+            versePaths.Add(pair.Key, pair.Value.Text);
+        var gfpInfo = new Dictionary<string, object?>();
+        foreach (var pair in lookup.GfpInfoMap)
+        {
+            var properties = new Dictionary<string, object?>();
+            foreach (var property in pair.Value.Properties)
+            {
+                var name = property.ArrayIndex > 0 ? $"{property.Name.Text}[{property.ArrayIndex}]" : property.Name.Text;
+                if (!properties.TryAdd(name, PropertyValue(property.Tag))) throw new InvalidDataException();
+            }
+            gfpInfo.Add(pair.Key.Text, properties);
+        }
+        return JsonSerializer.SerializeToDocument(new Dictionary<string, object?>
+        {
+            ["version"] = 1,
+            ["versePathToGfpMap"] = versePaths,
+            ["gfpInfoMap"] = gfpInfo
+        });
+    }
+
+    private static object? PropertyValue(FPropertyTagType? tag) => tag switch
+    {
+        StrProperty value => value.Value,
+        NameProperty value => value.Value.Text,
+        ArrayProperty { Value: { } array } => array.Properties.Select(PropertyValue).ToArray(),
+        _ => throw new InvalidDataException()
+    };
+
+    // Validate the pinned FGameFeatureVersePathLookup layout before its count-driven allocations and property reads.
+    private static (int VersePaths, int Gfps) ValidateVersePathLookup(byte[] data, VersionContainer versions)
+    {
+        using var reader = new BinaryReader(new MemoryStream(data));
+        var stream = reader.BaseStream;
+        var limit = (long)data.Length;
+        var completeTypeNames = versions.Ver >= EUnrealEngineObjectUE5Version.PROPERTY_TAG_COMPLETE_TYPE_NAME;
+
+        bool At(long end, long length) => length >= 0 && stream.Position <= end - length;
+        void Need(long end, long length)
+        {
+            if (!At(end, length)) throw new InvalidDataException();
+        }
+        uint U32(long end)
+        {
+            Need(end, 4);
+            return reader.ReadUInt32();
+        }
+        int I32(long end)
+        {
+            Need(end, 4);
+            return reader.ReadInt32();
+        }
+        void Skip(long end, long length)
+        {
+            Need(end, length);
+            stream.Position += length;
+        }
+        string FString(long end)
+        {
+            var length = I32(end);
+            if (length == int.MinValue) throw new InvalidDataException();
+            var bytes = length < 0 ? -(long)length * 2 : length;
+            Need(end, bytes);
+            var offset = (int)stream.Position;
+            var count = (int)bytes;
+            string text;
+            if (length > 0)
+            {
+                if (data[offset + count - 1] != 0) throw new InvalidDataException();
+                text = Encoding.Latin1.GetString(data, offset, count - 1);
+            }
+            else if (length < 0)
+            {
+                if (data[offset + count - 1] != 0 || data[offset + count - 2] != 0) throw new InvalidDataException();
+                text = Encoding.Unicode.GetString(data, offset, count - 2);
+            }
+            else
+            {
+                text = string.Empty;
+            }
+            stream.Position += bytes;
+            if (text.Contains('\0')) throw new InvalidDataException();
+            return text;
+        }
+
+        var totalProperties = 0;
+        void TaggedStruct(long end)
+        {
+            while (true)
+            {
+                var name = FString(end);
+                if (name == "None") return;
+                if (++totalProperties > MaxCount) throw new InvalidDataException();
+                string type;
+                int size;
+                if (completeTypeNames)
+                {
+                    var nodes = new List<(string Name, int Inner)>();
+                    var remaining = 1;
+                    while (remaining > 0)
+                    {
+                        if (nodes.Count >= 64) throw new InvalidDataException();
+                        var nodeName = FString(end);
+                        var inner = I32(end);
+                        if (inner is < 0 or > 64) throw new InvalidDataException();
+                        nodes.Add((nodeName, inner));
+                        remaining += inner - 1;
+                        if (remaining > 64) throw new InvalidDataException();
+                    }
+                    type = nodes[0].Name;
+                    if (type == "ArrayProperty")
+                    {
+                        if (nodes.Count != 2 || nodes[0].Inner != 1 || nodes[1].Inner != 0 ||
+                            nodes[1].Name is not ("NameProperty" or "StrProperty"))
+                            throw new SelectionError("unsupported");
+                    }
+                    else if (type is not ("StrProperty" or "NameProperty") || nodes.Count != 1)
+                    {
+                        throw new SelectionError("unsupported");
+                    }
+                    size = I32(end);
+                    if (size < 0) throw new InvalidDataException();
+                    Need(end, 1);
+                    var flags = reader.ReadByte();
+                    if ((flags & ~0x3F) != 0) throw new InvalidDataException();
+                    if ((flags & ~0x03) != 0) throw new SelectionError("unsupported");
+                    if ((flags & 0x01) != 0) I32(end);
+                    if ((flags & 0x02) != 0) Skip(end, 16);
+                }
+                else
+                {
+                    type = FString(end);
+                    if (type is not ("StrProperty" or "NameProperty" or "ArrayProperty"))
+                        throw new SelectionError("unsupported");
+                    if (type == "ArrayProperty" &&
+                        !(versions.Ver >= EUnrealEngineObjectUE4Version.ARRAY_PROPERTY_INNER_TAGS))
+                        throw new SelectionError("unsupported");
+                    size = I32(end);
+                    if (size < 0) throw new InvalidDataException();
+                    I32(end);
+                    if (type == "ArrayProperty")
+                    {
+                        if (FString(end) is not ("NameProperty" or "StrProperty"))
+                            throw new SelectionError("unsupported");
+                    }
+                    if (versions.Ver >= EUnrealEngineObjectUE4Version.PROPERTY_GUID_IN_PROPERTY_TAG)
+                    {
+                        Need(end, 1);
+                        var hasGuid = reader.ReadByte();
+                        if (hasGuid > 1) throw new InvalidDataException();
+                        if (hasGuid == 1) Skip(end, 16);
+                    }
+                    if (versions.Ver >= EUnrealEngineObjectUE5Version.PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION)
+                    {
+                        Need(end, 1);
+                        var extensions = reader.ReadByte();
+                        if ((extensions & ~0x03) != 0) throw new InvalidDataException();
+                        if ((extensions & 0x01) != 0) throw new SelectionError("unsupported");
+                        if ((extensions & 0x02) != 0)
+                        {
+                            Skip(end, 1);
+                            if (I32(end) is not (0 or 1)) throw new InvalidDataException();
+                        }
+                    }
+                }
+
+                Need(end, size);
+                var valueEnd = stream.Position + size;
+                if (type == "ArrayProperty")
+                {
+                    var count = I32(valueEnd);
+                    if (count is < 0 or > MaxCount) throw new InvalidDataException();
+                    for (var i = 0; i < count; i++) FString(valueEnd);
+                }
+                else
+                {
+                    FString(valueEnd);
+                }
+                if (stream.Position != valueEnd) throw new InvalidDataException();
+            }
+        }
+
+        if (data.Length < 8) throw new InvalidDataException();
+        if (U32(limit) != VerseLookupMagic) throw new InvalidDataException();
+        if (U32(limit) != 1) throw new SelectionError("unsupported");
+        var versePaths = I32(limit);
+        if (versePaths is < 0 or > MaxCount || versePaths > (limit - stream.Position) / 8)
+            throw new InvalidDataException();
+        for (var i = 0; i < versePaths; i++)
+        {
+            FString(limit);
+            FString(limit);
+        }
+        var gfps = I32(limit);
+        if (gfps is < 0 or > MaxCount || gfps > (limit - stream.Position) / 13)
+            throw new InvalidDataException();
+        for (var i = 0; i < gfps; i++)
+        {
+            FString(limit);
+            TaggedStruct(limit);
+        }
+        if (stream.Position != limit) throw new InvalidDataException();
+        return (versePaths, gfps);
     }
 
     // Validate the pinned FPipelineCacheFile layout before its count-driven allocations.
