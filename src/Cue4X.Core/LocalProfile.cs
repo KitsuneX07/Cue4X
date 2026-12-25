@@ -31,8 +31,13 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
 
     public static LocalProfile Read(string file)
     {
+        return Parse(file, File.ReadAllText(file));
+    }
+
+    public static LocalProfile Parse(string file, string json)
+    {
         var directory = Path.GetDirectoryName(file)!;
-        using var document = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions
         {
             AllowDuplicateProperties = false
         });

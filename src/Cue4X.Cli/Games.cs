@@ -1,7 +1,5 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
-using System.Security.Cryptography;
-using System.Text;
 using Cue4X.Core;
 
 namespace Cue4X.Cli;
@@ -17,17 +15,7 @@ internal static class Games
             Arity = ArgumentArity.ZeroOrOne,
             Description = "Literal, case-insensitive preset name substring. Omit to browse."
         };
-        var limit = new Option<int>("--limit")
-        {
-            HelpName = "count",
-            Description = "Rows per page, 1 to 100 (default 20).",
-            DefaultValueFactory = _ => 20
-        };
-        var cursor = new Option<string>("--cursor")
-        {
-            HelpName = "token",
-            Description = "Continue the same search with the previous page's next token."
-        };
+        var (limit, cursor) = Paging.Options();
         var search = new CliCommand("search",
             "Find parser presets by name. Use id for the profile's game setting. " +
             "The engine is the base version. Specialized presets include game-specific behavior.", Example,
@@ -56,38 +44,15 @@ internal static class Games
 
     private static int Search(string text, int limit, string? cursor)
     {
-        if (limit is < 1 or > 100)
-            return Output.Error(Exit.InvalidRequest, "invalid_argument", "--limit is out of range.",
-                "Choose a page size between 1 and 100.", "--limit");
-
-        var offset = 0;
-        if (cursor is not null)
-        {
-            var parts = cursor.Split('.');
-            if (parts.Length != 3 || !int.TryParse(parts[1], out offset) || offset <= 0 ||
-                cursor != Cursor(parts[0], text, offset))
-                return InvalidCursor();
-            if (parts[0] != PresetCatalog.Version)
-                return Output.Error(Exit.Conflict, "stale_cursor", "The preset catalog changed.",
-                    "Restart the search without --cursor.", "--cursor");
-        }
+        var paging = new Paging("games search", PresetCatalog.Version, text);
+        if (paging.Validate(limit, cursor, out var offset) is int error)
+            return error;
 
         var (items, hasMore) = PresetCatalog.Search(text, offset, limit);
         if (offset > 0 && items.Length == 0)
-            return InvalidCursor();
+            return Paging.InvalidCursor();
 
-        var next = hasMore ? Cursor(PresetCatalog.Version, text, offset + items.Length) : null;
+        var next = paging.Next(hasMore, offset + items.Length);
         return Output.Json(new { items, next });
-    }
-
-    private static int InvalidCursor() =>
-        Output.Error(Exit.InvalidRequest, "invalid_cursor", "Cursor does not match this search.",
-            "Repeat the original query or omit --cursor.", "--cursor");
-
-    private static string Cursor(string version, string text, int offset)
-    {
-        var key = $"games search:{version}:{offset}:{text}";
-        var digest = SHA256.HashData(Encoding.UTF8.GetBytes(key));
-        return $"{version}.{offset}.{Convert.ToHexString(digest.AsSpan(0, 16))}";
     }
 }

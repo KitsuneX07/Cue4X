@@ -2,7 +2,7 @@
 
 Cue4X is a C# CLI and companion skill for AI agents exploring Unreal Engine game data. The goal is to let an agent find a package, inspect its objects and references, and preview or export selected assets without opening a desktop application.
 
-**Current status.** The CLI supports command discovery and offline parser preset search. Game profiles, asset operations and the companion skill are planned.
+**Current status.** The CLI supports command discovery, offline parser preset search and saved local profiles. Asset operations and the companion skill are planned.
 
 ## Scope
 
@@ -45,6 +45,15 @@ Save this as `demo.json` beside a readable directory named `Paks`.
 
 ```sh
 dotnet run --no-build --project src/Cue4X.Cli -- profile check ./demo.json
+```
+
+To reuse the settings from another directory, run these commands with a valid demo.json and accessible inputs.
+
+```sh
+cue4x profile create demo --from ./demo.json
+cue4x profile list
+cue4x profile check demo
+cue4x profile update demo --from ./demo.json
 ```
 
 Paths inside the profile resolve from its directory. The offline check reads only the configured inputs and never mounts archives. A successful result reports the preset and availability of each input. Omitted optional inputs return null. Invalid settings exit with 2. Missing or unreadable inputs and malformed mapping or key files exit with 5 and a diagnostic on stderr.
