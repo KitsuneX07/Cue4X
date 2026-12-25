@@ -1,3 +1,4 @@
+using CUE4Parse.UE4.Assets.Exports.Component.SplineMesh;
 using CUE4Parse.UE4.Assets.Exports.Actor;
 using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
 using CUE4Parse.UE4.Assets.Exports.SkeletalMesh;
@@ -44,15 +45,51 @@ internal static class MeshExport
         }
     }
 
+    private static void CorrectSplineDirections(UStaticMesh mesh, USplineMeshComponent spline, StaticMeshDto dto)
+    {
+        if (spline.GetLoadedStaticMesh()?.GetPathName() != mesh.GetPathName() ||
+            !Enum.IsDefined(spline.ForwardAxis) || dto.LODs.Count == 0 || dto.LODs.Any(l => l.IsNanite))
+            throw new SelectionError("unsupported");
+
+        // The pinned converter bends positions only. Read the original axial coordinate
+        // before rotating each split vertex's own tangent frame into the same slice.
+        foreach (var level in dto.LODs)
+        {
+            var positions = mesh.RenderData!.LODs[level.SourceLodIndex].PositionVertexBuffer.Verts;
+            if (positions.Length != level.Vertices.Length || positions.Length == 0)
+                throw new SelectionError("decode_failed");
+            for (var i = 0; i < positions.Length; i++)
+            {
+                var distance = USplineMeshComponent.GetAxisValueRef(ref positions[i], spline.ForwardAxis);
+                var slice = spline.CalcSliceTransform(distance);
+                var scale = slice.Scale3D;
+                if (!slice.IsRotationNormalized || !(scale.X > 0 && scale.Y > 0 && scale.Z > 0) ||
+                    !float.IsFinite(scale.X + scale.Y + scale.Z))
+                    throw new SelectionError("unsupported");
+                var vertex = level.Vertices[i];
+                var normal = new FVector(vertex.Normal.X, vertex.Normal.Y, vertex.Normal.Z);
+                var tangent = new FVector(vertex.Tangent.X, vertex.Tangent.Y, vertex.Tangent.Z);
+                normal = slice.Rotation.RotateVector(normal / scale).GetSafeNormal();
+                tangent = slice.TransformVector(tangent).GetSafeNormal();
+                if (vertex.Position.ContainsNaN() || normal.ContainsNaN() || tangent.ContainsNaN() ||
+                    normal.IsNearlyZero() || tangent.IsNearlyZero())
+                    throw new SelectionError("decode_failed");
+                level.Vertices[i] = new MeshVertex(vertex.Position, new FVector4(normal, vertex.Normal.W),
+                    new FVector4(tangent, vertex.Tangent.W), vertex.Uv);
+            }
+        }
+    }
+
     internal static byte[] SceneMesh(UObject mesh, ETexturePlatform platform, string source,
         MaterialExport? materials, List<RawExport.Output> outputs, List<MemberReceipt> shared,
-        string scene, FPackageIndex?[]? overrides)
+        string scene, FPackageIndex?[]? overrides, USplineMeshComponent? spline = null)
     {
         var options = new ExportOptions(meshQuality: EMeshQuality.Highest, texturePlatform: platform,
             exportMaterials: false, exportMorphTargets: false, socketFormat: ESocketFormat.None);
         using var dto = mesh is ALandscapeProxy terrain
             ? new LandscapeMeshDto(terrain, options)
-            : new StaticMeshDto((UStaticMesh)mesh, options);
+            : new StaticMeshDto((UStaticMesh)mesh, options, spline);
+        if (spline != null) CorrectSplineDirections((UStaticMesh)mesh, spline, dto);
         if (dto.LODs.Count != 1 || dto.LODs[0].IsNanite) throw new SelectionError("unsupported");
         if (dto.LODs[0].Vertices.Length == 0 || dto.LODs[0].Indices.Length == 0) throw new SelectionError("decode_failed");
         var bindings = mesh is UStaticMesh && materials != null
@@ -147,6 +184,15 @@ internal static class MeshExport
                 arrays.GetAttributeValue<int>("Parent", "Transform"));
             return Export(geometry, writer => writer.BuildStaticMesh(obj.Name, obj.GetPathName(), options, geometry));
         }
+        if (obj is USplineMeshComponent spline)
+        {
+            if (format == "psk" || mode != ENaniteMeshFormat.NoNanite || options.ExportSockets)
+                throw new SelectionError("unsupported");
+            var source = spline.GetLoadedStaticMesh() ?? throw new SelectionError("not_found");
+            using var curved = new StaticMeshDto(source, options, spline);
+            CorrectSplineDirections(source, spline, curved);
+            return Export(curved, writer => writer.BuildStaticMesh(obj.Name, obj.GetPathName(), options, curved, bindings));
+        }
         if (obj is UStaticMesh { ExportType: "StaticMesh" } mesh)
         {
             if (options.ExportSockets && format == "uemodel") throw new SelectionError("unsupported");
@@ -205,7 +251,7 @@ internal static class MeshExport
             if (materials != null)
             {
                 var indices = selected.SelectMany(level => level.Sections).Select(section => section.MaterialIndex);
-                bindings = materials.Bind(id, dto.Materials, indices, outputs, shared);
+                bindings = materials.Bind(id, dto.Materials, indices, outputs, shared, overrides: (obj as USplineMeshComponent)?.OverrideMaterials);
             }
             var result = RawExport.Publish(id, outputs.ToArray(), directory, root, overwrite, token);
             if (!result.Written || materials == null) return result;

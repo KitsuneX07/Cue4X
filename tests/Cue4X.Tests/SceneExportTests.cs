@@ -8,6 +8,76 @@ public sealed class SceneExportTests(CliHost host) : CliTestBase(host)
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task ExportSpline(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+        async Task<string> ObjectId(string name, int slot = 0)
+        {
+            var package = (await Check(0, null, "search", name))[0].GetProperty("id").GetString()!;
+            return (await Check(0, null, "inspect", package))[slot].GetProperty("id").GetString()!;
+        }
+
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            void Mount(string file) => File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "meshes", file),
+                Path.Combine(root.FullName, file));
+            Mount("Bend.pak");
+            var component = await ObjectId("Bend", 3);
+            string[] options = ["--format", "usda", "--output", "curves"];
+            await Check(3, "not_found", ["export", component, ..options]);
+            Mount("Tile.pak");
+            component = await ObjectId("Bend", 3);
+            var result = (await Check(0, null, ["export", component, ..options]))[0];
+            var data = File.ReadAllText(result.GetProperty("path").GetString()!);
+            Assert.Contains("(100, -0, 100)", data);
+            Assert.Contains("faceVertexIndices = [0, 1, 2]", data);
+            Assert.Contains("Section_0", data);
+            static float[] EndDirection(string data, string attribute) =>
+                data.Split(attribute + " = [")[1].Split('(')[2].Split(')')[0].Split(',')
+                    .Select(value => float.Parse(value, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            var tangent = EndDirection(data, "primvars:tangents");
+            var normal = EndDirection(data, "normals");
+            Assert.InRange(tangent[0], 0.69f, 0.72f);
+            Assert.InRange(tangent[2], 0.69f, 0.72f);
+            Assert.InRange(normal[0], -0.72f, -0.69f);
+            Assert.InRange(normal[2], 0.69f, 0.72f);
+            await Check(2, "invalid_argument", ["export", component, ..options, "--nanite", "only"]);
+            var levels = (await Check(0, null, ["export", component, ..options, "--lod", "all"]))[0]
+                .GetProperty("artifacts");
+            Assert.Equal(2, levels.GetArrayLength());
+            Assert.Contains("(50, -0, 37.5)", File.ReadAllText(levels[1].GetProperty("path").GetString()!));
+            var world = await ObjectId("Bend");
+            var scene = (await Check(0, null, ["export", world, ..options]))[0].GetProperty("artifacts");
+            Assert.Equal(3, scene.GetArrayLength());
+            string Read(int i) => File.ReadAllText(scene[i].GetProperty("path").GetString()!);
+            Assert.Contains("(30, -20, 0)", Read(0));
+            Assert.Contains("(50, -20, 0)", Read(0));
+            Assert.Contains("(100, -0, 100)", Read(1));
+            Assert.Contains("(50, -0, 37.5)", Read(2));
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task ExportScene(bool independent)
     {
         var directory = Directory.CreateTempSubdirectory();
