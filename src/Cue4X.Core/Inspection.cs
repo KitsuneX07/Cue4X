@@ -14,7 +14,12 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
 {
     public static Inspection Open(GameMount mount, ResourceIndex index, ResourceId id)
     {
-        if (!id.IsPackage) return Standalone.Open(index.Resolve(id.ToString()).File);
+        if (!id.IsPackage)
+        {
+            var file = index.Resolve(id.ToString()).File;
+            if (file.Extension.ToLowerInvariant() is "bnk" or "pck") return new WwiseBank(file).Page();
+            return Standalone.Open(file);
+        }
         IPackage? loaded = null;
         var target = id.Slot.HasValue
             ? index.ResolveObject(id.ToString(), file => (loaded = mount.Provider.LoadPackage(file)).ExportMapLength)

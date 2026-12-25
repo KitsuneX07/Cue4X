@@ -5,22 +5,43 @@ namespace Cue4X.Core;
 
 internal static class EmbeddedExport
 {
-    private sealed record Member(string Owner, int Index, string Path, Func<byte[]> Read);
+    private sealed record Member(string Owner, int Index, string Path, Func<byte[]> Read, WwiseBank.Entry? Media = null);
 
     internal static Artifact[] Write(GameMount mount, ResourceIndex index, string[] ids, string directory,
-        string root, bool overwrite, HashSet<string> paths, CancellationToken token)
+        string root, bool overwrite, HashSet<string> paths, CancellationToken token, bool mediaBank = false)
     {
         var plans = new List<(string Id, List<Member> Files, string? Error)>();
         foreach (var id in ids)
         {
             var resource = ResourceId.Parse(id);
-            if (!resource.IsPackage) throw new SelectionError("invalid_argument");
+            if (resource.IsPackage == mediaBank) throw new SelectionError("invalid_argument");
             var selection = index.Resolve(id);
 
             var files = new List<Member>();
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
+                if (mediaBank)
+                {
+                    if (selection.File.Extension.ToLowerInvariant() is not ("bnk" or "pck"))
+                        throw new SelectionError("unsupported");
+                    var bank = new WwiseBank(selection.File);
+                    var total = 0L;
+                    for (var i = 0; i < bank.Entries.Count; i++)
+                    {
+                        var entry = bank.Entries[i];
+                        if (entry.Bytes == 0) continue;
+                        total += entry.Bytes;
+                        if (total > 64 * 1024 * 1024) throw new SelectionError("unsupported");
+                        var name = $"{selection.File.Name}.{i}.{entry.Id}.wem";
+                        Validate(name);
+                        var path = Path.Combine(directory, name);
+                        if (!paths.Add(path) || AssetExport.Linked(path)) throw new SelectionError("invalid_argument");
+                        files.Add(new(id, i, path, () => bank.Read(entry), entry));
+                    }
+                    plans.Add((id, files, files.Count == 0 ? "unsupported" : null));
+                    continue;
+                }
                 var package = mount.Provider.LoadPackage(selection.File);
                 if (selection.Slot >= package.ExportMapLength) throw new SelectionError("not_found");
                 var start = selection.Slot ?? 0;
@@ -105,7 +126,9 @@ internal static class EmbeddedExport
                     {
                         throw new SelectionError("output_exists");
                     }
-                    receipts.Add(new(file == files[0] ? "primary" : "embedded", file.Path, data.LongLength, file.Owner, file.Index));
+                    var role = file == files[0] ? "primary" : mediaBank ? "media" : "embedded";
+                    receipts.Add(new(role, file.Path, data.LongLength, file.Owner, file.Index,
+                        MediaId: file.Media?.Id, Source: file.Media?.Source, Offset: file.Media?.Offset, Folder: file.Media?.Folder));
                 }
                 var primary = receipts[^1];
                 return new(id, true, primary.Path, primary.Bytes, Artifacts: [primary, .. receipts.SkipLast(1)]);

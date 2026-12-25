@@ -12,7 +12,8 @@ using CUE4Parse_Conversion.Textures;
 
 namespace Cue4X.Core;
 
-public sealed record MemberReceipt(string Role, string Path, long Bytes, string? Owner = null, int? Index = null, int? Mip = null, int? Slice = null);
+public sealed record MemberReceipt(string Role, string Path, long Bytes, string? Owner = null, int? Index = null, int? Mip = null, int? Slice = null,
+    string? MediaId = null, string? Source = null, int? Offset = null, uint? Folder = null);
 public sealed record Artifact(string Id, bool Written, string? Path = null, long? Bytes = null, string? Code = null, MemberReceipt[]? Artifacts = null);
 
 public static class AssetExport
@@ -22,6 +23,7 @@ public static class AssetExport
     {
         var textureFormat = format switch
         {
+            "media" => (ETextureFormat?)null,
             "png" or "gif" => ETextureFormat.Png,
             "jpeg" => ETextureFormat.Jpeg,
             "webp" => ETextureFormat.Webp,
@@ -52,6 +54,8 @@ public static class AssetExport
         if (format is "material" or "material-png")
             return new MaterialExport(mount, index, profile, directory, overwrite, paths, token, format == "material-png")
                 .Write(ids);
+        if (format == "media")
+            return EmbeddedExport.Write(mount, index, ids, directory, profile.Root, overwrite, paths, token, true);
         if (format == "embedded")
             return EmbeddedExport.Write(mount, index, ids, directory, profile.Root, overwrite, paths, token);
         if (format == "raw")
