@@ -45,7 +45,7 @@ public static class TexturePreview
             {
                 var info = Image.Identify(png);
                 items.Add(new(1, ids[i], info.Width, info.Height));
-                return new(false, items.ToArray(), Store(cache, profile.Root, png), info.Width, info.Height, png.LongLength);
+                return new(false, items.ToArray(), PreviewCache.Store(cache, profile.Root, png, ".png"), info.Width, info.Height, png.LongLength);
             }
             using var image = Image.Load<Rgba32>(png);
             items.Add(new(i + 1, ids[i], image.Width, image.Height));
@@ -64,7 +64,7 @@ public static class TexturePreview
             using var stream = new MemoryStream();
             image.SaveAsPng(stream);
             var bytes = stream.ToArray();
-            var path = Store(cache, profile.Root, bytes);
+            var path = PreviewCache.Store(cache, profile.Root, bytes, ".png");
             return new(items.Any(item => item.Code != null), items.ToArray(), path, image.Width, image.Height, bytes.LongLength);
         }
     }
@@ -81,32 +81,5 @@ public static class TexturePreview
                         sheet[x + column, y + row] = new Rgba32(255, 255, 255);
             x += 16;
         }
-    }
-
-    internal static string Store(string cache, string root, byte[] png)
-    {
-        AssetExport.CheckDirectory(cache, root);
-        Directory.CreateDirectory(cache);
-        AssetExport.CheckDirectory(cache, root);
-        using var gate = new Mutex(false, "Cue4X.Preview." + Convert.ToHexString(
-            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(cache.ToUpperInvariant()))));
-        try { gate.WaitOne(); }
-        catch (AbandonedMutexException) { }
-        try
-        {
-            long remaining = 256L * 1024 * 1024 - png.Length;
-            var cutoff = DateTime.UtcNow.AddDays(-1);
-            foreach (var file in new DirectoryInfo(cache).EnumerateFiles("preview-*.png").OrderByDescending(f => f.LastWriteTimeUtc))
-            {
-                if (file.Attributes.HasFlag(FileAttributes.ReparsePoint) || file.Name.Length != 44 ||
-                    !Guid.TryParseExact(file.Name.AsSpan(8, 32), "N", out _)) continue;
-                if (file.LastWriteTimeUtc < cutoff || file.Length > remaining) file.Delete();
-                else remaining -= file.Length;
-            }
-            var path = Path.Combine(cache, $"preview-{Guid.NewGuid():N}.png");
-            AssetExport.Publish(cache, path, png, false);
-            return path;
-        }
-        finally { gate.ReleaseMutex(); }
     }
 }

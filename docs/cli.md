@@ -84,6 +84,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `inspect <package-id>` | List export slots in ascending order with name and type when known. Prefer export metadata. Keep unknown types explicit as `null`. |
 | `inspect <object-id> [--at selector]` | Decode the selected object as needed. List one level of properties or elements, or return a selected scalar. Do not follow references automatically. |
 | `refs <package-id>` | Find incoming package imports recorded in mounted IoStore headers. Always return `scope:"iostore-imports"` and coverage counts. |
+| `preview <audio-id> [--duration-ms N]` | Write the first 1–30000 ms of one track as PCM16 WAV (default 5000 ms). |
 | `preview <object-id>... [--size N]` | One Texture2D at first available mip or fit within N pixels without enlargement (64–512). For 2–16 IDs, render a numbered row-major sheet (default 256 per cell). |
 | `export <id>... --format png\|audio\|wav --output DIR [--overwrite]` | Write one artifact per ID in input order (1–20). PNG accepts Texture2D object IDs. Audio accepts SoundWave object IDs and standalone track file IDs. |
 
@@ -183,6 +184,20 @@ cue4x export $sheet.items[1].id --format png --output ./out
 Choose a package with two textures. Each item reports number, id and original width and height or a failure code. The page reports PNG width, height, bytes and path. Limit each first available mip to 16,777,216 pixels and 8192 per side. The previews directory beside profiles holds up to 256 MiB.
 
 Validate all IDs before publishing. Malformed, stale or missing selections fail the request. Preserve one-based numbers even on decode failures (empty cells). Mixed results return partial (6). Total failure emits diagnostics only. Read the absolute PNG path promptly. Each call creates a fresh per-user cache entry, eligible for removal after one day or under quota pressure. Pass the chosen item's original id to export.
+
+### Audio preview
+
+With a profile selected, use a standalone file ID from search or a SoundWave object ID from inspect.
+
+```powershell
+$track = (cue4x search Impulse --kind file | ConvertFrom-Json).items[0].id
+cue4x preview $track --duration-ms 25
+$package = (cue4x search Pulse | ConvertFrom-Json).items[0].id
+$sound = (cue4x inspect $package | ConvertFrom-Json).items[0].id
+cue4x preview $sound
+```
+
+The Audio.pak fixture yields 200 and 800 frames respectively. Preview accepts one non-streaming single-format SoundWave or standalone WAV/Ogg file with PCM16 WAV or Ogg Vorbis payload, up to 64 MiB. Omit `--size`. The default is 5000 milliseconds, maximum 30000. Round down to complete frames at the source rate, rejecting a limit below one frame. Short tracks end without padding. Read the top-level `id`, `sampleRateHz`, `channels`, clip `frames`, actual `durationMs`, `bytes` and absolute `path`. Each request writes a fresh PCM16 WAV under the shared PNG preview quota and expiry policy. The CLI never starts playback. Use export for a durable copy.
 
 ### Export and retries
 

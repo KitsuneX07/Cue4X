@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Cue4X.Core;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using Xunit;
@@ -7,6 +8,110 @@ namespace Cue4X.Tests;
 
 public partial class CliTests
 {
+    [Fact]
+    public void PreviewRoundsDownToWholeStereoFrames()
+    {
+        var pak = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Audio.pak"));
+        var source = pak.AsSpan(pak.AsSpan().IndexOf("RIFF"u8), 1644).ToArray();
+        BitConverter.GetBytes((short)2).CopyTo(source, 22);
+        BitConverter.GetBytes(11025).CopyTo(source, 24);
+        BitConverter.GetBytes(44100).CopyTo(source, 28);
+        BitConverter.GetBytes((short)4).CopyTo(source, 32);
+        for (short i = 0; i < 800; i++)
+            BitConverter.GetBytes(i).CopyTo(source, 44 + i * 2);
+
+        var clip = AudioExport.Convert(source, "wav", 1);
+        Assert.Equal(44 + 11 * 4, clip.Length);
+        Assert.Equal(source[20..36], clip[20..36]);
+        Assert.Equal(source[44..88], clip[44..]);
+    }
+
+    [Fact]
+    public async Task PreviewExplainsAudioLimits()
+    {
+        Assert.Contains("--duration-ms", await Success("help", "preview"));
+        var schema = JsonLine(await Success("schema", "preview"));
+        Assert.Contains("durationMs", schema.GetProperty("result").GetRawText());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PreviewSingleTrack(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6 && args[0] == "preview") return JsonLine(result.Stdout);
+            if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+        async Task<string> Track(string name) =>
+            (await Check(0, null, "search", name, "--kind", "file"))[0].GetProperty("id").GetString()!;
+
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Audio.pak"), Path.Combine(root.FullName, "Audio.pak"));
+            var package = (await Check(0, null, "search", "Pulse"))[0].GetProperty("id").GetString()!;
+            var sound = (await Check(0, null, "inspect", package))[0].GetProperty("id").GetString()!;
+            var click = await Track("Click");
+            var ogg = await Track("Impulse");
+            await Check(2, "invalid_argument", "preview", click, "--duration-ms", "0");
+            await Check(2, "invalid_argument", "preview", sound, "--duration-ms", "30001");
+            await Check(2, "invalid_argument", "preview", sound, "--size", "128", "--duration-ms", "10");
+            await Check(2, "invalid_argument", "preview", click, ogg);
+            await Check(4, "stale_id", "preview", click[..5] + new string('0', 64) + click[69..]);
+            await Check(5, "decode_failed", "preview", await Track("Broken"));
+            await Check(5, "unsupported", "preview", await Track("Unsupported"));
+            var full = await Check(0, null, "preview", sound);
+            var shortOgg = await Check(0, null, "preview", ogg, "--duration-ms", "30000");
+            Assert.Equal(800, shortOgg.GetProperty("frames").GetInt32());
+            Assert.Equal(100, full.GetProperty("durationMs").GetDouble());
+            var path = full.GetProperty("path").GetString()!;
+            Assert.Equal(1644, new FileInfo(path).Length);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-2));
+            var keep = Path.Combine(Path.GetDirectoryName(path)!, "user.wav");
+            File.Copy(path, keep);
+            File.SetLastWriteTimeUtc(keep, DateTime.UtcNow.AddDays(-2));
+            foreach (var id in new[] { click, ogg, sound })
+            {
+                var clip = await Check(0, null, "preview", id, "--duration-ms", "25");
+                Assert.Equal(id, clip.GetProperty("id").GetString());
+                Assert.Equal(25, clip.GetProperty("durationMs").GetDouble());
+                Assert.Equal(200, clip.GetProperty("frames").GetInt32());
+                Assert.Equal(8000, clip.GetProperty("sampleRateHz").GetInt32());
+                Assert.Equal(1, clip.GetProperty("channels").GetInt32());
+                var bytes = File.ReadAllBytes(clip.GetProperty("path").GetString()!);
+                Assert.Equal(444, bytes.Length);
+                Assert.True(bytes.AsSpan().StartsWith("RIFF"u8));
+                Assert.True(bytes.AsSpan(8, 8).SequenceEqual("WAVEfmt "u8));
+                Assert.Equal(436, BitConverter.ToInt32(bytes, 4));
+                Assert.Equal(1, BitConverter.ToInt16(bytes, 20));
+                Assert.Equal(1, BitConverter.ToInt16(bytes, 22));
+                Assert.Equal(8000, BitConverter.ToInt32(bytes, 24));
+                Assert.Equal(16, BitConverter.ToInt16(bytes, 34));
+                Assert.Equal(400, BitConverter.ToInt32(bytes, 40));
+                Assert.True(BitConverter.ToInt16(bytes, 44) > 1000);
+            }
+            Assert.False(File.Exists(path));
+            Assert.True(File.Exists(keep));
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
