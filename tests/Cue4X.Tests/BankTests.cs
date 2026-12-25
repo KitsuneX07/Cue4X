@@ -8,18 +8,22 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
     [Fact]
     public async Task BankDiscovery()
     {
-        var schema = JsonLine(await Success("schema", "export"));
+        var exportSchema = await Success("schema", "export");
+        var schema = JsonLine(exportSchema);
         Assert.Contains("media", schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
         Assert.Contains("mediaId", schema.ToString());
-        Assert.Contains("PCM16", await Success("help", "export"));
-        Assert.Contains("fsb/pcm16", await Success("schema", "export"));
-        Assert.Contains("awb/adx", await Success("schema", "export"));
-        Assert.Contains("awb", await Success("help", "inspect"));
-        Assert.Contains("fsb", await Success("help", "inspect"));
-        Assert.Contains("channels", await Success("schema", "inspect"));
-        Assert.Contains("BNK", await Success("help", "export"));
-        Assert.Contains("bnk", await Success("help", "inspect"));
-        Assert.Contains("bank row", await Success("schema", "inspect"));
+        Assert.Contains("fsb/pcm16", exportSchema);
+        Assert.Contains("awb/adx", exportSchema);
+        var exportHelp = await Success("help", "export");
+        Assert.Contains("PCM16", exportHelp);
+        Assert.Contains("BNK", exportHelp);
+        var inspectHelp = await Success("help", "inspect");
+        Assert.Contains("awb", inspectHelp);
+        Assert.Contains("fsb", inspectHelp);
+        Assert.Contains("bnk", inspectHelp);
+        var inspectSchema = await Success("schema", "inspect");
+        Assert.Contains("channels", inspectSchema);
+        Assert.Contains("bank row", inspectSchema);
     }
 
     [Theory]
@@ -41,10 +45,6 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
             Assert.Empty(result.Stdout);
             return default;
-        }
-        async Task<string> Track(string name)
-        {
-            return (await Check(0, null, "search", name, "--kind", "file"))[0].GetProperty("id").GetString()!;
         }
         try
         {
@@ -166,11 +166,16 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             var unknown = other.ToArray();
             unknown[19] = 1;
             Save("Unknown.awb", [.. waves[..112], .. unknown]);
-            var toolbox = await Track("Toolbox.bnk");
-            var streams = await Track("Streams.pck");
-            var broken = await Track("Damaged.bnk");
-            var missing = await Track("Missing.pck");
-            var packaged = await Track("Nested.pck");
+            var files = await Check(0, null, "search", ".", "--kind", "file", "--limit", "100");
+            string Track(string name) => files.EnumerateArray()
+                .Single(file => Path.GetFileName(file.GetProperty("path").GetString()) == name)
+                .GetProperty("id").GetString()!;
+
+            var toolbox = Track("Toolbox.bnk");
+            var streams = Track("Streams.pck");
+            var broken = Track("Damaged.bnk");
+            var missing = Track("Missing.pck");
+            var packaged = Track("Nested.pck");
             var page = await Run(["inspect", toolbox, "--limit", "1", .. independent ? new[] { "--no-daemon" } : Array.Empty<string>()],
                 directory.FullName, config, profile);
             Assert.Empty(page.Stderr);
@@ -192,15 +197,15 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             await Check(5, "decode_failed", ["export", missing, .. options]);
             await Check(4, "stale_id", ["export", toolbox[..5] + new string('0', 64) + toolbox[69..], .. options]);
             Assert.False(Directory.Exists(output));
-            var single = await Track("Pulse.fsb");
-            var duo = await Track("Pair.bank");
+            var single = Track("Pulse.fsb");
+            var duo = Track("Pair.bank");
             rows = await Check(0, null, "inspect", single);
             Assert.Single(rows.EnumerateArray());
             Assert.Equal(48000, rows[0].GetProperty("value").GetProperty("rate").GetInt32());
             var original = await Check(0, null, "export", duo, "--format", "raw", "--output", "whole");
             Assert.Equal(File.ReadAllBytes(Path.Combine(root.FullName, "Pair.bank")),
                 File.ReadAllBytes(original[0].GetProperty("path").GetString()!));
-            var voices = await Track("Voices.awb");
+            var voices = Track("Voices.awb");
             rows = await Check(0, null, "inspect", voices);
             Assert.Equal(2, rows.GetArrayLength());
             var tracks = (await Check(0, null, "export", voices, "--format", "media", "--output", "tracks"))[0].GetProperty("artifacts");
@@ -217,7 +222,7 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             }
             foreach (var name in new[] { "Memory.acb", "Voices.acb" })
             {
-                var sheet = await Track(name);
+                var sheet = Track(name);
                 var start = name == "Memory.acb" ? embedded.Length - waves.Length : 0;
                 var raw = await Check(0, null, "export", sheet, "--format", "raw", "--output", "whole");
                 Assert.Equal(start == 0 ? streamed : embedded, File.ReadAllBytes(raw[0].GetProperty("path").GetString()!));
@@ -238,15 +243,15 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
                     Assert.Equal(i == 0 ? adx : other, File.ReadAllBytes(exports[i].GetProperty("path").GetString()!));
                 }
             }
-            var duplicateId = await Track("Duplicate.acb");
+            var duplicateId = Track("Duplicate.acb");
             await Check(4, "ambiguous_source", "inspect", duplicateId);
             await Check(4, "ambiguous_source", "export", duplicateId, "--format", "media", "--output", "failed");
-            var absent = await Track("Absent.acb");
+            var absent = Track("Absent.acb");
             await Check(3, "not_found", "inspect", absent);
             await Check(3, "not_found", "export", absent, "--format", "media", "--output", "failed");
             foreach (var name in new[] { "Mismatch.acb", "Mixed.acb", "Short.acb", "Range.acb", "Empty.acb", "Cut.awb", "Invalid.awb", "Zero.awb", "Unknown.awb" })
             {
-                var id = await Track(name);
+                var id = Track(name);
                 var code = name is "Empty.acb" or "Zero.awb" or "Unknown.awb" ? "unsupported" : "decode_failed";
                 await Check(5, code, "inspect", id);
                 await Check(5, code, "export", id, "--format", "media", "--output", "failed");
@@ -271,7 +276,7 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             Assert.Equal(3, Directory.GetFiles(output).Length);
             foreach (var name in new[] { "Empty.bank", "Short.bank", "Range.bank", "Codec.fsb", "Overlap.fsb" })
             {
-                var id = await Track(name);
+                var id = Track(name);
                 var code = name is "Empty.bank" or "Codec.fsb" ? "unsupported" : "decode_failed";
                 await Check(5, code, "inspect", id);
                 await Check(5, code, "export", id, "--format", "media", "--output", "failed");
