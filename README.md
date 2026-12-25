@@ -58,6 +58,8 @@ dotnet build
 dotnet test --no-build
 ```
 
+In a new linked Windows worktree, you can replace the first command with `.\init-submodules.ps1` if the main worktree already has the submodules. Git still contacts the upstream repositories but copies cached objects into independent repositories with `--reference --dissociate`. Missing caches use the standard Git update.
+
 Tests check native library loading and run the CLI in separate processes to verify output, diagnostics and exit codes.
 
 ### Local packaging check
