@@ -118,3 +118,6 @@ without shader code: Compute24 (format 24), Graphics28 (format 28, shared GUID),
 EmptyCache (format 28, no entries), RayTrace28, Old19 and Future29. Shader.upipelinecache
 carries shader type-hash bytes under the target extension as a malformed counterexample.
 No entry contains executable code.
+
+`documents/Metadata.pak` contains synthetic standalone metadata documents.
+`GameFeatureVersePaths.bin` uses UE5.8/UE6.0 complete type-name tagged properties with two Verse paths (including UTF-16 strings) and `LegacyGameFeatureVersePaths.bin` uses UE4.27 tagged properties. `Dictionary.udic` holds a 40-byte FDictionaryHeader and placeholder payload bytes that are never decompressed or emitted; `ZeroPayload.udic` and malformed variants cover bounds, magic and version checks. Other entries cover empty, bad-magic, wrong-version, truncated, trailing, duplicate, unsupported-property and non-target inputs. No entry executes content or loads an Oodle library.
