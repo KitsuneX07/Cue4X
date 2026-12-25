@@ -35,5 +35,8 @@ Unless the user requests a review or a stopping point, the lead agent is authori
 
 ## Verification
 
+- Choose the cheapest check that proves the change. During development, prefer a `dotnet test --filter` for the affected method or behavior, such as `dotnet test tests/Cue4X.Tests --filter "FullyQualifiedName~VersionIsPlainText"`. For a shared component, extend to its affected consumers; for documentation or configuration changes, choose checks by risk.
+- Rerun checks only when a later change can affect their result. Do not repeat the full suite only for a rebase or a merge of unrelated `main` changes. The lead coordinates one full suite run for justified cross-cutting changes, integration, or release, while keeping required repository checks.
+- Never use `--no-build` on existing build output to verify changed source.
 - For each changed command, check stdout, stderr, and the exit code on both success and failure.
-- When a CLI workflow changes, update the affected skill examples and run them against the CLI.
+- When a CLI workflow changes, update the affected skill examples and run them against the CLI; covered automated evidence may satisfy this without repetition.
