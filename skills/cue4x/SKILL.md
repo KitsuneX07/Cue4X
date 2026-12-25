@@ -27,6 +27,7 @@ Inspect a matching package ID to distinguish exports by type, name and slot, inc
 
 ## Choose and export
 
+- For a legacy package ID from search, run `cue4x export "$package" --format metadata --output ./meta`. Read the receipt path for the summary and ordered imports and exports. Match negative indices to imports and positive indices to exports. Use the export ID for properties. IoStore returns `unsupported`.
 - For full properties, run `cue4x search Shield` and `cue4x inspect "$package"` with a returned package ID. Run `cue4x export "$package" "$object" --format json --output ./out` with that ID and a chosen export ID, or pass just the selection you need. Parse the files at the receipt paths. Match objects by ID and slot, keep duplicate properties in order and read table rows or entries under `table`. Follow references separately.
 
 - To preserve mounted bytes, search for a package or standalone file. For example, run `cue4x search Set` and `cue4x search LICENSE --kind file`, then `cue4x export "$package" "$file" --format raw --output ./out` with the returned IDs. Verify all available companions in `artifacts`, primary first. On failure check for published companions and retry the failed group in a fresh directory.
