@@ -11,6 +11,10 @@ public partial class CliTests
         var schema = JsonLine(await Success("schema", "export"));
         Assert.Contains("media", schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
         Assert.Contains("mediaId", schema.ToString());
+        Assert.Contains("PCM16", await Success("help", "export"));
+        Assert.Contains("fsb/pcm16", await Success("schema", "export"));
+        Assert.Contains("fsb", await Success("help", "inspect"));
+        Assert.Contains("channels", await Success("schema", "inspect"));
         Assert.Contains("BNK", await Success("help", "export"));
         Assert.Contains("bnk", await Success("help", "inspect"));
         Assert.Contains("bank row", await Success("schema", "inspect"));
@@ -71,6 +75,32 @@ public partial class CliTests
             File.WriteAllBytes(Path.Combine(root.FullName, "Toolbox.bnk"), bank);
             File.WriteAllBytes(Path.Combine(root.FullName, "Streams.pck"), pack);
             File.WriteAllBytes(Path.Combine(root.FullName, "Damaged.bnk"), bank[..50]);
+            // FSB5 v1, PCM16 mono at 48 kHz. Two equal names, offsets 0 and 32.
+            byte[] pulse = [0, 0, 0, 64, 0, 0, 0, 192];
+            byte[] solo = [
+                .. "FSB5"u8, 1,0,0,0, 1,0,0,0, 8,0,0,0, 0,0,0,0, 8,0,0,0, 2,0,0,0,
+                .. new byte[32], 18,0,0,0,16,0,0,0, .. pulse
+            ];
+            byte[] pair = [
+                .. "FSB5"u8, 1,0,0,0, 2,0,0,0, 16,0,0,0, 12,0,0,0, 36,0,0,0, 2,0,0,0,
+                .. new byte[32], 18,0,0,0,16,0,0,0, 146,0,0,0,8,0,0,0,
+                8,0,0,0,10,0,0,0, .. "a\0a\0"u8, .. pulse, .. new byte[24], 1,0,255,255
+            ];
+            byte[] studio = [
+                .. "RIFF"u8, 156,0,0,0, .. "FEV SNDH"u8, 12,0,0,0, 2,0,8,0,
+                40,0,0,0, 124,0,0,0, .. "SND "u8, 124,0,0,0, .. pair
+            ];
+            void Save(string name, byte[] content) => File.WriteAllBytes(Path.Combine(root.FullName, name), content);
+            Save("Pulse.fsb", solo);
+            Save("Pair.bank", studio);
+            Save("Empty.bank", "RIFF\u0004\0\0\0FEV "u8.ToArray());
+            Save("Short.bank", studio[..^1]);
+            studio[24] = 41;
+            Save("Range.bank", studio);
+            solo[24] = 15;
+            Save("Codec.fsb", solo);
+            pair[68] = 18;
+            Save("Overlap.fsb", pair);
             var toolbox = await Track("Toolbox.bnk");
             var streams = await Track("Streams.pck");
             var broken = await Track("Damaged.bnk");
@@ -97,6 +127,40 @@ public partial class CliTests
             await Check(5, "decode_failed", ["export", missing, .. options]);
             await Check(4, "stale_id", ["export", toolbox[..5] + new string('0', 64) + toolbox[69..], .. options]);
             Assert.False(Directory.Exists(output));
+            var single = await Track("Pulse.fsb");
+            var duo = await Track("Pair.bank");
+            rows = await Check(0, null, "inspect", single);
+            Assert.Single(rows.EnumerateArray());
+            Assert.Equal(48000, rows[0].GetProperty("value").GetProperty("rate").GetInt32());
+            var original = await Check(0, null, "export", duo, "--format", "raw", "--output", "whole");
+            Assert.Equal(File.ReadAllBytes(Path.Combine(root.FullName, "Pair.bank")),
+                File.ReadAllBytes(original[0].GetProperty("path").GetString()!));
+            var clips = await Check(0, null, ["export", single, duo, .. options]);
+            void Clip(int item, int ordinal, int offset, byte[] expected)
+            {
+                var member = clips[item].GetProperty("artifacts")[ordinal];
+                Assert.Equal(item == 0 ? single : duo, member.GetProperty("owner").GetString());
+                Assert.Equal(ordinal, member.GetProperty("index").GetInt32());
+                Assert.Equal(ordinal == 0 ? "primary" : "media", member.GetProperty("role").GetString());
+                Assert.Equal(offset, member.GetProperty("offset").GetInt32());
+                Assert.Equal(expected.Length, member.GetProperty("bytes").GetInt32());
+                Assert.Equal("fsb/pcm16", member.GetProperty("source").GetString());
+                var path = member.GetProperty("path").GetString()!;
+                Assert.EndsWith($".{ordinal}.pcm", path);
+                Assert.Equal(expected, File.ReadAllBytes(path));
+            }
+            Clip(0, 0, 68, pulse);
+            Clip(1, 0, 128, pulse);
+            Clip(1, 1, 160, [1, 0, 255, 255]);
+            Assert.Equal(3, Directory.GetFiles(output).Length);
+            foreach (var name in new[] { "Empty.bank", "Short.bank", "Range.bank", "Codec.fsb", "Overlap.fsb" })
+            {
+                var id = await Track(name);
+                var code = name is "Empty.bank" or "Codec.fsb" ? "unsupported" : "decode_failed";
+                await Check(5, code, "inspect", id);
+                await Check(5, code, "export", id, "--format", "media", "--output", "failed");
+            }
+            Assert.False(Directory.Exists(Path.Combine(directory.FullName, "failed")));
             var exported = await Check(0, null, ["export", toolbox, streams, packaged, .. options]);
             void Verify(int item, int index, string id, int offset, byte[] expected)
             {
