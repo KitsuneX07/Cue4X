@@ -989,6 +989,21 @@ pak('documents/Metadata.pak', {
     'Verse.udic': verse_new,
 })
 
+# UE4.27 empty frozen hash table, four empty arrays, platform and hashed source name.
+frozen_global = bytes(24 + 4 * 16 + 8 + 8)
+global_map = ints(len(frozen_global)) + frozen_global + ints(0, 0, 0, 0, 0, 0, 1) + bytes(range(20))
+pak('documents/Globals.pak', {
+    'DemoGLOBALShaderCache-PCD3D_SM5.BIN': ints(1) + global_map,
+    'EmptyGlobalShaderCache.bin': ints(0),
+    'TrailingGlobalShaderCache.bin': ints(0, 1),
+    'NegativeGlobalShaderCache.bin': ints(-1),
+    'HugeGlobalShaderCache.bin': ints(100001),
+    'ShortGlobalShaderCache.bin': bytes(3),
+    'TruncatedGlobalShaderCache.bin': ints(2) + bytes(36),
+    'OtherCache.bin': ints(0),
+    'GlobalShaderCache.datx': ints(0),
+})
+
 pak('documents/Shaders.pak', {
     'ShaderTypes.stinfo': shader_types_file,
     'Empty.stinfo': b'',

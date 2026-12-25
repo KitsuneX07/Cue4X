@@ -25,6 +25,8 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             var schema = await Success("schema", command);
             Assert.Contains("BinaryConfig.ini", schema);
             Assert.Contains("locmeta", schema);
+            Assert.Contains("GlobalShaderCache.bin", help);
+            Assert.Contains("GlobalShaderCache.bin", schema);
             Assert.Contains("stinfo", schema);
             Assert.Contains("ushaderbytecode", schema);
             Assert.Contains("upipelinecache", schema);
@@ -61,6 +63,21 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
         Assert.Throws<InvalidDataException>(() => Validate([.. bytes, 0]));
         bytes[16] = 25;
         Assert.Throws<SelectionError>(() => Validate(bytes));
+    }
+
+    [Fact]
+    public void GlobalShaderCacheBounds()
+    {
+        using var provider = new DefaultFileProvider(Path.Combine(AppContext.BaseDirectory, "Fixtures", "documents"),
+            SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_UE4_27), StringComparer.OrdinalIgnoreCase);
+        provider.Initialize();
+        provider.Mount();
+        var empty = provider["Fixture/Content/EmptyGlobalShaderCache.bin"];
+        Assert.Equal(0, JsonSerializer.Deserialize<JsonElement>(Standalone.Json(empty)).GetProperty("declaredResourceCount").GetInt32());
+        foreach (var prefix in new[] { "Trailing", "Negative", "Huge", "Short", "Truncated" })
+            Assert.Throws<InvalidDataException>(() => Standalone.Json(provider[$"Fixture/Content/{prefix}GlobalShaderCache.bin"]));
+        foreach (var name in new[] { "OtherCache.bin", "GlobalShaderCache.datx" })
+            Assert.Equal("unsupported", Assert.Throws<SelectionError>(() => Standalone.Json(provider[$"Fixture/Content/{name}"])).Message);
     }
 
     [Theory]
@@ -301,9 +318,23 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
 
         try
         {
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "documents/Globals.pak"), Path.Combine(root.FullName, "Globals.pak"));
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "documents/Shaders.pak"), Path.Combine(root.FullName, "Shaders.pak"));
             await Use("GAME_UE4_27");
             var files = await Files();
+            var global = files["DemoGLOBALShaderCache-PCD3D_SM5.BIN"];
+            var header = await Check(0, null, "inspect", global);
+            Assert.True(header[0].GetProperty("value").GetBoolean());
+            Assert.Equal(1, header[1].GetProperty("value").GetInt32());
+            var receipt = (await Check(0, null, "export", global, "--format", "json", "--output", "globals"))[0];
+            Receipt(receipt, global);
+            Assert.StartsWith(Path.Combine(directory.FullName, "globals") + Path.DirectorySeparatorChar, receipt.GetProperty("path").GetString());
+            var cache = Read(receipt);
+            Assert.True(cache.GetProperty("headerOnly").GetBoolean());
+            Assert.Equal(1, cache.GetProperty("declaredResourceCount").GetInt32());
+            await Check(5, "decode_failed", "inspect", files["ShortGlobalShaderCache.bin"]);
+            await Check(5, "decode_failed", "export", files["TruncatedGlobalShaderCache.bin"], "--format", "json", "--output", "bad-global");
+
             var types = files["ShaderTypes.stinfo"];
             var page = await Check(0, null, "inspect", types);
             Assert.Equal("array", page[0].GetProperty("type").GetString());
@@ -322,9 +353,9 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
                 await Check(5, "decode_failed", "inspect", files[name]);
             await Check(5, "decode_failed", "export", files["Empty.stinfo"], "--format", "json", "--output", "bad-types");
             await Check(5, "decode_failed", "export", files["HugeCount.stinfo"], "--format", "json", "--output", "bad-types");
-            foreach (var name in new[] { "GlobalShaderCache-TEST.bin", "StoreArchive8.ushadercode" })
-                await Check(5, "unsupported", "inspect", files[name]);
-            await Check(5, "unsupported", "export", files["GlobalShaderCache-TEST.bin"], "--format", "json", "--output", "bad-types");
+            await Check(5, "decode_failed", "inspect", files["GlobalShaderCache-TEST.bin"]);
+            await Check(5, "unsupported", "inspect", files["StoreArchive8.ushadercode"]);
+            await Check(5, "decode_failed", "export", files["GlobalShaderCache-TEST.bin"], "--format", "json", "--output", "bad-types");
 
             var compute = files["Compute24.upipelinecache"];
             var computePage = await Check(0, null, "inspect", compute, "--limit", "1");
@@ -486,9 +517,11 @@ public sealed class DocumentTests(CliHost host) : CliTestBase(host)
             await Check(5, "decode_failed", "export", files["PakTruncated.ushaderbytecode"], "--format", "json", "--output", "bad-pak");
             await Check(5, "unsupported", "export", files["PakVersion.ushaderbytecode"], "--format", "json", "--output", "bad-pak");
 
-            var rawIds = new[] { types, files["Truncated.stinfo"], pakOld, files["StoreArchive.ushaderbytecode"], compute, files["Shader.upipelinecache"], files["Future29.upipelinecache"] };
+            var rawIds = new[] { global, types, files["Truncated.stinfo"], pakOld, files["StoreArchive.ushaderbytecode"], compute, files["Shader.upipelinecache"], files["Future29.upipelinecache"] };
             var raw = (await Check(0, null, ["export", .. rawIds, "--format", "raw", "--output", "raw-shaders"])).EnumerateArray()
                 .ToDictionary(item => Path.GetFileName(item.GetProperty("path").GetString()!), item => item);
+            Receipt(raw["DemoGLOBALShaderCache-PCD3D_SM5.BIN"], global);
+            Assert.Equal(160, raw["DemoGLOBALShaderCache-PCD3D_SM5.BIN"].GetProperty("bytes").GetInt64());
             Receipt(raw["ShaderTypes.stinfo"], types);
             Receipt(raw["Truncated.stinfo"], files["Truncated.stinfo"]);
             Receipt(raw["PakArchive.ushaderbytecode"], pakOld);
