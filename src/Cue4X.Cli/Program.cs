@@ -36,6 +36,7 @@ static int Run(string[] args)
     root.Add(Info.Create());
     root.Add(Search.Create());
     root.Add(Inspect.Create());
+    root.Add(Jobs.Create());
     root.Add(Daemon.Create());
     root.SetAction(_ => Discovery.Help(root));
     helpCommand.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], false));

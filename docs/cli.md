@@ -118,9 +118,25 @@ For `info`, `search`, `inspect`, `refs` and `export`, select a [saved profile or
 2. Derive a repeatable version token from the resolved root, parser preset, platform, effective overrides, reader version, mapping identity, sorted source inventory and mount outcomes. Include relative paths, sizes, modification times and precedence of data files including payloads. Ignore the profile name, enumeration order, process IDs and secret values. Treat a detected change as `stale_id` or `stale_cursor` before reading a slot or writing output.
 3. Reuse the mount and loaded packages across a batch. Release the lease after each call. Independent execution disposes the provider immediately. On Windows x64, `info` and `search` acquire it from a demand-started, current-user, session-local named pipe server scoped to this installation. Resolve the profile in the caller. Revalidate effective settings, local mappings and sorted inventory on every request. Evict on change or failure. Remount partial and keyed inputs every time. Keep package state request-local. Persist profiles and refreshed inputs only.
 
-The server serializes work and retains one complete mount for up to 30 idle seconds. The idle clock runs only between requests. In #10 two tiny generated Paks took 126 ms to open initially and about 0.47 ms to reopen in-process. One slot captures short bursts while bounding retained providers and avoiding a pool of open installations. Inventory scanning and IPC can dominate warm calls. Real installation latency and memory remain unmeasured. Status probes never launch a server. Stop drains current work. Restart replaces only a verified peer. A build mismatch requires restart or independent execution. Setup and discovery stay client-side.
+The server serializes foreground work and retains one complete mount for up to 30 idle seconds. The idle clock runs only between requests. In #10 two tiny generated Paks took 126 ms to open initially and about 0.47 ms to reopen in-process. One foreground slot captures short bursts while bounding retained providers and avoiding a pool of open installations. Inventory scanning and IPC can dominate warm calls. Real installation latency and memory remain unmeasured. Status probes never launch a server. Stop drains current work. Restart replaces only a verified peer. A build mismatch requires restart or independent execution. Setup and discovery stay client-side.
 
 This assumes the installation stays quiescent during a call. The metadata token cannot detect in-place replacement with identical metadata. It is a change detector, not proof of identical content. Record cold and repeated mount time separately from query and decode time.
+
+## Background search (Windows x64)
+
+`search --async` requires the daemon and excludes `--no-daemon`. Submit exactly one search page with the original filters, cursor, fields and limit. The worker reads the selected profile file at execution. Use the returned search `next` with the original search options for another job.
+
+```sh
+cue4x search Shield --async --limit 5
+cue4x jobs list
+cue4x jobs status <id>
+cue4x jobs result <id> --limit 2
+cue4x jobs cancel <id>
+```
+
+Search --async, status and cancel return a job with a random id, state and counts. List returns all retained jobs newest first. One worker owns a separate mount session (excluded from foreground opens and hits), with up to eight waiting requests (queue_full, exit 5, retry later). Jobs go from queued to running to completed or failed. Cancel removes queued work immediately or requests cooperative cancellation (poll until canceled, provider calls may take time). Terminal states are immutable. Canceled jobs publish no page. A completed page may still report partial coverage (6) or conflicts (4). Counts measure published pages (succeeded) and failed attempts (failed), with no estimated total. Status succeeds even for failed work and reports its error code.
+
+Result returns the synchronous page including coverage and diagnostics. Its extra resultNext cursor pages only within that snapshot via jobs result --cursor. Retry job_pending (4) later. Resubmit job_canceled (4), stale cursors or failed requests after correcting the cause. Reduce the search limit on result_too_large (5). Keep at most 16 terminal jobs (8 MiB serialized per page) for up to five minutes or until daemon exit. Active jobs prevent idle shutdown and completion resets the 30 second clock. Stop and restart cancel and drain work and discard history. After exit, crash, eviction or expiry, list is empty for missing entries and lookup returns not_found (3). Resubmit explicitly.
 
 ## Output and recovery
 

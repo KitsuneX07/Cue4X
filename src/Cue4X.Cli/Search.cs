@@ -15,14 +15,19 @@ internal static class Search
     {
         public ResourceSearch Compile() => new(Query, Directory, Kind, Direct, Extension, Match);
 
-        public Page? Find(MountInfo info, Func<ResourceIndex> getIndex)
+        public string Key(string[] projection) => JsonSerializer.Serialize(new
+        {
+            query = Query, directory = Directory, type = Kind, direct = Direct, extension = Extension, match = Match, projection
+        });
+
+        public Page? Find(MountInfo info, Func<ResourceIndex> getIndex, CancellationToken cancellation = default)
         {
             if (Offset < 0 || Size is < 1 or > 100)
                 throw new InvalidDataException();
             if (Version.Length > 0 && Version != info.Version)
                 return null;
             var index = getIndex();
-            var rows = Compile().Find(index).Skip(Offset).Take(Size + 1)
+            var rows = Compile().Find(index, cancellation).Skip(Offset).Take(Size + 1)
                 .Select(row => new Row(row.Id?.ToString(), row.Path, row.Kind)).ToArray();
             return new Page(rows, index.Conflicts.Count, index.Conflicts.FirstOrDefault()?.Path);
         }
@@ -38,20 +43,23 @@ internal static class Search
         var ext = new Option<string>("--ext") { Description = "Final file extension, e.g. uasset." };
         var mode = new Option<string>("--match") { Description = "literal (default), glob (* and ? on full path) or regex (non-backtracking)." };
         var fields = new Option<string>("--fields") { Description = "Comma-separated id,path,kind. Retains resource IDs and directory paths." };
+        var background = new Option<bool>("--async") { Arity = ArgumentArity.Zero, Description = "Queue this page on Windows x64. Use jobs status and jobs result. Excludes --no-daemon." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
         var command = new CliCommand("search", "Browse effective paths without decoding packages.",
             "cue4x search Shield --limit 5", new
             {
+                submission = Jobs.Shape,
                 items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory" } },
                 next = "string|null", partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", conflicts = "integer" }
             })
         {
             Cost = "Mount local indexes and scan effective paths.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "profile_required",
-                "io_error", "mount_failed", "daemon_unavailable", "ambiguous_source", "partial", "internal"],
-            Recovery = "Check filters and profile, restart paging after inventory changes."
+                "io_error", "mount_failed", "daemon_unavailable", "ambiguous_source", "partial", "queue_full", "internal"],
+            Recovery = "Retry queue_full later. Check filters and profile, restart paging after inventory changes."
         };
+        command.Add(background);
         command.Add(text);
         command.Add(profile);
         command.Add(independent);
@@ -65,6 +73,8 @@ internal static class Search
         command.Add(cursor);
         command.SetAction((p, cancellation) => Task.FromResult(Profiles.Execute(() =>
         {
+            if (p.GetValue(background) && p.GetValue(independent))
+                return Output.Invalid("--async requires the daemon. Omit --no-daemon.");
             var projection = p.GetValue(fields)?.Split(',') ?? ["id", "path", "kind"];
             foreach (var field in projection)
                 if (field is not ("id" or "path" or "kind"))
@@ -88,7 +98,7 @@ internal static class Search
                     "Check search help and use a non-backtracking expression.");
             }
 
-            var key = JsonSerializer.Serialize(new { query, directory, type, direct, extension, match, projection });
+            var key = filter.Key(projection);
             var size = p.GetValue(limit);
             var token = p.GetValue(cursor);
             var version = token?.Split('.')[0] ?? "";
@@ -99,6 +109,9 @@ internal static class Search
             var selection = p.GetValue(profile) ?? Environment.GetEnvironmentVariable("CUE4X_PROFILE");
             if (string.IsNullOrWhiteSpace(selection))
                 return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile or set CUE4X_PROFILE.");
+            if (p.GetValue(background))
+                return Jobs.Call(() => Daemon.Jobs("submit", cancellation, selection: selection,
+                    filter: filter with { Offset = offset, Version = version }, fields: projection));
             var settings = Profiles.Read(selection);
             try
             {
@@ -106,29 +119,7 @@ internal static class Search
                     filter with { Offset = offset, Version = version }, cancellation);
                 var paging = new Paging("search", info.Version, key);
                 if (paging.Validate(size, token, out _) is int failure) return failure;
-                var page = result!.Rows;
-                if (offset > 0 && page.Length == 0) return Paging.InvalidCursor();
-                var items = page.Take(size).Select(row =>
-                {
-                    var item = new Dictionary<string, string>();
-                    if (row.Id != null) item["id"] = row.Id;
-                    if (row.Id == null || projection.Contains("path")) item["path"] = row.Path;
-                    if (row.Id == null || projection.Contains("kind")) item["kind"] = row.Kind;
-                    return item;
-                });
-                var conflicts = result.Conflicts;
-                Output.Json(new
-                {
-                    items, next = paging.Next(page.Length > size, offset + size),
-                    partial = info.Partial || conflicts > 0,
-                    coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable, conflicts }
-                });
-                if (info.Partial)
-                    return Output.Error(Exit.Partial, "partial", "Some archives are unavailable.", "Verify archive access and keys.");
-                if (conflicts > 0)
-                    return Output.Error(Exit.Conflict, "ambiguous_source", "Equal priority sources conflict at " + result.FirstConflict,
-                        "Resolve duplicate sources and restart search.");
-                return 0;
+                return Write(info, result!, projection, paging, offset, size);
             }
             catch (Daemon.Unavailable)
             {
@@ -144,5 +135,35 @@ internal static class Search
             }
         })));
         return command;
+    }
+
+    internal static int Write(MountInfo info, Page result, string[] projection, Paging paging, int offset, int size,
+        Paging? snapshot = null, int start = 0, int count = 100)
+    {
+        var page = result.Rows;
+        if (offset > 0 && page.Length == 0) return Paging.InvalidCursor();
+        var items = page.Take(size).Skip(start).Take(count).Select(row =>
+        {
+            var item = new Dictionary<string, string>();
+            if (row.Id != null) item["id"] = row.Id;
+            if (row.Id == null || projection.Contains("path")) item["path"] = row.Path;
+            if (row.Id == null || projection.Contains("kind")) item["kind"] = row.Kind;
+            return item;
+        });
+        var conflicts = result.Conflicts;
+        var output = new
+        {
+            items, next = paging.Next(page.Length > size, offset + size),
+            partial = info.Partial || conflicts > 0,
+            coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable, conflicts }
+        };
+        if (snapshot == null) Output.Json(output);
+        else Output.Json(new { items, output.next, output.partial, output.coverage, resultNext = snapshot.Next(Math.Min(page.Length, size) > start + count, start + count) });
+        if (info.Partial)
+            return Output.Error(Exit.Partial, "partial", "Some archives are unavailable.", "Verify archive access and keys.");
+        if (conflicts > 0)
+            return Output.Error(Exit.Conflict, "ambiguous_source", "Equal priority sources conflict at " + result.FirstConflict,
+                "Resolve duplicate sources and restart search.");
+        return 0;
     }
 }

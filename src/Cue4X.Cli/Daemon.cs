@@ -23,9 +23,9 @@ internal static class Daemon
         Encoding.UTF8.GetBytes($"{WindowsIdentity.GetCurrent().User}|{Session}|{AssemblyFile.ToUpperInvariant()}|{Environment.ProcessPath}")));
 
     private sealed record Request(Guid Build, string Action, string? Profile = null, bool Saved = false,
-        Search.Filter? Filter = null, Inspect.Query? Inspection = null);
+        Search.Filter? Filter = null, Inspect.Query? Inspection = null, string[]? Fields = null, string? Id = null);
     private sealed record Reply(bool Running, int Opens = 0, int Hits = 0, MountInfo? Info = null,
-        bool Mismatch = false, Search.Page? Page = null, bool TimedOut = false, Inspect.Page? Inspection = null);
+        bool Mismatch = false, Search.Page? Page = null, bool TimedOut = false, Inspect.Page? Inspection = null, JobQueue.Response? Jobs = null);
 
     public static Command Create()
     {
@@ -66,6 +66,20 @@ internal static class Daemon
         {
             return Error();
         }
+    }
+
+    public static JobQueue.Response Jobs(string action, CancellationToken token, string? id = null,
+        string? selection = null, Search.Filter? filter = null, string[]? fields = null)
+    {
+        if (!Supported) throw new Unavailable();
+        var request = new Request(Build, action, selection == null ? null : Profiles.Location(selection),
+            selection != null && !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), filter, Fields: fields, Id: id);
+        Reply reply;
+        try { reply = Exchange(request, action == "submit", token); }
+        catch (Exception) { throw new Unavailable(); }
+        if (!reply.Running)
+            return action == "list" ? new(Items: []) : new(Error: "not_found");
+        return reply.Jobs ?? throw new Unavailable();
     }
 
     public static (MountInfo Info, Search.Page? Page, Inspect.Page? Inspection) Query(string selection, LocalProfile settings,
@@ -234,13 +248,15 @@ internal static class Daemon
         if (!first)
             return 1;
         using var mounts = new MountSession();
+        using var background = new MountSession();
+        using var jobs = new JobQueue();
         var idle = Stopwatch.StartNew();
         var lifetime = TimeSpan.FromSeconds(30);
-        while (idle.Elapsed < lifetime)
+        while (jobs.Idle(idle.Elapsed) < lifetime)
         {
             using var pipe = new NamedPipeServerStream(Name, PipeDirection.InOut, 1,
                 PipeTransmissionMode.Message, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            var remaining = lifetime - idle.Elapsed;
+            var remaining = lifetime - jobs.Idle(idle.Elapsed);
             if (remaining <= TimeSpan.Zero)
                 return 0;
             using var wait = new CancellationTokenSource(remaining);
@@ -248,7 +264,7 @@ internal static class Daemon
             {
                 pipe.WaitForConnectionAsync(wait.Token).GetAwaiter().GetResult();
             }
-            catch (OperationCanceledException) { return 0; }
+            catch (OperationCanceledException) { continue; }
 
             try
             {
@@ -256,8 +272,8 @@ internal static class Daemon
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
                 pipe.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(Build), timeout.Token).AsTask().GetAwaiter().GetResult();
                 var request = Read<Request>(pipe, timeout.Token);
-                var reply = Handle(request, mounts);
-                if (request.Action is ("info" or "search" or "inspect") && !reply.Mismatch)
+                var reply = Handle(request, mounts, jobs, background);
+                if (!reply.Mismatch && request.Action is not ("status" or "stop"))
                     idle.Restart();
                 using var write = new CancellationTokenSource(TimeSpan.FromSeconds(3));
                 pipe.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(reply), write.Token).AsTask().GetAwaiter().GetResult();
@@ -269,15 +285,40 @@ internal static class Daemon
         return 0;
     }
 
-    private static Reply Handle(Request request, MountSession mounts)
+    private static LocalProfile ReadProfile(Request request)
+    {
+        var file = request.Profile!;
+        if (!Path.IsPathFullyQualified(file) || !file.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+            file.AsSpan(2).Contains(':') || LocalProfile.Resolve(file, AppContext.BaseDirectory, "file") != file)
+            throw new InvalidDataException();
+        return request.Saved ? Profiles.ReadSavedLocation(file) : LocalProfile.Read(file);
+    }
+
+    private static Reply Handle(Request request, MountSession mounts, JobQueue jobs, MountSession background)
     {
         if (request.Action == "stop")
         {
+            jobs.Dispose();
             mounts.Dispose();
             return new Reply(false);
         }
         if (request.Build != Build)
             return new Reply(true, Mismatch: true);
+
+        if (request.Action is "list" or "job-status" or "cancel" or "result")
+            return new Reply(true, Jobs: jobs.Read(request.Action, request.Id));
+        if (request.Action == "submit" && request.Filter is { Offset: >= 0, Size: >= 1 and <= 100 } filter &&
+            request.Fields is { Length: >= 1 } fields && fields.All(f => f is "id" or "path" or "kind"))
+        {
+            return new Reply(true, Jobs: jobs.Submit(token =>
+                background.Use(ReadProfile(request), (mount, index) =>
+                {
+                    var page = filter.Find(mount.Info, index, token);
+                    if (page == null) throw new JobQueue.SearchFailure("stale_cursor");
+                    if (filter.Offset > 0 && page.Rows.Length == 0) throw new JobQueue.SearchFailure("invalid_cursor");
+                    return new JobQueue.Result(mount.Info, page, fields, filter.Key(fields), filter.Offset, filter.Size);
+                }, token)));
+        }
 
         MountInfo? info = null;
         Search.Page? page = null;
@@ -286,11 +327,7 @@ internal static class Daemon
         {
             try
             {
-                var file = request.Profile!;
-                if (!Path.IsPathFullyQualified(file) || !file.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
-                    file.AsSpan(2).Contains(':') || LocalProfile.Resolve(file, AppContext.BaseDirectory, "file") != file)
-                    throw new InvalidDataException();
-                var profile = request.Saved ? Profiles.ReadSavedLocation(file) : LocalProfile.Read(file);
+                var profile = ReadProfile(request);
                 if ((request.Action == "search") != (request.Filter != null) ||
                     (request.Action == "inspect") != (request.Inspection != null))
                     throw new InvalidDataException();
