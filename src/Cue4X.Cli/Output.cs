@@ -15,6 +15,14 @@ internal enum Exit
 
 internal static class Output
 {
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    public static int Json(object result)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
+        return (int)Exit.Success;
+    }
+
     public static int Invalid(string message) =>
         Error(Exit.InvalidRequest, "invalid_argument", message, "Run cue4x --help to see available commands.");
 

@@ -18,13 +18,21 @@ static int Run(string[] args)
     var help = new Option<bool>("--help", "-h") { Recursive = true, Arity = ArgumentArity.Zero };
     var version = new Option<bool>("--version") { Arity = ArgumentArity.Zero };
     var root = new Command("cue4x", "Explore Unreal Engine game data.") { help, version };
-    var target = new Argument<string[]>("command") { Arity = ArgumentArity.ZeroOrMore };
-    var helpCommand = new Command("help", "Show help for a command.") { target };
+    var target = new Argument<string[]>("command")
+    {
+        Arity = ArgumentArity.ZeroOrMore,
+        Description = "Command path, one word per argument. Omit for the index."
+    };
+    var helpCommand = new CliCommand("help", "Show command help.", "cue4x help schema", "text") { target };
+    var schema = new CliCommand("schema", "Describe the CLI contract.", "cue4x schema help",
+        new { contractMajor = "integer", commands = "string[] (index)", command = "string (detail)" }) { target };
     root.Add(helpCommand);
-    root.SetAction(_ => { });
+    root.Add(schema);
+    root.SetAction(_ => Discovery.Help(root));
+    helpCommand.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], false));
+    schema.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], true));
 
     var parsed = root.Parse(args, new ParserConfiguration { ResponseFileTokenReplacer = null });
-    var command = parsed.CommandResult.Command;
     if (parsed.Errors.Count > 0)
         return Output.Invalid("Unknown command or invalid arguments.");
     if (parsed.GetValue(version))
@@ -35,21 +43,7 @@ static int Run(string[] args)
         return 0;
     }
 
-    if (command == helpCommand && !parsed.GetValue(help))
-    {
-        command = root;
-        foreach (var name in parsed.GetValue(target) ?? [])
-        {
-            command = command.Subcommands.FirstOrDefault(c => c.Name == name);
-            if (command is null)
-                return Output.Invalid("Unknown help topic.");
-        }
-    }
-
-    Console.WriteLine(command.Description);
-    if (command == root)
-        Console.WriteLine("Use cue4x help <command> for details or cue4x --version for the version.");
-    foreach (var child in command.Subcommands)
-        Console.WriteLine($"  {child.Name}  {child.Description}");
-    return 0;
+    if (parsed.GetValue(help))
+        return Discovery.Help(parsed.CommandResult.Command);
+    return parsed.Invoke(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
 }

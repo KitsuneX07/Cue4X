@@ -46,6 +46,25 @@ public class CliTests
         return JsonSerializer.Deserialize<JsonElement>(text);
     }
 
+    [Fact]
+    public async Task SchemaDescribesOnlyAvailableCommands()
+    {
+        var index = JsonLine(await Success("schema"));
+        Assert.Equal(1, index.GetProperty("contractMajor").GetInt32());
+        var commands = index.GetProperty("commands").Deserialize<string[]>()!;
+        Assert.Contains("schema", commands);
+        Assert.DoesNotContain("export", commands);
+        foreach (var name in commands)
+        {
+            var path = name.Split(' ');
+            var detail = JsonLine(await Success(["schema", ..path]));
+            Assert.Equal(name, detail.GetProperty("command").GetString());
+            var help = await Success(["help", ..path]);
+            Assert.Contains(detail.GetProperty("example").GetString()!, help);
+        }
+        await Failure(2, "invalid_argument", "schema", "export");
+    }
+
     private static async Task<string> Success(params string[] args)
     {
         var (exit, stdout, stderr) = await Run(args);
