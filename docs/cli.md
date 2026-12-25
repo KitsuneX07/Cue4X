@@ -78,6 +78,10 @@ For example, an object page can contain the following rows. Reuse the object ID 
 
 **Coverage.** The pinned [ScanForPackageRefs](https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse/FileProvider/Vfs/AbstractVfsFileProvider.cs#L560-L580) can return an empty list for an unsupported target. Check the target and eligible headers first. Return `unsupported` if there is no applicable index. Report skipped sources as partial coverage. Even complete results within this scope make no claim about soft references or individual properties. Outgoing object references are visible through inspection.
 
+### Manage local mounts
+
+Run `cue4x daemon status` to see `running`, completed provider opens (`opens`) and validated reuses (`hits`) since startup. Polling leaves the idle deadline intact. Use `cue4x daemon stop` before replacing binaries or archives and `cue4x daemon restart` to start empty. Use `cue4x info --no-daemon --profile ./demo.json` for an independent comparison. A busy or incompatible endpoint can return `daemon_unavailable` (5). Compare elapsed CLI time separately from opens and hits.
+
 ### Check a mount
 
 Run `cue4x info --profile ./demo.json` to open local Pak and IoStore indexes and loose files. For example, the generated Pak pair can produce the following summary (version abbreviated).
@@ -92,11 +96,13 @@ Coverage counts sources. Each mounted archive and each indexed loose file contri
 
 For `info`, `search`, `inspect`, `refs` and `export`, select a [saved profile or explicit JSON file](game-profiles.md#reuse-a-profile) with `--profile <name-or-file>` or `CUE4X_PROFILE`. Resolve relative output paths against the caller's working directory. Treat the game data root as read-only, even with `--overwrite`.
 
-1. Validate arguments before accessing game data. Open one provider per invocation, enumerate archives and loose files under the configured root, load local or cached inputs, and mount available archives.
+1. Validate arguments before accessing game data. Acquire one exclusive provider lease per invocation, enumerate archives and loose files under the configured root, load local or cached inputs, and mount available archives.
 2. Derive a repeatable version token from the resolved root, parser preset, platform, effective overrides, reader version, mapping identity, sorted source inventory and mount outcomes. Include relative paths, sizes, modification times and precedence of data files including payloads. Ignore the profile name, enumeration order, process IDs and secret values. Treat a detected change as `stale_id` or `stale_cursor` before reading a slot or writing output.
-3. Reuse the mount and loaded packages across a batch. Dispose on success, cancellation and failure. Persist profiles and refreshed inputs only. Each invocation opens its own mount.
+3. Reuse the mount and loaded packages across a batch. Release the lease after each call. Independent execution disposes the provider immediately. On Windows x64, info can acquire it from a demand-started, current-user, session-local named pipe server scoped to this installation. Resolve the profile in the caller. Revalidate effective settings, local mappings and sorted inventory on every request. Evict on change or failure. Remount partial and keyed inputs every time. Keep package state request-local. Persist profiles and refreshed inputs only.
 
-This assumes the installation stays quiescent during a call. The metadata token cannot detect in-place replacement with identical metadata. It is a change detector, not proof of identical content. Record cold and repeated mount time separately from query and decode time before adding a persistent index or resident process.
+The server serializes work and retains one complete mount for up to 30 idle seconds. The idle clock runs only between requests. In #10 two tiny generated Paks took 126 ms to open initially and about 0.47 ms to reopen in-process. One slot captures short bursts while bounding retained providers and avoiding a pool of open installations. Inventory scanning and IPC can dominate warm calls. Real installation latency and memory remain unmeasured. Status probes never launch a server. Stop drains current work. Restart replaces only a verified peer. A build mismatch requires restart or independent execution. Setup and discovery stay client-side.
+
+This assumes the installation stays quiescent during a call. The metadata token cannot detect in-place replacement with identical metadata. It is a change detector, not proof of identical content. Record cold and repeated mount time separately from query and decode time.
 
 ## Output and recovery
 

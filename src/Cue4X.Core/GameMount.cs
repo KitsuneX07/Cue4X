@@ -32,10 +32,23 @@ public sealed class GameMount : IDisposable
 
     public static GameMount Open(LocalProfile profile, CancellationToken cancellation = default)
     {
-        var mount = new GameMount(profile);
+        using var snapshot = Scan(profile, cancellation);
+        return Open(snapshot, cancellation);
+    }
+
+    internal sealed record Snapshot(LocalProfile Profile, byte[]? Mapping, IncrementalHash Hash,
+        string Prefix, List<(FileInfo File, string Extension, bool Archive)> Sources) : IDisposable
+    {
+        public string Token => Convert.ToHexString(Hash.GetCurrentHash());
+        public void Dispose() => Hash.Dispose();
+    }
+
+    internal static GameMount Open(Snapshot snapshot, CancellationToken cancellation)
+    {
+        var mount = new GameMount(snapshot.Profile);
         try
         {
-            mount.Info = mount.Initialize(profile, cancellation);
+            mount.Info = mount.Initialize(snapshot, cancellation);
             return mount;
         }
         catch
@@ -45,7 +58,7 @@ public sealed class GameMount : IDisposable
         }
     }
 
-    private MountInfo Initialize(LocalProfile profile, CancellationToken cancellation)
+    internal static Snapshot Scan(LocalProfile profile, CancellationToken cancellation)
     {
         var root = new DirectoryInfo(profile.Root);
         var versions = profile.Versions;
@@ -61,43 +74,11 @@ public sealed class GameMount : IDisposable
             maps = versions.MapStructTypes.OrderBy(x => x.Key, StringComparer.Ordinal),
             custom = versions.CustomVersions?.Versions.Select(x => new { key = x.Key.ToString(), x.Version })
         });
-        if (profile.Mappings != null)
-        {
-            var mapping = File.ReadAllBytes(profile.Mappings);
-            var mappings = new LocalMappings(mapping);
-            mappings.Reload();
-            if (mappings.MappingsForGame == null)
-                throw new InvalidDataException();
-            Provider.MappingsContainer = mappings;
+        var mapping = profile.Mappings == null ? null : File.ReadAllBytes(profile.Mappings);
+        if (mapping != null)
             Include(SHA256.HashData(mapping));
-        }
 
-        var (loose, archives) = RegisterSources(profile, root, Include, cancellation);
-        cancellation.ThrowIfCancellationRequested();
-        Provider.Mount();
-        if (profile.KeysFile != null)
-        {
-            var keys = ProfileCheck.ReadKeys(profile.KeysFile);
-            Provider.SubmitKeys(keys.Select(pair => KeyValuePair.Create(
-                new FGuid(pair.Key.ToString("N")), new FAesKey(Convert.FromHexString(pair.Value)))));
-        }
-        cancellation.ThrowIfCancellationRequested();
-        if (Provider.MountedVfs.Count == 0 && !loose.Values.Any(file => file.IsUePackage))
-            throw new InvalidDataException();
-
-        foreach (var reader in Provider.MountedVfs.OrderBy(r => r.Path, StringComparer.Ordinal))
-            Include(new { reader.Path, reader.MountPoint, reader.ReadOrder, reader.FileCount });
-        var mounted = Provider.MountedVfs.Count;
-        return new MountInfo(Convert.ToHexString(hash.GetHashAndReset()), mounted, archives - mounted,
-            loose.Count, Provider.MappingsContainer?.MappingsForGame != null);
-    }
-
-    private (Dictionary<string, GameFile> Loose, int Archives) RegisterSources(
-        LocalProfile profile, DirectoryInfo root, Action<object> include, CancellationToken cancellation)
-    {
-        var versions = profile.Versions;
-        var loose = new Dictionary<string, GameFile>(Provider.PathComparer);
-        var archives = 0;
+        var sources = new List<(FileInfo, string, bool)>();
         var options = new EnumerationOptions
         {
             RecurseSubdirectories = true,
@@ -123,7 +104,31 @@ public sealed class GameMount : IDisposable
             if (!archive && ext is not ("UCAS" or "TFC" or "UPROJECT") && !GameFile.UeKnownExtensionsSet.Contains(ext))
                 continue;
 
-            include(new { path = Path.GetRelativePath(root.FullName, file.FullName), file.Length, file.LastWriteTimeUtc });
+            Include(new { path = Path.GetRelativePath(root.FullName, file.FullName), file.Length, file.LastWriteTimeUtc });
+            sources.Add((file, ext, archive));
+        }
+        return new Snapshot(profile, mapping, hash.Clone(), prefix, sources);
+    }
+
+    private MountInfo Initialize(Snapshot snapshot, CancellationToken cancellation)
+    {
+        var profile = snapshot.Profile;
+        var root = new DirectoryInfo(profile.Root);
+        var hash = snapshot.Hash;
+        if (snapshot.Mapping != null)
+        {
+            var mappings = new LocalMappings(snapshot.Mapping);
+            mappings.Reload();
+            if (mappings.MappingsForGame == null)
+                throw new InvalidDataException();
+            Provider.MappingsContainer = mappings;
+        }
+
+        var loose = new Dictionary<string, GameFile>(Provider.PathComparer);
+        var archives = 0;
+        foreach (var (file, ext, archive) in snapshot.Sources)
+        {
+            cancellation.ThrowIfCancellationRequested();
             if (archive)
             {
                 archives++;
@@ -139,12 +144,28 @@ public sealed class GameMount : IDisposable
                 Provider.RegisterTextureCache(file);
             else if (GameFile.UeKnownExtensionsSet.Contains(ext))
             {
-                var entry = new OsGameFile(root, file, prefix, versions);
+                var entry = new OsGameFile(root, file, snapshot.Prefix, profile.Versions);
                 loose[entry.Path] = entry;
             }
         }
         Provider.Files.AddFiles(loose);
-        return (loose, archives);
+        cancellation.ThrowIfCancellationRequested();
+        Provider.Mount();
+        if (profile.KeysFile != null)
+        {
+            var keys = ProfileCheck.ReadKeys(profile.KeysFile);
+            Provider.SubmitKeys(keys.Select(pair => KeyValuePair.Create(
+                new FGuid(pair.Key.ToString("N")), new FAesKey(Convert.FromHexString(pair.Value)))));
+        }
+        cancellation.ThrowIfCancellationRequested();
+        if (Provider.MountedVfs.Count == 0 && !loose.Values.Any(file => file.IsUePackage))
+            throw new InvalidDataException();
+
+        foreach (var reader in Provider.MountedVfs.OrderBy(r => r.Path, StringComparer.Ordinal))
+            hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { reader.Path, reader.MountPoint, reader.ReadOrder, reader.FileCount }));
+        var mounted = Provider.MountedVfs.Count;
+        return new MountInfo(Convert.ToHexString(hash.GetHashAndReset()), mounted, archives - mounted,
+            loose.Count, Provider.MappingsContainer?.MappingsForGame != null);
     }
 
     private FArchive OpenStream(string path)

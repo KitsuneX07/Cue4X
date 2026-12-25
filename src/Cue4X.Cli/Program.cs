@@ -15,6 +15,9 @@ catch (Exception)
 
 static int Run(string[] args)
 {
+    if (args is ["--serve-local"] && Daemon.Supported)
+        return Daemon.Serve();
+
     var help = new Option<bool>("--help", "-h") { Recursive = true, Arity = ArgumentArity.Zero };
     var version = new Option<bool>("--version") { Arity = ArgumentArity.Zero };
     var root = new Command("cue4x", "Explore Unreal Engine game data.") { help, version };
@@ -32,6 +35,7 @@ static int Run(string[] args)
     root.Add(Profiles.Create());
     root.Add(Info.Create());
     root.Add(Search.Create());
+    root.Add(Daemon.Create());
     root.SetAction(_ => Discovery.Help(root));
     helpCommand.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], false));
     schema.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], true));
