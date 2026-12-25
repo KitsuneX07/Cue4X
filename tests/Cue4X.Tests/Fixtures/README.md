@@ -40,6 +40,14 @@ references and an integer array. Run generate.py to recreate the samples.
 
 The generator also writes `mapped/Probe.pak` and an uncompressed version-zero `mapped/Probe.usmap`. The synthetic Probe class has one unversioned IntProperty named Score with value 73.
 
+`blueprints/Multi.pak` holds one synthetic UE4.27 package, `MultiClass`, with three
+`BlueprintGeneratedClass` exports (`BP_First_C`, `BP_Second_C`, `BP_Third_C`)
+and five `Function` exports with serialized return bytecode (111, 122, 211, 222
+and 333). Two `CookedClassMetaData` exports share that name and are owned by the
+first and second classes; their class and function metadata differ, including
+metadata for the shared function name `Run`. The third class has no metadata.
+Functions are never executed. Regenerate with generate.py.
+
 `meshes/Meshes.pak` contains original UE4.27 triangles. Triangle slots 0 and 1
 share a name and have 100 and 200 cm edges at the highest LOD and half
 those lengths at the lower LOD. Rig has 100 and 50 cm first edges across two inline LODs
