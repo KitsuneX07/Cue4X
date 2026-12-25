@@ -1,4 +1,7 @@
 using System.Text;
+using CUE4Parse.UE4.Assets;
+using CUE4Parse.UE4.Objects.UObject;
+using CUE4Parse.UE4.Versions;
 using CUE4Parse.UE4.Assets.Exports.Verse;
 using CUE4Parse.UE4.Assets.Exports.Wwise;
 using CUE4Parse_Conversion.Dto;
@@ -10,6 +13,22 @@ namespace Cue4X.Core;
 internal static class EmbeddedExport
 {
     private sealed record Member(string Owner, int Index, string Path, Func<byte[]> Read, MediaBank.Entry? Media = null);
+
+    internal static byte[]? VerseCode(UVerseDigest digest, int slot)
+    {
+        // The optional export populates its outer digest only when deserialized.
+        if (digest.Game >= EGame.GAME_UE6_0 && digest.DigestCode is null && digest.Owner is { } package)
+        {
+            for (var i = 0; i < package.ExportMapLength; i++)
+            {
+                var export = package.ResolvePackageIndex(new FPackageIndex(package, i + 1));
+                if (export?.Outer is { } outer && outer.Package == package && outer.ExportIndex == slot &&
+                    export.Class?.Name.Text == "VerseDigestEditorOptionalData")
+                    Inspection.Decode(package, i);
+            }
+        }
+        return digest.ReadableCode;
+    }
 
     internal static Artifact[] Write(GameMount mount, ResourceIndex index, string[] ids, string directory,
         string root, bool overwrite, HashSet<string> paths, CancellationToken token, bool mediaBank = false)
@@ -65,7 +84,7 @@ internal static class EmbeddedExport
                         if (obj is UVerseDigest digest)
                         {
                             extension = "verse";
-                            if (digest.ReadableCode is not { Length: > 0 } bytes) continue;
+                            if (VerseCode(digest, slot) is not { Length: > 0 } bytes) continue;
                             if (bytes.Length > 64 * 1024 * 1024) throw new SelectionError("unsupported");
                             if (!Text(bytes)) throw new SelectionError("decode_failed");
                             data = bytes;
