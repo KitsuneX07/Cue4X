@@ -225,6 +225,7 @@ public static class AssetExport
                 return new Artifact(plan.Id, false, Code: "mapping_required");
             }
             catch (NotSupportedException) { return new Artifact(plan.Id, false, Code: "unsupported"); }
+            catch (OperationCanceledException) { return new Artifact(plan.Id, false, Code: "canceled"); }
             catch (Exception) { return new Artifact(plan.Id, false, Code: "decode_failed"); }
 
             try
