@@ -29,7 +29,7 @@ internal static class Jobs
                 "result" => new
                 {
                     items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
-                    exportFields = new { written = "boolean", path = "absolute output", bytes = "integer", artifacts = "member receipts", code = "failure" },
+                    exportFields = new { written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute output", bytes = "integer", artifacts = "member receipts", code = "failure" },
                     snapshotFields = Versions.SnapshotShape, diffFields = Versions.DiffShape,
                     next = "string|null", resultNext = "string|null",
                     scan = ScanCoverage.Shape, partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", conflicts = "integer" }

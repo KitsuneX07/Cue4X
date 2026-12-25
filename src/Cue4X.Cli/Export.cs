@@ -10,7 +10,7 @@ internal static class Export
     internal sealed record Result(Artifact[]? Items = null, string? Error = null);
 
     internal sealed record Query(string[] Ids, string Directory, bool Overwrite, string Format, int? Quality,
-        string? Folder = null, bool Batch = false, bool Flat = false, string? Lod = null, string? Mip = null, bool Sockets = false, string? Nanite = null, bool Morphs = false)
+        string? Folder = null, bool Batch = false, bool Flat = false, string? Lod = null, string? Mip = null, bool Sockets = false, string? Nanite = null, bool Morphs = false, string? StreamingLevel = null)
     {
         public Result Run(LocalProfile profile, GameMount mount, Func<ResourceIndex> index,
             CancellationToken token = default, Action<int>? progress = null)
@@ -20,7 +20,7 @@ internal static class Export
                 if (mount.Info.Partial) return new(Error: "mount_failed");
                 if (!Path.IsPathFullyQualified(Directory)) return new(Error: "invalid_argument");
                 var resources = index();
-                if (!Batch) return new(AssetExport.Write(profile, mount, resources, Ids, Directory, Overwrite, Format, Quality, token, lod: Lod, mip: Mip, sockets: Sockets, nanite: Nanite, morphs: Morphs));
+                if (!Batch) return new(AssetExport.Write(profile, mount, resources, Ids, Directory, Overwrite, Format, Quality, token, lod: Lod, mip: Mip, sockets: Sockets, nanite: Nanite, morphs: Morphs, streamingLevel: StreamingLevel));
                 var values = Ids;
                 if (Folder != null)
                 {
@@ -50,7 +50,7 @@ internal static class Export
                         var destination = Flat ? Directory : Path.Combine(Directory, path).Replace('/', Path.DirectorySeparatorChar);
                         if (!Flat && resource.Slot is int slot)
                             destination = Path.Combine(destination, slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                        receipts.Add(AssetExport.Write(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, paths, Lod, Mip, Sockets, Nanite, Morphs).Single());
+                        receipts.Add(AssetExport.Write(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, paths, Lod, Mip, Sockets, Nanite, Morphs, StreamingLevel).Single());
                     }
                     catch (SelectionError error) { receipts.Add(new(value, false, Code: error.Code)); }
                     catch (Exception) { receipts.Add(new(value, false, Code: "io_error")); }
@@ -68,12 +68,13 @@ internal static class Export
 
     public static Command Create()
     {
-        var ids = new Argument<string[]>("id") { Arity = new ArgumentArity(0, 20), Description = "1–20 package or file IDs from search for raw, package IDs for metadata, package or object IDs for embedded or JSON, standalone document IDs for JSON, object IDs from inspect for meshes, textures or audio, or standalone audio or image file IDs from search." };
-        var format = new Option<string>("--format") { Required = true, Description = "media (AFS2 AWB or ACB with embedded or directory-matched sibling AWB as plaintext ADX, plaintext FMOD BANK/FSB5 PCM16 as headerless .pcm or standalone Wwise BNK/PCK indexed bytes as .wem, no event resolution), embedded (original HDA, SWF, SvgAsset SVG or Wwise payloads from a package or object, no decoding), material (MaterialInstanceConstant global scalar/vector/texture/static switch overrides through instance parents), material-png (also referenced Texture2D PNGs), uepose (additive PoseAsset), abc (GroomAsset strands and guides), psa, ueanim or usda (AnimSequence, AnimMontage or AnimComposite, no --lod, with raw or UE-compressed tracks and Skeleton), pskx (Skeleton or StaticMesh), psk (SkeletalMesh up to 65536 vertices), uemodel (Skeleton or either mesh), usda (also Material or MaterialInstanceConstant preview with Texture2D PNGs, World persistent level with StaticMeshActor roots or Landscape proxies or BlueprintGeneratedClass with static mesh default root, no --lod), glb or usda (StaticMesh or SkeletalMesh), GeometryCollection (conventional LOD 0), Landscape proxies and LandscapeComponent (glb, usda, pskx or uemodel), metadata (legacy or IoStore package summary, imports and exports as JSON), json (package or object properties and tables, explicit standalone JSON, locres, locmeta, AssetRegistry.bin v6, BinaryConfig.ini, stinfo, ushaderbytecode or ushadercode IDs), raw (mounted files with available package companions), hdr (Radiance RGBE for floating-point texture objects), png or webp for PaperSprite, animated png (APNG), webp or gif for PaperFlipbook, png, jpeg (.jpg, drops alpha), webp (100 lossless), tga (32-bit RLE) for PNG/JPG/JPEG/BMP/SVG file IDs (no --mip), Texture2D, Texture2DArray or TextureCube, audio (original .audio payload), wav (PCM16 WAV). Mono/stereo SoundWave or standalone tracks. PCM16 WAV, Ogg Vorbis, WEM, BINKA, OPUS, FLAC, AT9, XVAG via vgmstream, RADA via radadec and built-in HCA/ADX." };
+        var ids = new Argument<string[]>("id") { Arity = new ArgumentArity(0, 20), Description = "1–20 package or file IDs from search for raw, package IDs for metadata, package or object IDs for embedded, cpp or JSON, standalone document IDs for JSON, object IDs from inspect for meshes, textures or audio, or standalone audio or image file IDs from search." };
+        var format = new Option<string>("--format") { Required = true, Description = "media (AFS2 AWB or ACB with embedded or directory-matched sibling AWB as plaintext ADX, plaintext FMOD BANK/FSB5 PCM16 as headerless .pcm or standalone Wwise BNK/PCK indexed bytes as .wem, no event resolution), embedded (original HDA, SWF, SvgAsset SVG or Wwise payloads from a package or object, no decoding), material (MaterialInstanceConstant global scalar/vector/texture/static switch overrides through instance parents), material-png (also referenced Texture2D PNGs), uepose (additive PoseAsset), abc (GroomAsset strands and guides), psa, ueanim or usda (AnimSequence, AnimMontage or AnimComposite, no --lod, with raw or UE-compressed tracks and Skeleton), pskx (Skeleton or StaticMesh), psk (SkeletalMesh up to 65536 vertices), uemodel (Skeleton or either mesh), usda (also Material or MaterialInstanceConstant preview with Texture2D PNGs, World persistent level with StaticMeshActor roots or Landscape proxies or BlueprintGeneratedClass with static mesh default root, no --lod), glb or usda (StaticMesh or SkeletalMesh), GeometryCollection (conventional LOD 0), Landscape proxies and LandscapeComponent (glb, usda, pskx or uemodel), cpp (Blueprint class pseudocode from package or class object, never executed), metadata (legacy or IoStore package summary, imports and exports as JSON), json (package or object properties and tables, explicit standalone JSON, locres, locmeta, AssetRegistry.bin v6, BinaryConfig.ini, stinfo, ushaderbytecode or ushadercode IDs), raw (mounted files with available package companions), hdr (Radiance RGBE for floating-point texture objects), png or webp for PaperSprite, animated png (APNG), webp or gif for PaperFlipbook, png, jpeg (.jpg, drops alpha), webp (100 lossless), tga (32-bit RLE) for PNG/JPG/JPEG/BMP/SVG file IDs (no --mip), Texture2D, Texture2DArray or TextureCube, audio (original .audio payload), wav (PCM16 WAV). Mono/stereo SoundWave or standalone tracks. PCM16 WAV, Ogg Vorbis, WEM, BINKA, OPUS, FLAC, AT9, XVAG via vgmstream, RADA via radadec and built-in HCA/ADX." };
         var mip = new Option<string>("--mip") { Description = "Texture2D, Texture2DArray (all slices), TextureCube (panorama). Stored mip index or all available levels in order, default first available. Virtual Texture2D and UDIM require modern single-layer complete tiles matching mip dimensions (no partial tails)." };
         var morphs = new Option<bool>("--morph-targets") { Description = "Require skeletal mesh morph deltas on each selected LOD (glb, psk, uemodel, usda)." };
         var sockets = new Option<bool>("--sockets") { Description = "Include available mesh sockets in PSK, PSKX, USDA or skinned UEModel, or Skeleton sockets in PSKX or UEModel." };
         var nanite = new Option<string>("--nanite") { Description = "Static mesh geometry: only (no --lod), none (normal), first or last (both). --lod selects normal levels." };
+        var streaming = new Option<string>("--streaming-level") { Description = "Export only one direct LevelStreamingAlwaysLoaded instance by object ID from inspect on the World package (USDA, default persistent level)." };
         var lod = new Option<string>("--lod") { Description = "Mesh source index (0-based) or all, default highest available. One file per LOD, no material dependencies." };
         var quality = new Option<int?>("--quality") { Description = "JPEG or WebP only, 1–100 (default 100). JPEG is lossy. WebP below 100 is lossy and preserves alpha." };
         var output = new Option<string>("--output") { Required = true, Description = "Destination directory relative to caller or absolute." };
@@ -82,9 +83,9 @@ internal static class Export
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var command = new CliCommand("export", "Write JSON properties, raw files, texture images, meshes, PoseAsset (UEPOSE), AnimSequence, AnimMontage or AnimComposite (PSA, UEANIM or USDA) or single audio tracks.",
             "cue4x export 'obj:<version>:Fixture/Content/Shield.uasset#1' --format png --output ./out",
-            new { partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { mediaId = "decimal string", source = "bank or package table or fsb/pcm16 or awb/adx or acb/adx", offset = "absolute byte offset", folder = "package folder ID", mip = "stored mip index", slice = "array layer index", owner = "embedded object or media file ID", index = "zero-based segment, embedded file or bank row", role = "primary then sequence (_SEQ1 onward) for segmented PSA and UEANIM, primary then media for banks, primary then mip, slice or panorama for images, primary then embedded for embedded, primary then GeometryCollection (glb, usda, pskx, uemodel, LOD 0) or Landscape proxy or LandscapeComponent geometry (glb, usda, pskx, uemodel), mesh for World or BlueprintGeneratedClass USDA, lod or nanite for meshes, companion for raw or texture for material-png or USDA materials", path = "absolute path", bytes = "integer" } }, code = "failure only" } } })
+            new { partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { mediaId = "decimal string", source = "bank or package table or fsb/pcm16 or awb/adx or acb/adx", offset = "absolute byte offset", folder = "package folder ID", mip = "stored mip index", slice = "array layer index", owner = "embedded object or media file ID", index = "zero-based segment, embedded file or bank row", role = "primary then sequence (_SEQ1 onward) for segmented PSA and UEANIM, primary then media for banks, primary then mip, slice or panorama for images, primary then embedded for embedded, primary then GeometryCollection (glb, usda, pskx, uemodel, LOD 0) or Landscape proxy or LandscapeComponent geometry (glb, usda, pskx, uemodel), mesh for World or BlueprintGeneratedClass USDA, lod or nanite for meshes, companion for raw or texture for material-png or USDA materials", path = "absolute path", bytes = "integer" } }, code = "failure only" } } })
         {
-            Conversions = ["media", "embedded", "raw", "gif", "png", "jpeg", "webp", "tga", "hdr", "audio", "wav", "glb", "psk", "pskx", "uemodel", "usda", "abc", "psa", "ueanim", "uepose", "material", "material-png", "json", "metadata"],
+            Conversions = ["media", "embedded", "raw", "gif", "png", "jpeg", "webp", "tga", "hdr", "audio", "wav", "glb", "psk", "pskx", "uemodel", "usda", "abc", "psa", "ueanim", "uepose", "material", "material-png", "cpp", "json", "metadata"],
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
                 "mapping_required", "missing_skeleton", "codec_unavailable", "vgmstream_missing", "radadec_missing", "decoder_timeout", "unsupported", "decode_failed", "io_error", "output_exists", "daemon_unavailable", "partial"],
             Cost = "1–20 positional IDs or up to 100 batch items. Default synchronous.",
@@ -101,6 +102,7 @@ internal static class Export
         command.Add(sockets);
         command.Add(morphs);
         command.Add(nanite);
+        command.Add(streaming);
         command.Add(lod);
         command.Add(mip);
         command.Add(quality);
@@ -111,7 +113,7 @@ internal static class Export
         command.SetAction((p, cancellation) => Task.FromResult(Profiles.Execute(() =>
         {
             var target = p.GetValue(format);
-            if (target is not ("media" or "embedded" or "raw" or "gif" or "png" or "jpeg" or "webp" or "tga" or "hdr" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "abc" or "psa" or "ueanim" or "uepose" or "material" or "material-png" or "json" or "metadata")) return Output.Invalid("Use --format media, embedded, raw, gif, png, jpeg, webp, tga, hdr, audio, wav, glb, psk, pskx, uemodel, usda, abc, psa, ueanim, uepose, material, material-png, json or metadata.");
+            if (target is not ("media" or "embedded" or "raw" or "gif" or "png" or "jpeg" or "webp" or "tga" or "hdr" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "abc" or "psa" or "ueanim" or "uepose" or "material" or "material-png" or "cpp" or "json" or "metadata")) return Output.Invalid("Use --format media, embedded, raw, gif, png, jpeg, webp, tga, hdr, audio, wav, glb, psk, pskx, uemodel, usda, abc, psa, ueanim, uepose, material, material-png, cpp, json or metadata.");
             var mipSelection = p.GetValue(mip);
             if (!AssetExport.ValidMip(target!, mipSelection))
                 return Output.Invalid("Use --mip INDEX or all with png, jpeg, webp, tga or hdr.");
@@ -124,6 +126,8 @@ internal static class Export
             if (geometry != null && (geometry is not ("only" or "none" or "first" or "last") ||
                 target is not ("glb" or "pskx" or "uemodel" or "usda") || geometry == "only" && p.GetValue(lod) != null))
                 return Output.Invalid("Use --nanite only, none, first or last with a static mesh format. Omit --lod with only.");
+            if (p.GetValue(streaming) != null && target != "usda")
+                return Output.Invalid("Use --streaming-level with --format usda.");
             var meshLod = p.GetValue(lod);
             if (meshLod != null && (target is not ("glb" or "psk" or "pskx" or "uemodel" or "usda") ||
                 meshLod != "all" && !uint.TryParse(meshLod, System.Globalization.NumberStyles.None, null, out _)))
@@ -132,6 +136,8 @@ internal static class Export
             if (level.HasValue && (target is not ("jpeg" or "webp") || level is < 1 or > 100))
                 return Output.Invalid("Use --quality 1–100 only with jpeg or webp.");
             var values = p.GetValue(ids) ?? [];
+            if (p.GetValue(streaming) != null && values.Length != 1)
+                return Output.Invalid("Select one World ID with --streaming-level.");
             var scope = p.GetValue(folder);
             var file = p.GetValue(manifest);
             if ((values.Length > 0 ? 1 : 0) + (scope != null ? 1 : 0) + (file != null ? 1 : 0) != 1 ||
@@ -145,6 +151,8 @@ internal static class Export
             }
             try
             {
+                if (p.GetValue(streaming) is { } selector && ResourceId.Parse(selector).Slot == null)
+                    return Output.Invalid("Pass a streaming object ID from inspect.");
                 foreach (var value in values)
                 {
                     var id = ResourceId.Parse(value);
@@ -152,7 +160,7 @@ internal static class Export
                     {
                         "media" => !id.IsPackage,
                         "json" => true,
-                        "embedded" => id.IsPackage,
+                        "embedded" or "cpp" => id.IsPackage,
                         "metadata" => id.IsPackage && id.Slot == null,
                         "raw" => id.Slot == null,
                         "hdr" => id.Slot != null,
@@ -161,7 +169,7 @@ internal static class Export
                         _ => !id.IsPackage || id.Slot != null
                     };
                     if (!valid)
-                        return Output.Invalid("Pass file IDs for media, package/file IDs for raw, package IDs for metadata, package/object IDs for embedded or JSON, JSON/LOCRES/LOCMETA/shader metadata file IDs for JSON, PNG/JPG/JPEG/BMP/SVG file IDs for raster output without --mip, object IDs for textures, materials and meshes or object/file IDs for audio.");
+                        return Output.Invalid("Pass file IDs for media, package/file IDs for raw, package IDs for metadata, package/object IDs for embedded, cpp or JSON, JSON/LOCRES/LOCMETA/shader metadata file IDs for JSON, PNG/JPG/JPEG/BMP/SVG file IDs for raster output without --mip, object IDs for textures, materials and meshes or object/file IDs for audio.");
                 }
             }
             catch (SelectionError) { return Output.Invalid("Pass valid resource IDs."); }
@@ -177,7 +185,7 @@ internal static class Export
             var settings = Profiles.Read(selection);
             try
             {
-                var query = new Query(values, directory, p.GetValue(overwrite), target, level, scope, file != null || scope != null || p.GetValue(background), file == null && scope == null, meshLod, mipSelection, includeSockets, geometry, p.GetValue(morphs));
+                var query = new Query(values, directory, p.GetValue(overwrite), target, level, scope, file != null || scope != null || p.GetValue(background), file == null && scope == null, meshLod, mipSelection, includeSockets, geometry, p.GetValue(morphs), p.GetValue(streaming));
                 if (p.GetValue(background))
                     return Jobs.Call(() => Daemon.Jobs("submit", cancellation, selection: selection, export: query));
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, export: query).Export!;

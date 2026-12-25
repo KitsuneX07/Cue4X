@@ -1,3 +1,4 @@
+using CUE4Parse.UE4.Objects.Engine;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
@@ -11,6 +12,24 @@ internal sealed class ObjectDependency(GameMount mount, ResourceIndex index)
     private readonly Lazy<ILookup<FPackageId, string>> packagesById = new(() =>
         mount.Provider.Files.Values.OfType<FIoStoreEntry>().Where(file => file.IsPackageData)
             .ToLookup(file => file.ChunkId.AsPackageId(), file => file.Path));
+
+    internal (string Id, UWorld World) ResolveWorld(string asset)
+    {
+        var parts = asset.Split('.');
+        if (parts.Length != 2 || !parts[0].StartsWith('/') || parts[1].Length == 0)
+            throw new SelectionError("unsupported");
+        var resource = new ResourceId(index.Version, mount.Provider.FixPath(parts[0] + ".umap"), true);
+        var package = mount.Provider.LoadPackage(index.Resolve(resource.ToString()).File);
+        var slots = Enumerable.Range(0, package.ExportMapLength).Where(i =>
+        {
+            var export = package.ResolvePackageIndex(new FPackageIndex(package, i + 1));
+            return export?.Name.Text == parts[1] && export.Outer is null or ResolvedPackageObject;
+        }).Take(2).ToArray();
+        if (slots.Length != 1) throw new SelectionError(slots.Length == 0 ? "not_found" : "ambiguous_source");
+        var world = Inspection.Decode(package, slots[0]) as UWorld
+            ?? throw new SelectionError("unsupported");
+        return (resource.Object(slots[0]).ToString(), world);
+    }
 
     internal (string Id, IPackage Package, int Slot) ResolveAsset(FPackageIndex pointer, string source)
     {
