@@ -69,6 +69,7 @@ public sealed class SceneExportTests(CliHost host) : CliTestBase(host)
 
             await Check(3, "not_found", ["export", world, ..options, "--materials", "--overwrite"]);
             Assert.Equal(scene, File.ReadAllText(path));
+            Mount("Painted.pak");
             Mount("Preview.pak");
             Mount("Bound.pak");
             foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures", "materials"), "*.pak"))
@@ -79,9 +80,11 @@ public sealed class SceneExportTests(CliHost host) : CliTestBase(host)
             string[] bound = ["--format", "usda", "--materials", "--output", "bound"];
             await Check(5, "unsupported", ["export", overridden, ..bound]);
             Assert.False(Directory.Exists(Path.Combine(directory.FullName, "bound")));
-            var scenes = await Check(0, null, ["export", gallery, preview, ..bound]);
+            var painted = await ObjectId("Painted");
+            var paintedClass = await ObjectId("Painted_C");
+            var scenes = await Check(0, null, ["export", gallery, preview, painted, paintedClass, ..bound]);
             var dependencies = new HashSet<string>();
-            foreach (var item in scenes.EnumerateArray())
+            foreach (var item in scenes.EnumerateArray().Take(2))
             {
                 var files = item.GetProperty("artifacts").EnumerateArray().ToArray();
                 Assert.Equal(4, files.Length);
@@ -105,7 +108,35 @@ public sealed class SceneExportTests(CliHost host) : CliTestBase(host)
                 dependencies.Add(png);
             }
             Assert.Equal(2, dependencies.Count);
-            Assert.Equal(6, Directory.GetFiles(Path.Combine(directory.FullName, "bound")).Length);
+            Assert.Equal(12, Directory.GetFiles(Path.Combine(directory.FullName, "bound")).Length);
+            var layers = new HashSet<string>();
+            foreach (var item in scenes.EnumerateArray().Skip(2))
+            {
+                var files = item.GetProperty("artifacts").EnumerateArray().ToArray();
+                string[] Paths(string role) => files.Where(file => file.GetProperty("role").GetString() == role)
+                    .Select(file => file.GetProperty("path").GetString()!).ToArray();
+                var stage = File.ReadAllText(Assert.Single(Paths("primary")));
+                var image = Assert.Single(Paths("texture"));
+                Assert.Contains(image, dependencies);
+                var worldScene = item.GetProperty("id").GetString() == painted;
+                var meshes = Paths("mesh");
+                Assert.Equal(worldScene ? 2 : 1, meshes.Length);
+                Assert.Equal(meshes.Length, Paths("material").Length);
+                for (var i = 0; i < meshes.Length; i++)
+                {
+                    Assert.Contains("@./" + Path.GetFileName(meshes[i]) + "@", stage);
+                    var geometry = File.ReadAllText(meshes[i]);
+                    Assert.Contains("/Materials/Slot_0>", geometry);
+                    var layer = Assert.Single(Paths("material"), path => geometry.Contains("@" + Path.GetFileName(path) + "@"));
+                    var fallback = worldScene && i == 0;
+                    Assert.Equal(fallback, dependencies.Contains(layer));
+                    var previewLayer = File.ReadAllText(layer);
+                    Assert.Contains("inputs:opacity = " + (fallback ? "0.75" : "0.25"), previewLayer);
+                    Assert.Contains("@" + Path.GetFileName(image) + "@", previewLayer);
+                    layers.Add(layer);
+                }
+            }
+            Assert.Equal(2, layers.Count);
             var galleryPath = scenes[0].GetProperty("path").GetString()!;
             File.Delete(galleryPath);
             await Check(4, "output_exists", ["export", gallery, ..bound]);

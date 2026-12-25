@@ -66,7 +66,7 @@ Move twice, Lost has a null second reference and Overlap starts both clips at ze
 lerp tracks and no raw keys. The second sequence repeats the root index
 in its compressed track map to exercise malformed input.
 
-Preview.pak imports Bound.pak from a two-actor Gallery, a Preview_C default root and an Overridden world whose second component has a non-null override sentinel. Mount the materials Paks for preview dependencies.
+Preview.pak imports Bound.pak from a two-actor Gallery, a Preview_C default root and an Overridden world whose second component has a non-null override sentinel. Painted.pak uses a null first slot and a Base override on two actors respectively, with the same Base override on Painted_C. Mount the materials Paks for preview dependencies.
 
 Scene.pak contains a persistent level with two static actors. Block.pak contains a generated class with a native default root. Both import the same triangle from Tile.pak. Mount those three Paks with GAME_UE4_27 and export Stage and Block_C slot 0 together as USDA. Run `uv run --python 3.12 --with usd-core python verify_scene.py OUT` from this directory to check composition, dependency closure, transforms and topology with OpenUSD.
 

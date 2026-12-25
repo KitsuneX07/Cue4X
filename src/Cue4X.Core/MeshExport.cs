@@ -5,6 +5,7 @@ using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.Assets.Exports;
+using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse_Conversion;
 using CUE4Parse_Conversion.Dto;
 using CUE4Parse_Conversion.Formats.Meshes;
@@ -44,7 +45,8 @@ internal static class MeshExport
     }
 
     internal static byte[] SceneMesh(UObject mesh, ETexturePlatform platform, string source,
-        MaterialExport? materials, List<RawExport.Output> outputs, List<MemberReceipt> shared)
+        MaterialExport? materials, List<RawExport.Output> outputs, List<MemberReceipt> shared,
+        string scene, FPackageIndex?[]? overrides)
     {
         var options = new ExportOptions(meshQuality: EMeshQuality.Highest, texturePlatform: platform,
             exportMaterials: false, exportMorphTargets: false, socketFormat: ESocketFormat.None);
@@ -54,7 +56,7 @@ internal static class MeshExport
         if (dto.LODs.Count != 1 || dto.LODs[0].IsNanite) throw new SelectionError("unsupported");
         if (dto.LODs[0].Vertices.Length == 0 || dto.LODs[0].Indices.Length == 0) throw new SelectionError("decode_failed");
         var bindings = mesh is UStaticMesh && materials != null
-            ? materials.Bind(source, dto.Materials, dto.LODs[0].Sections.Select(section => section.MaterialIndex), outputs, shared)
+            ? materials.Bind(source, dto.Materials, dto.LODs[0].Sections.Select(section => section.MaterialIndex), outputs, shared, scene, overrides)
             : null;
         var data = new UsdMeshFormat().BuildStaticMesh("Geometry", "Geometry", options, dto, bindings).Single().Data;
         // A scene companion must be standalone, including when names come from package data.

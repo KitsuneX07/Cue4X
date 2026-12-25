@@ -120,7 +120,8 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
     private readonly Dictionary<string, MemberReceipt> meshFiles = new();
 
     internal Dictionary<string, string> Bind(string source, MeshMaterialDto[] slots, IEnumerable<int> indices,
-        List<RawExport.Output> outputs, List<MemberReceipt> shared)
+        List<RawExport.Output> outputs, List<MemberReceipt> shared,
+        string? scene = null, FPackageIndex?[]? overrides = null)
     {
         // The USD writer deduplicates names before indexing prims by source slot.
         var original = slots.ToArray();
@@ -133,9 +134,11 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
         foreach (var i in indices.Distinct())
         {
             if ((uint)i >= slots.Length) throw new SelectionError("decode_failed");
-            var pointer = original[i].Material;
+            var replacement = overrides?.ElementAtOrDefault(i);
+            var overridden = replacement is { IsNull: false };
+            var pointer = overridden ? replacement : original[i].Material;
             if (pointer == null || pointer.IsNull) throw new SelectionError("not_found");
-            var (id, package, slot) = dependencies.ResolveAsset(pointer, source);
+            var (id, package, slot) = dependencies.ResolveAsset(pointer, overridden ? scene! : source);
             if (!layers.TryGetValue(id, out var file))
             {
                 file = "M_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
