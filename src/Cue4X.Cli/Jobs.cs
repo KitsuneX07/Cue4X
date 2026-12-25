@@ -7,7 +7,7 @@ internal static class Jobs
     internal static readonly object Shape = new
     {
         id = "string", state = "queued|running|completed|failed|canceled",
-        packagesRead = "integer (packages or inventory resources)", succeeded = "integer (pages)", failed = "integer (attempts)", error = "string|null"
+        packagesRead = "integer (packages, inventory resources or export attempts)", succeeded = "integer (pages or written items)", failed = "integer (attempts)", error = "string|null"
     };
 
     public static Command Create()
@@ -29,6 +29,7 @@ internal static class Jobs
                 "result" => new
                 {
                     items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
+                    exportFields = new { written = "boolean", path = "absolute output", bytes = "integer", artifacts = "member receipts", code = "failure" },
                     snapshotFields = Versions.SnapshotShape, diffFields = Versions.DiffShape,
                     next = "string|null", resultNext = "string|null",
                     scan = ScanCoverage.Shape, partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", conflicts = "integer" }
@@ -71,6 +72,16 @@ internal static class Jobs
         catch (Daemon.Unavailable) { return Daemon.Error(); }
         if (response.Items != null) return Output.Json(new { response.Items });
         if (response.Job != null) return Output.Json(response.Job);
+        if (response.Data?.Receipts is { } items)
+        {
+            if (start > 0 && start >= items.Length) return Paging.InvalidCursor();
+            var page = items.Skip(start).Take(count).ToArray();
+            var partial = response.Error == "job_canceled" || items.Any(i => !i.Written);
+            Output.Json(new { partial, items = page, resultNext = snapshot?.Next(start + count < items.Length, start + count) });
+            if (!partial) return 0;
+            var failure = response.Error ?? (items.All(i => !i.Written) ? items[0].Code! : "partial");
+            return Output.Error(failure == "job_canceled" ? Exit.Conflict : Export.Class(failure), failure, "Export incomplete.", "Check receipts before retrying.");
+        }
         if (response.Data is { Snapshot: not null } or { Diff: not null })
         {
             if (start != 0) return Paging.InvalidCursor();

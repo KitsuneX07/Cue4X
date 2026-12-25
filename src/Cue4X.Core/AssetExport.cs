@@ -16,7 +16,7 @@ public sealed record Artifact(string Id, bool Written, string? Path = null, long
 public static class AssetExport
 {
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, string directory, bool overwrite, string format, int? quality = null)
+        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null)
     {
         var textureFormat = format switch
         {
@@ -37,9 +37,9 @@ public static class AssetExport
         CheckDirectory(directory, profile.Root);
         for (var source = new DirectoryInfo(profile.Root); source != null; source = source.Parent)
             if (Linked(source.FullName) || source.Name.Contains('~')) throw new SelectionError("invalid_argument");
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var paths = destinations ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (format == "raw")
-            return RawExport.Write(mount.Provider, index, ids, directory, profile.Root, overwrite, paths);
+            return RawExport.Write(mount.Provider, index, ids, directory, profile.Root, overwrite, paths, token);
         var plans = new List<(string Id, IPackage? Package, int Slot, GameFile File, string Path)>();
         foreach (var id in ids)
         {
@@ -113,9 +113,10 @@ public static class AssetExport
                 Directory.CreateDirectory(directory);
                 CheckDirectory(directory, profile.Root);
                 if (Linked(plan.Path)) return new Artifact(plan.Id, false, Code: "io_error");
-                Publish(directory, plan.Path, bytes, overwrite);
+                Publish(directory, plan.Path, bytes, overwrite, token);
                 return new Artifact(plan.Id, true, plan.Path, bytes.LongLength);
             }
+            catch (OperationCanceledException) { return new Artifact(plan.Id, false, Code: "canceled"); }
             catch (IOException) when (!overwrite && File.Exists(plan.Path))
             {
                 return new Artifact(plan.Id, false, Code: "output_exists");
@@ -162,7 +163,7 @@ public static class AssetExport
         catch (Exception) { throw new SelectionError("decode_failed"); }
     }
 
-    internal static void Publish(string directory, string destination, byte[] bytes, bool overwrite)
+    internal static void Publish(string directory, string destination, byte[] bytes, bool overwrite, CancellationToken token = default)
     {
         var temp = Path.Combine(directory, Path.GetRandomFileName());
         var ownsTemp = false;
@@ -171,8 +172,10 @@ public static class AssetExport
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 ownsTemp = true;
+                token.ThrowIfCancellationRequested();
                 stream.Write(bytes);
             }
+            token.ThrowIfCancellationRequested();
             File.Move(temp, destination, overwrite);
             ownsTemp = false;
         }

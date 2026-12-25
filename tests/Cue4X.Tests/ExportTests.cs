@@ -64,6 +64,37 @@ public partial class CliTests
             foreach (var file in new[] { "Base.pak", "Base_1_P.pak", "tables/Tables.pak" })
                 File.Copy(Path.Combine(fixtures, file), Path.Combine(root.FullName, Path.GetFileName(file)));
             var package = (await Check(0, null, "search", "Shield"))[0].GetProperty("id").GetString()!;
+            File.WriteAllLines(Path.Combine(directory.FullName, "ids.txt"), [package, .. Enumerable.Repeat(package, 20)]);
+            var batch = await Check(6, "partial", "export", "--ids-file", "ids.txt", "--format", "json", "--output", "many");
+            Assert.Equal(21, batch.GetArrayLength());
+            Assert.True(batch[0].GetProperty("written").GetBoolean());
+            Assert.All(batch.EnumerateArray().Skip(1), item => Assert.False(item.GetProperty("written").GetBoolean()));
+            var folder = package.Split(':')[1] + ":Fixture/Content";
+            var tree = await Check(0, null, "export", "--folder", folder, "--format", "raw", "--output", "tree");
+            Assert.Contains(tree.EnumerateArray(), item => item.GetProperty("id").GetString() == package);
+            if (!independent)
+            {
+                var submitted = await Run(["export", "--ids-file", "ids.txt", "--format", "json", "--output", "queued", "--async"], directory.FullName, config, profile);
+                Assert.Equal(0, submitted.Exit);
+                Assert.Empty(submitted.Stderr);
+                var job = JsonLine(submitted.Stdout).GetProperty("id").GetString()!;
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                while (true)
+                {
+                    var status = await Run(["jobs", "status", job], directory.FullName, config, profile);
+                    var state = JsonLine(status.Stdout).GetProperty("state").GetString();
+                    if (state == "completed") break;
+                    Assert.True(state is "queued" or "running", status.Stdout);
+                    await Task.Delay(50, timeout.Token);
+                }
+                var page = await Run(["jobs", "result", job, "--limit", "1"], directory.FullName, config, profile);
+                Assert.Equal(6, page.Exit);
+                Assert.Equal("partial", JsonLine(page.Stderr).GetProperty("code").GetString());
+                var first = JsonLine(page.Stdout);
+                Assert.True(File.Exists(first.GetProperty("items")[0].GetProperty("path").GetString()));
+                var rest = await Check(6, "partial", "jobs", "result", job, "--cursor", first.GetProperty("resultNext").GetString()!);
+                Assert.Equal(20, rest.GetArrayLength());
+            }
             var shield = await ObjectId("Shield", 1);
             var records = await ObjectId("Records", 0);
             var labels = await ObjectId("Labels", 0);
