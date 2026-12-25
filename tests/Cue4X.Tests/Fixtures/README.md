@@ -44,3 +44,8 @@ share a name and have 100 and 200 cm edges at the highest LOD and half
 those lengths at the lower LOD. Rig binds its second vertex to tip and the
 others to root. Run `dotnet test tests/Cue4X.Tests --filter ExportMesh`
 to verify the exported GLBs in both mounting modes.
+
+The materials directory contains original UE4.27 instances and a separate
+one-pixel Swatch package. Child overrides Base opacity and inherits roughness,
+linear tint and two references to Swatch. Broken and Cycle exercise invalid
+and self-referencing parents. Regenerate with generate.py.

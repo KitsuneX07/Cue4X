@@ -20,6 +20,12 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
 
     if kind == 'SkeletalMesh':
         names.extend(['root', 'tip'])
+    if kind == 'MaterialInstanceConstant':
+        names.extend(['Parent', 'ObjectProperty', 'ScalarParameterValues', 'TextureParameterValues',
+                      'ArrayProperty', 'StructProperty', 'ScalarParameterValue', 'TextureParameterValue',
+                      'ParameterName', 'NameProperty', 'ParameterValue', 'FloatProperty',
+                      'VectorParameterValues', 'VectorParameterValue', 'LinearColor', 'Tint', 'Opacity', 'Roughness', 'Mask', 'Alpha', 'Base', 'Child', 'Broken', 'Cycle',
+                      'Texture2D', '/Game/Swatch', 'Swatch'])
     if kind == 'DataTable':
         names.extend(['RowStruct', 'ObjectProperty', 'First', 'Second'])
     if kind == 'StringTable':
@@ -36,12 +42,15 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     table = b''.join(string(key) + ints(0) for key in names)
     imports = name(names[1]) + name('Package') + ints(0) + name(names[3])
     imports += name(names[1]) + name('Class') + ints(-1) + name(kind)
+    if kind == 'MaterialInstanceConstant':
+        imports += name(names[1]) + name('Package') + ints(0) + name('/Game/Swatch')
+        imports += name(names[3]) + name('Texture2D') + ints(-3) + name('Swatch')
     import_offset = 256 + len(table)
     export_offset = import_offset + len(imports)
     header_size = export_offset + 104 * len(colors)
     summary = pack('<I', 0x9E2A83C1) + ints(-7, 0, 0, 0, 0, header_size)
     summary += string('None') + pack('<I', 0x80002200 if kind == 'Probe' else 0x80000200)
-    summary += ints(len(names), 256, 0, 0, len(colors), export_offset, 2, import_offset)
+    summary += ints(len(names), 256, 0, 0, len(colors), export_offset, len(imports) // 28, import_offset)
     # Empty optional summary fields, including engine versions and chunk IDs.
     summary += bytes(24 + 16 + 4 + 28 + 16 + 4 + 8 + 4)
     summary += ints(-1, header_size)
@@ -58,7 +67,30 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
     for red in colors:
         offset = header_size + len(payload)
         obj = b''
-        if kind == 'Probe':
+        if kind == 'MaterialInstanceConstant':
+            def prop(key, tag, data, extra=b''):
+                return name(key) + name(tag) + ints(len(data), 0) + extra + bytes(1) + data
+
+            def array(prefix, values, tag):
+                rows = b''.join(prop('ParameterName', 'NameProperty', name(key)) +
+                                prop('ParameterValue', tag, value) + name('None') for key, value in values)
+                key = prefix + 'ParameterValues'
+                struct = prop(key, 'StructProperty', rows, name(key[:-1]) + bytes(16))
+                return prop(key, 'ArrayProperty', ints(len(values)) + struct, name('StructProperty'))
+
+            if red:
+                obj += prop('Parent', 'ObjectProperty', ints(red))
+            obj += array('Scalar', [('Opacity', pack('<f', .75))] if red else
+                         [('Opacity', pack('<f', .25)), ('Roughness', pack('<f', .5))], 'FloatProperty')
+            if not red:
+                color = prop('ParameterValue', 'StructProperty', pack('<ffff', 1, .5, .25, .125),
+                             name('LinearColor') + bytes(16))
+                row = prop('ParameterName', 'NameProperty', name('Tint')) + color + name('None')
+                vector = prop('VectorParameterValues', 'StructProperty', row, name('VectorParameterValue') + bytes(16))
+                obj += prop('VectorParameterValues', 'ArrayProperty', ints(1) + vector, name('StructProperty'))
+                obj += array('Texture', [('Mask', ints(-4)), ('Alpha', ints(-4))], 'ObjectProperty')
+            obj += name('None') + ints(0) + bytes(32)
+        elif kind == 'Probe':
             # Last fragment, one nonzero property, then absent object GUID.
             obj = pack('<Hii', 0x300, red, 0)
         elif kind == 'SkeletalMesh':
@@ -133,7 +165,8 @@ def package(asset, colors, width=1, height=1, kind='Texture2D', wave=None):
             platform += ints(1, 64, length, length) + pack('<q', 0) + pixels
             platform += ints(width, height, 1, 0)
             obj += pack('<q', offset + len(obj) + 8 + len(platform)) + platform + name('None')
-        exports += ints(-2, 0, 0, 0) + name(asset) + ints(3)
+        label = ['Base', 'Child', 'Broken', 'Cycle'][len(exports) // 104] if kind == 'MaterialInstanceConstant' else asset
+        exports += ints(-2, 0, 0, 0) + name(label) + ints(3)
         exports += pack('<qq', len(obj), offset) + bytes(40) + ints(-1, 0, 0, 0, 0)
         payload += obj
     return {asset + '.uasset': summary.ljust(256, b'\0') + table + imports + exports,
@@ -156,6 +189,12 @@ Path(__file__).with_name('meshes').mkdir(exist_ok=True)
 pak('meshes/Meshes.pak', package('Rig', [100], kind='SkeletalMesh') |
     package('Triangle', [100, 200], kind='StaticMesh') |
     package('Other', [1], kind='Object'))
+
+Path(__file__).with_name('materials').mkdir(exist_ok=True)
+pak('materials/Instances.pak', package('Instances', [0, 1, 99, 4], kind='MaterialInstanceConstant'))
+pak('materials/Swatch.pak', package('Swatch', [81]))
+Path(__file__).with_name('materials').joinpath('duplicate').mkdir(exist_ok=True)
+pak('materials/duplicate/Swatch.pak', package('Swatch', [81, 42]))
 
 Path(__file__).with_name('tables').mkdir(exist_ok=True)
 pak('tables/Tables.pak', package('Records', [71], kind='DataTable') |
