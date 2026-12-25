@@ -36,6 +36,7 @@ static int Run(string[] args)
     root.Add(Info.Create());
     root.Add(Search.Create());
     root.Add(Inspect.Create());
+    root.Add(Refs.Create());
     root.Add(Jobs.Create());
     root.Add(Export.Create());
     root.Add(Daemon.Create());
