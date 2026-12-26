@@ -12,11 +12,11 @@ internal static class Info
             HelpName = "name-or-file",
             Description = "Saved name or local .json file. Defaults to CUE4X_PROFILE."
         };
-        var command = new CliCommand("info", "Report mounted sources and mapping availability without decoding properties.",
+        var command = new CliCommand("info", "Report sources under the profile root and mapping availability. Whole-game coverage is unknown.",
             "cue4x info --profile ./demo.json", new
             {
                 version = "string", mounted = "integer", unavailable = "integer", looseFiles = "integer",
-                mappings = "boolean", partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
+                mappings = "boolean", partial = "boolean", coverage = new { sourceScope = "profile-root", gameCoverage = "unknown", mounted = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer" }
             })
         {
             Cost = "Scan local files and mount archive indexes offline.",
@@ -59,7 +59,7 @@ internal static class Info
         Output.Json(new
         {
             result.Version, result.Mounted, result.Unavailable, result.LooseFiles, result.Mappings, result.Partial,
-            coverage = new { scanned = result.Mounted + result.LooseFiles, skipped = result.Unavailable }
+            coverage = new { sourceScope = "profile-root", gameCoverage = "unknown", result.Mounted, result.LooseFiles, scanned = result.Mounted + result.LooseFiles, skipped = result.Unavailable }
         });
         return result.Partial
             ? Output.Error(Exit.Partial, "partial", "Some archives are unavailable.",

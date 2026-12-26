@@ -118,8 +118,10 @@ Run `cue4x daemon status` to see `running`, completed provider opens (`opens`) a
 Run `cue4x info --profile ./demo.json` to open local Pak and IoStore indexes and loose files. For example, the generated Pak pair can produce the following summary (version abbreviated).
 
 ```json
-{"version":"...","mounted":2,"unavailable":0,"looseFiles":0,"mappings":false,"partial":false,"coverage":{"scanned":2,"skipped":0}}
+{"version":"...","mounted":2,"unavailable":0,"looseFiles":0,"mappings":false,"partial":false,"coverage":{"sourceScope":"profile-root","gameCoverage":"unknown","mounted":2,"looseFiles":0,"scanned":2,"skipped":0}}
 ```
+
+For info and search, `coverage.sourceScope` is `profile-root`. Only recognized sources under the configured root count. `coverage.gameCoverage` stays `unknown` even with `partial:false`. Compare `coverage.mounted` and `coverage.looseFiles` across operations. Search reports `coverage.conflicts` across the entire mounted index before filtering, counting paths with equal-priority sources that cannot be resolved. Info skips this check, so an omitted count is unknown.
 
 Coverage counts sources. Each mounted archive and each indexed loose file contributes one to `scanned`. Each unavailable archive contributes one to `skipped`. A companion .ucas file belongs to its .utoc source. A loaded mapping sets `mappings` to true. Check individual properties separately. If no archive mounts and no loose package is available, expect `mount_failed`. Use `profile check` to diagnose missing local inputs.
 
