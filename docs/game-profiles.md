@@ -29,7 +29,8 @@ A minimal profile needs an explicit directory and a preset. This illustrative `d
 
 | Field | Meaning |
 | --- | --- |
-| `root` | Required directory containing game data. Only enumerate files under this root. |
+| `root` | Single local game directory. Supply exactly one of `root` and `roots`. |
+| `roots` | Nonempty ordered array of local directories, for example `["base/Game","extras/Game"]`. Resolve each beside the source JSON. Named profiles save absolute paths. |
 | `game` | Required preset ID. Reject unknown names and numeric enum values. |
 | `texturePlatform` | Optional texture platform. Default to `DesktopMobile`. |
 | `versioning` | Optional overrides for `customVersions`, `options` and `mapStructTypes`. |
@@ -43,7 +44,7 @@ Use the selected preset's defaults for omitted settings. Follow the [FModel vers
 
 ## Reuse a profile
 
-Local profiles are stored under `Cue4X/profiles` in the user's application data directory. Set `CUE4X_CONFIG_HOME` to an absolute private configuration directory to isolate the store. Keep it outside the game root. Use a single filename component without a leading dash, trailing space or dot, reserved device name, or `.json` suffix. Creation and replacement check all configured local inputs before saving. Only the key file path is copied. Use `profile list --limit 1` and pass the returned `next` to `--cursor` for the next page.
+Local profiles are stored under `Cue4X/profiles` in the user's application data directory. Set `CUE4X_CONFIG_HOME` to an absolute private configuration directory to isolate the store. Keep it outside every game directory. A successful profile check requires access to every configured directory. Mounting can still return partial results when one directory becomes unavailable. Use a single filename component without a leading dash, trailing space or dot, reserved device name, or `.json` suffix. Creation and replacement check all configured local inputs before saving. Only the key file path is copied. Use `profile list --limit 1` and pass the returned `next` to `--cursor` for the next page.
 
 
 The following sequence registers a local file as a named profile, checks its inputs, and queries the game.

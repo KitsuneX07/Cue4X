@@ -14,6 +14,14 @@ public sealed class InvalidSetting(string field, string? hint = null) : Exceptio
 
 public sealed record LocalProfile(string Root, string Game, VersionContainer Versions, string? Mappings, string? KeysFile)
 {
+    public IReadOnlyList<string> Roots { get; private init; } = [Root];
+
+    public void CheckDestination(string directory)
+    {
+        foreach (var root in Roots)
+            AssetExport.CheckDirectory(directory, root);
+    }
+
     public static string Resolve(string path, string directory, string field)
     {
         if (string.IsNullOrWhiteSpace(path) || path.Replace('\\', '/').StartsWith("//") ||
@@ -68,6 +76,7 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
 
     public static IReadOnlyDictionary<string, string> InputFields { get; } = new Dictionary<string, string>
     {
+        ["roots"] = "nonempty ordered array of local directories, exclusive with root",
         ["root"] = "string (local directory)",
         ["game"] = "string (exact preset ID)",
         ["texturePlatform"] = "string (exact platform ID, default DesktopMobile)",
@@ -149,14 +158,26 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
 
         var versions = new VersionContainer(Enum.Parse<EGame>(game), Enum.Parse<ETexturePlatform>(platform),
             customVersions: custom, optionOverrides: options, mapStructTypesOverrides: maps);
-        var root = Input("root");
+        string[] roots;
+        if (data.TryGetProperty("roots", out var paths))
+        {
+            if (data.TryGetProperty("root", out _) || paths.ValueKind != JsonValueKind.Array || paths.GetArrayLength() == 0)
+                throw new InvalidSetting("roots");
+            roots = paths.EnumerateArray().Select(path => path.ValueKind == JsonValueKind.String
+                ? Resolve(path.GetString()!, directory, "roots") : throw new InvalidSetting("roots")).ToArray();
+        }
+        else
+            roots = [Input("root")];
+        var root = roots[0];
+        var identity = roots.Length == 1 ? root : JsonSerializer.Serialize(roots);
         return new LocalProfile(root, game, versions,
-            data.TryGetProperty("mappings", out _) ? Input("mappings") : keys != null ? null : endpoint?.Cache(file, root, game),
+            data.TryGetProperty("mappings", out _) ? Input("mappings") : keys != null ? null : endpoint?.Cache(file, identity, game),
             data.TryGetProperty("keysFile", out _) ? Input("keysFile") : null)
         {
+            Roots = roots,
             MappingsEndpoint = endpoint,
             KeysEndpoint = keys,
-            KeyCache = keys == null ? null : AuthorizedCache.Location(file, root, game, keys, endpoint)
+            KeyCache = keys == null ? null : AuthorizedCache.Location(file, identity, game, keys, endpoint)
         };
     }
 

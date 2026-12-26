@@ -6,12 +6,12 @@ namespace Cue4X.Core;
 public sealed record ProfileCheck(string Game, bool Root, bool? Mappings, bool? KeysFile)
 {
     public static ProfileCheck Check(LocalProfile profile) => new(profile.Game,
-        Available(() =>
+        profile.Roots.All(root => Available(() =>
         {
-            using var entries = Directory.EnumerateFileSystemEntries(profile.Root).GetEnumerator();
+            using var entries = Directory.EnumerateFileSystemEntries(root).GetEnumerator();
             entries.MoveNext();
             return true;
-        }),
+        })),
         profile.Mappings is null && (profile.KeyCache is null || profile.MappingsEndpoint is null) ? null : Available(() =>
         {
             using var input = new MemoryStream(profile.MappingBytes()!);

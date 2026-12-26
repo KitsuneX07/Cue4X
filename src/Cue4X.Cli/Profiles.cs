@@ -13,7 +13,8 @@ internal static class Profiles
     private static object Input(bool named) => new
     {
         location = named ? "--from" : "direct .json file",
-        required = new[] { "root", "game" },
+        required = new[] { "game" },
+        exactlyOneOf = new[] { "root", "roots" },
         fields = LocalProfile.InputFields.Where(pair => named || !LocalProfile.EndpointFields.ContainsKey(pair.Key))
             .ToDictionary(),
         nullable = false,
@@ -38,14 +39,14 @@ internal static class Profiles
 
     public static Command Create()
     {
-        var file = new Argument<string>("name-or-file") { Description = "Saved name or local .json file. Resolve inputs beside it. Require root and game strings. mappingsEndpoint and keysEndpoint require a saved name. See schema profile check." };
-        var check = new CliCommand("check", "Validate a local profile and its inputs offline.", Example,
+        var file = new Argument<string>("name-or-file") { Description = "Saved name or local .json file. Resolve inputs beside it. Require game and either root or a nonempty roots array. mappingsEndpoint and keysEndpoint require a saved name. See schema profile check." };
+        var check = new CliCommand("check", "Validate every configured directory and local input offline.", Example,
             new { game = "string", root = "boolean", mappings = "boolean|null", keysFile = "boolean|null" })
         {
             ProfileInput = Input(false),
             Cost = "Local reads only, no mount or network.",
             Errors = ["invalid_argument", "invalid_field", "io_error", "internal"],
-            Recovery = "Check root and game in the JSON and verify access to configured files.",
+            Recovery = "Check game and either root or roots in the JSON and verify access to configured files.",
         };
         check.Add(file);
         check.SetAction(p => Execute(() => Check(Read(p.GetValue(file)!))));
@@ -68,7 +69,7 @@ internal static class Profiles
     private static Command Save(bool update)
     {
         var name = new Argument<string>("name") { Description = "Saved name without a .json suffix." };
-        var from = new Option<string>("--from") { Required = !update, HelpName = "file", Description = "Offline JSON with root and game strings. Use mappings or mappingsEndpoint, keysFile or keysEndpoint. Each endpoint requires HTTPS url and path strings. See schema profile create." };
+        var from = new Option<string>("--from") { Required = !update, HelpName = "file", Description = "Offline JSON with game and either root or a nonempty roots array. Use mappings or mappingsEndpoint, keysFile or keysEndpoint. Each endpoint requires HTTPS url and path strings. See schema profile create." };
         var verb = update ? "update" : "create";
         var description = update
             ? "Refresh mappingsEndpoint and keysEndpoint over HTTPS or replace settings offline with --from."
@@ -171,9 +172,20 @@ internal static class Profiles
         return Output.Json(new { items, next = paging.Next(offset + limit < inventory.Count, offset + limit) });
     }
 
+    private static void CheckStore(LocalProfile profile)
+    {
+        foreach (var root in profile.Roots)
+        {
+            var relative = Path.GetRelativePath(root, DirectoryPath);
+            if (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar))
+                throw new InvalidSetting(profile.Roots.Count == 1 ? "root" : "roots");
+        }
+    }
+
     private static int Refresh(string name)
     {
         var profile = LocalProfile.ReadSaved(Saved(name));
+        CheckStore(profile);
         if (profile.MappingsEndpoint == null && profile.KeysEndpoint == null)
             throw new InvalidSetting("mappingsEndpoint", "Configure mappingsEndpoint or keysEndpoint with profile update NAME --from FILE before refreshing.");
         if (Validate(ProfileCheck.Check(profile.LocalInputs())) is int failure)
@@ -205,12 +217,13 @@ internal static class Profiles
         var local = profile.LocalInputs();
         if (Validate(ProfileCheck.Check(local)) is int failure)
             return failure;
-        var relative = Path.GetRelativePath(profile.Root, DirectoryPath);
-        if (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar))
-            throw new InvalidSetting("root");
+        CheckStore(profile);
 
         var data = JsonNode.Parse(json)!;
-        data["root"] = profile.Root;
+        if (data["roots"] != null)
+            data["roots"] = JsonSerializer.SerializeToNode(profile.Roots);
+        else
+            data["root"] = profile.Root;
         if (profile.MappingsEndpoint == null && profile.Mappings != null)
             data["mappings"] = profile.Mappings;
         if (profile.KeysFile != null)
@@ -282,7 +295,7 @@ internal static class Profiles
         catch (JsonException)
         {
             return Output.Error(Exit.InvalidRequest, "invalid_argument", "Invalid profile JSON.",
-                "Remove duplicate fields and check JSON syntax. Include root and game.", "profile");
+                "Remove duplicate fields and check JSON syntax. Include game and either root or roots.", "profile");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
