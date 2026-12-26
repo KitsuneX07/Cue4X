@@ -45,6 +45,33 @@ public sealed class RefsTests(CliHost host, Xunit.Abstractions.ITestOutputHelper
     }
 
     [Fact]
+    public void IndexStorageChecksEveryRootAndExistingFiles()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(temp.FullName, "demo.json");
+            var settings = LocalProfile.Parse(profile, """{"game":"GAME_UE4_27","roots":["one","two"]}""");
+            var config = Path.Combine(temp.FullName, "private");
+            string? Locate(string home) => Cue4X.Cli.IndexBuild.Location(profile, settings, home);
+            Assert.Null(Locate(Path.Combine(temp.FullName, "two", "nested")));
+            var file = Assert.IsType<string>(Locate(config));
+            Assert.False(Directory.Exists(config));
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            Directory.CreateDirectory(file);
+            Assert.Null(Locate(config));
+            var occupied = Path.Combine(temp.FullName, "occupied");
+            File.WriteAllText(occupied, "keep");
+            Assert.Null(Locate(occupied));
+            Assert.Equal("keep", File.ReadAllText(occupied));
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+
+    [Fact]
     public void IncomingPakHonorsCancellationAndExactContentFolders()
     {
         var root = Directory.CreateTempSubdirectory();
@@ -101,34 +128,38 @@ public sealed class RefsTests(CliHost host, Xunit.Abstractions.ITestOutputHelper
             WritePackage(root, "Other/B", "/Game/Missing");
             WritePackage(root, "C", "/Game/B");
 
+            string config;
             long lastIndependent = 0;
             async Task<JsonElement> Query(string path, int exit, params string[] options)
             {
-                var search = await Run(["search", path], profile: profile);
+                var search = await Run(["search", path], profile: profile, config: config);
                 var id = JsonLine(search.Stdout).GetProperty("items").EnumerateArray()
                     .Single(row => row.GetProperty("id").GetString()!.EndsWith("/Content/" + path)).GetProperty("id").GetString()!;
                 string[] args = ["refs", id, ..options];
-                var result = await Run(args, profile: profile);
+                var result = await Run(args, profile: profile, config: config);
                 Assert.True(result.Exit == exit, result.Stderr + result.Stdout);
                 var independent = System.Diagnostics.Stopwatch.StartNew();
-                Assert.Equal(result, await Run([..args, "--no-daemon"], profile: profile));
+                Assert.Equal(result, await Run([..args, "--no-daemon"], profile: profile, config: config));
                 lastIndependent = independent.ElapsedMilliseconds;
                 if (exit == 0) Assert.Empty(result.Stderr);
                 else Assert.Equal("partial", JsonLine(result.Stderr).GetProperty("code").GetString());
                 return JsonLine(result.Stdout);
             }
 
-            var unsafeProfile = Path.Combine(root.FullName, "unsafe.json");
-            File.WriteAllText(unsafeProfile, """{"game":"GAME_UE4_27","root":"."}""");
-            var blocked = await Run(["index", "build"], profile: unsafeProfile);
+            config = Path.Combine(root.FullName, "unsafe");
+            var blocked = await Run(["index", "build"], profile: profile, config: config);
             Assert.Equal(5, blocked.Exit);
             Assert.Empty(blocked.Stdout);
             Assert.Equal("index_unavailable", JsonLine(blocked.Stderr).GetProperty("code").GetString());
-            Assert.False(File.Exists(unsafeProfile + ".refs"));
-            var cache = profile + ".refs";
+            Assert.Equal("live", (await Query("B.uasset", 0)).GetProperty("source").GetString());
+            Assert.False(Directory.Exists(config));
+            config = Path.Combine(directory.FullName, "private");
+            var indexes = Path.Combine(config, "Cue4X", "indexes");
+            var legacy = profile + ".refs";
+            File.WriteAllText(legacy, "keep");
             async Task Build(int exit)
             {
-                var result = await Run(["index", "build"], profile: profile);
+                var result = await Run(["index", "build"], profile: profile, config: config);
                 Assert.True(result.Exit == exit, result.Stderr + result.Stdout);
                 Assert.Equal(exit != 0, JsonLine(result.Stdout).GetProperty("partial").GetBoolean());
                 if (exit == 0) Assert.Empty(result.Stderr);
@@ -138,10 +169,12 @@ public sealed class RefsTests(CliHost host, Xunit.Abstractions.ITestOutputHelper
             var live = await Query("B.uasset", 0, "--limit", "1");
             var elapsed = lastIndependent;
             Assert.Equal("live", live.GetProperty("source").GetString());
-            Assert.False(File.Exists(cache));
+            Assert.False(Directory.Exists(config));
             var timer = System.Diagnostics.Stopwatch.StartNew();
             await Build(0);
             var buildTime = timer.ElapsedMilliseconds;
+            var cache = Assert.Single(Directory.GetFiles(indexes));
+            Assert.Equal("keep", File.ReadAllText(legacy));
             var first = await Query("B.uasset", 0, "--limit", "1");
             log.WriteLine($"live={elapsed} build={buildTime} reuse={lastIndependent} bytes={new FileInfo(cache).Length}");
             Assert.Equal("index", first.GetProperty("source").GetString());
@@ -152,6 +185,24 @@ public sealed class RefsTests(CliHost host, Xunit.Abstractions.ITestOutputHelper
             var last = await Query("B.uasset", 0, "--cursor", first.GetProperty("next").GetString()!);
             Assert.EndsWith("/C.uasset", Assert.Single(last.GetProperty("items").EnumerateArray()).GetProperty("id").GetString());
             Assert.Empty((await Query("Other/B.uasset", 0)).GetProperty("items").EnumerateArray());
+            File.Copy(cache, legacy, true);
+            File.Delete(cache);
+            Assert.Equal("live", (await Query("B.uasset", 0)).GetProperty("source").GetString());
+            var original = profile;
+            profile = Path.Combine(directory.CreateSubdirectory("other").FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"../data"}""");
+            await Build(0);
+            Assert.False(File.Exists(cache));
+            Assert.Equal("index", (await Query("B.uasset", 0)).GetProperty("source").GetString());
+            var saved = Directory.CreateDirectory(Path.Combine(config, "Cue4X", "profiles"));
+            File.WriteAllText(Path.Combine(saved.FullName, "demo.json"),
+                JsonSerializer.Serialize(new { game = "GAME_UE4_27", root = root.FullName }));
+            profile = "demo";
+            await Build(0);
+            Assert.Equal("index", (await Query("B.uasset", 0)).GetProperty("source").GetString());
+            Assert.Equal(2, Directory.GetFiles(indexes, "*.refs").Length);
+            profile = original;
+            Assert.Equal("live", (await Query("B.uasset", 0)).GetProperty("source").GetString());
             File.WriteAllBytes(cache, [1, 2]);
             Assert.Equal("live", (await Query("B.uasset", 0)).GetProperty("source").GetString());
             await Build(0);
@@ -190,6 +241,7 @@ public sealed class RefsTests(CliHost host, Xunit.Abstractions.ITestOutputHelper
         var directory = Directory.CreateTempSubdirectory();
         try
         {
+            var config = Path.Combine(directory.FullName, "private");
             var profile = Path.Combine(directory.FullName, "demo.json");
             File.WriteAllText(profile, """{"game":"GAME_UE5_0","root":"data"}""");
             var root = directory.CreateSubdirectory("data");
@@ -197,9 +249,9 @@ public sealed class RefsTests(CliHost host, Xunit.Abstractions.ITestOutputHelper
 
             async Task<JsonElement> Check(int exit, string? code, params string[] args)
             {
-                var result = await Run(args, profile: profile);
+                var result = await Run(args, profile: profile, config: config);
                 Assert.True(result.Exit == exit, result.Stderr + result.Stdout);
-                Assert.Equal(result, await Run([..args, "--no-daemon"], profile: profile));
+                Assert.Equal(result, await Run([..args, "--no-daemon"], profile: profile, config: config));
                 if (code == null) Assert.Empty(result.Stderr);
                 else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
                 if (exit is 0 or 6) return JsonLine(result.Stdout);
@@ -239,7 +291,7 @@ public sealed class RefsTests(CliHost host, Xunit.Abstractions.ITestOutputHelper
 
             WritePackage(root, "Legacy", "/Game/Missing", ue5: true);
             TitleMediaTests.Pak(Path.Combine(root.FullName, "Bad.pak"), "Bad.uasset", [1]);
-            var built = await Run(["index", "build"], profile: profile);
+            var built = await Run(["index", "build"], profile: profile, config: config);
             Assert.Equal(6, built.Exit);
             Assert.Equal("partial", JsonLine(built.Stderr).GetProperty("code").GetString());
             Assert.Equal(4, JsonLine(built.Stdout).GetProperty("coverage").GetProperty("outside").GetInt32());
