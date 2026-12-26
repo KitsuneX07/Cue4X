@@ -25,7 +25,7 @@ For preview, export and jobs result, check each failed item's code and hint, inc
 
 ## Narrow the selection
 
-Search defaults to packages. Try `cue4x search --children --kind all` to see immediate folders too. Use `cue4x search --under Fixture/Content` without a trailing slash. All path modes ignore case. Literal searches substrings, glob matches the entire path (`*` and `?` can cross /), and regex searches anywhere unless anchored. Try `cue4x search '*Shield.uasset' --match glob` or `cue4x search '^Fixture/Content/Shield[.]uasset$' --match regex`.
+Read `cue4x schema search` for required fields by mode. For a directory reuse path with --under. For a group repeat without --group to get IDs. Search defaults to packages. Try `cue4x search --children --kind all` to see immediate folders too. Use `cue4x search --under Fixture/Content` without a trailing slash. All path modes ignore case. Literal searches substrings, glob matches the entire path (`*` and `?` can cross /), and regex searches anywhere unless anchored. Try `cue4x search '*Shield.uasset' --match glob` or `cue4x search '^Fixture/Content/Shield[.]uasset$' --match regex`.
 
 For empty results, `scope` describes the virtual directory before filtering. `present` means root or indexed descendants, `missing` means no indexed descendants with complete index coverage, and `unknown` means incomplete index coverage prevents deciding. Check partial and scan coverage separately. For properties supply text or --under and a top-level --property. In PowerShell 7.3+ Standard mode use `cue4x search Shield --scan properties --property Score --value '"41"'` for a JSON string. Unquoted 41, true and null retain their JSON types.
 

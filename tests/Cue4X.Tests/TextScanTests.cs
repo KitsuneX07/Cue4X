@@ -34,6 +34,9 @@ public sealed class TextScanTests(CliHost host) : CliTestBase(host)
     [Fact]
     public async Task TextPagesAndJobsReadTablesWithoutMappings()
     {
+        var schema = JsonLine(await Success("schema", "search")).GetProperty("result");
+        var textMode = schema.GetProperty("modes").GetProperty("text");
+        Assert.Contains("--offset", textMode.GetProperty("inspect").GetProperty("text").GetString());
         var directory = Directory.CreateTempSubdirectory();
         try
         {
@@ -55,6 +58,9 @@ public sealed class TextScanTests(CliHost host) : CliTestBase(host)
             {
                 var response = await Check(6, "search", query, "--scan", "text", "--kind", "file");
                 var item = Assert.Single(response.GetProperty("items").EnumerateArray());
+                foreach (var field in textMode.GetProperty("itemRequired").EnumerateArray())
+                    Assert.True(item.TryGetProperty(field.GetString()!, out _));
+                Assert.Equal(JsonValueKind.Null, response.GetProperty("resultNext").ValueKind);
                 Assert.Equal(source, item.GetProperty("source").GetString());
                 var id = item.GetProperty("id").GetString()!;
                 var selected = item.TryGetProperty("offset", out var offset)
@@ -137,6 +143,7 @@ public sealed class TextScanTests(CliHost host) : CliTestBase(host)
                 await Task.Delay(50);
             }
             var result = await Check(6, "jobs", "result", job);
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("resultNext").ValueKind);
             Assert.Equal(key.GetRawText(), result.GetProperty("items")[0].GetRawText());
         }
         finally

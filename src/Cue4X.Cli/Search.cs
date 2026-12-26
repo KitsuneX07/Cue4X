@@ -61,7 +61,7 @@ internal static class Search
         var objectType = new Option<string>("--type") { Description = "Exact export class with --scan." };
         var property = new Option<string>("--property") { Description = "Exact top-level name with --scan properties. Each occurrence retains at." };
         var value = new Option<string>("--value") { Description = "JSON scalar with --property (quoted string, number, boolean or null)." };
-        var group = new Option<string>("--group") { Description = "directory or size from index, type with --scan exports. Fixed group fields." };
+        var group = new Option<string>("--group") { Description = "directory or size from index, type with --scan exports. Excludes --fields. See cue4x schema search for row fields and inspect selectors." };
         var background = new Option<bool>("--async") { Arity = ArgumentArity.Zero, Description = "Queue this page on Windows x64. Use jobs status and jobs result. Excludes --no-daemon." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
@@ -69,6 +69,40 @@ internal static class Search
             "cue4x search Shield --limit 5", new
             {
                 submission = Jobs.Shape, scan = ScanCoverage.Shape,
+                required = new[] { "items", "scope", "next", "partial", "coverage" },
+                projection = "Resources retain id. path and kind default on, selectable with --fields. Groups exclude --fields.",
+                modes = new
+                {
+                    paths = new { when = "Default package paths. Use --kind file or all for files.", itemRequired = new[] { "id" }, follow = "Pass id to inspect." },
+                    directories = new { when = "--kind all or directory without --ext. --children limits depth for all kinds.", directoryRequired = new[] { "path", "kind" }, follow = "Directories lack id. Repeat with --under path." },
+                    groups = new { when = "--group directory or size on indexed packages or files", itemRequired = new[] { "group", "count", "bytes" } },
+                    exports = new { when = "--scan exports", itemRequired = new[] { "id", "type" }, follow = "Inspect object id. --group type replaces rows with group,count only." },
+                    properties = new { when = "--scan properties requires exact --property, optional --value JSON scalar including null", itemRequired = new[] { "id", "type", "at" }, follow = "inspect <id> --at <at> for each occurrence" },
+                    text = new
+                    {
+                        when = "--scan text requires literal content. Defaults to all. --type selects packages and conflicts with --kind file. No grouping or property filters.",
+                        itemRequired = new[] { "id", "source", "context" },
+                        objectOnly = "type",
+                        inspect = new
+                        {
+                            property = "Object id + --at",
+                            stringTable = "stringTable.key and stringTable.value require index. Object id + --entry index. Add --at /0 for key or /1 for value.",
+                            dataTable = "dataTable.name and dataTable.field require index. Object id + --entry index. dataTable.field also requires --at relative to row.",
+                            text = "File id + --offset offset (plain text and Lua source)",
+                            documents = "json.string, locres.* and locmeta.*: file id + --at. Keep distinct ids across cultures."
+                        }
+                    },
+                    submission = Jobs.Submission,
+                    result = "jobs result <id> adds resultNext (string|null). Drain with --cursor on that job before using next."
+                },
+                constraints = new
+                {
+                    objects = "exports and properties require path text or --under, package kind and optional exact --type. --property and --value only for properties.",
+                    scope = "Directory before filtering. Missing requires complete index evidence. coverage describes mount and conflicts.",
+                    paging = "Use next with --cursor on identical search until null. Synchronous scans include resultNext=null.",
+                    scan = "Only --scan adds scan. packages counts attempts and exports counts slots. failed counts errors. truncated means a bound excluded work. Failed operations, unsupported text values or truncation imply incomplete, partial and exit 6 even without hits.",
+                    text = "Only text adds scan.text. visited counts nodes and table entries or rows. matches counts values before paging. unsupported counts unsupported values or tables. mappingRequired is part of failed. files counts attempts including oversized failures, fileBytes sums admitted sizes. Over 8 MiB fails and continues. Beyond 100 files or 32 MiB stops before admission. limit identifies truncation or is null."
+                },
                 items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property or document selector", source = "property|stringTable.key|stringTable.value|dataTable.name|dataTable.field|text|json.string|locres.namespace|locres.key|locres.translation|locmeta.nativeCulture|locmeta.nativeLocRes|locmeta.compiledCultures", offset = "Unicode scalar position in plain text", index = "zero-based table entry or row for inspect --entry with id and optional row-relative --at", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
                 scope = "present|missing|unknown", next = "string|null", partial = "boolean", coverage = new { sourceScope = "profile-root", gameCoverage = "unknown", mounted = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer", conflicts = "integer" }
             })

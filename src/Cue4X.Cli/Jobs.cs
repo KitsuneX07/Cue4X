@@ -41,7 +41,7 @@ internal static class Jobs
                     failure = "Read stderr code and hint. Failed work can have no stdout. Export receipts can accompany all-failed or canceled results.",
                     modes = new
                     {
-                        search = new { required = new[] { "items", "scope", "coverage", "partial", "next", "resultNext" }, scope = "string|null", scan = "scan modes only", items = "Submitted projection or group rows" },
+                        search = new { required = new[] { "items", "scope", "coverage", "partial", "next", "resultNext" }, scope = "string|null", scan = "scan modes only", items = "See schema search result.modes for submitted rows and inspect selectors" },
                         export = new { required = new[] { "items", "partial", "resultNext" }, item = new
                         {
                             id = "string", written = "boolean", path = "string|null", bytes = "integer|null",
