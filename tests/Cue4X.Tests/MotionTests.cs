@@ -134,7 +134,13 @@ public sealed class MotionTests(CliHost host) : CliTestBase(host)
             var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
             Assert.True(result.Exit == exit, result.Stderr);
             if (code == null) Assert.Empty(result.Stderr);
-            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            else
+            {
+                var error = JsonLine(result.Stderr);
+                Assert.Equal(code, error.GetProperty("code").GetString());
+                if (code == "codec_unavailable")
+                    Assert.Contains("source sequence", error.GetProperty("hint").GetString());
+            }
             if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
             Assert.Empty(result.Stdout);
             return default;
