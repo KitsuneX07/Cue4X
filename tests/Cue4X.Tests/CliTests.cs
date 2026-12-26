@@ -33,6 +33,11 @@ public sealed class CliTests(CliHost host) : CliTestBase(host)
     {
         var index = JsonLine(await Success("schema"));
         Assert.Equal(1, index.GetProperty("contractMajor").GetInt32());
+        var execution = index.GetProperty("execution");
+        var exits = execution.GetProperty("exitCodes");
+        Assert.Equal(Enumerable.Range(0, 7), exits.EnumerateObject().Select(e => int.Parse(e.Name)));
+        Assert.Contains("stdout", exits.GetProperty("6").GetString());
+        Assert.True(execution.GetProperty("stderr").TryGetProperty("code", out _));
         var commands = index.GetProperty("commands").Deserialize<string[]>()!;
         Assert.Contains("schema", commands);
         Assert.Contains("games search", commands);
@@ -44,6 +49,18 @@ public sealed class CliTests(CliHost host) : CliTestBase(host)
             var detail = JsonLine(await Success(["schema", ..path]));
             Assert.Equal(name, detail.GetProperty("command").GetString());
             var help = await Success(["help", ..path]);
+            Assert.Contains(exits.GetProperty("6").GetString()!, help);
+            if (name is "search" or "export" or "snapshot" or "diff")
+            {
+                var submission = detail.GetProperty("submission");
+                Assert.Equal("string", submission.GetProperty("required").GetProperty("id").GetString());
+                Assert.Contains(submission.GetProperty("workflow").GetString()!, help);
+            }
+            if (name == "jobs result")
+            {
+                Assert.Equal(["--limit", "--cursor"], detail.GetProperty("options").EnumerateArray().Select(o => o.GetProperty("name").GetString()));
+                Assert.Equal(["search", "export", "snapshot", "diff"], detail.GetProperty("result").GetProperty("modes").EnumerateObject().Select(m => m.Name));
+            }
             var example = detail.GetProperty("example").GetString()!;
             Assert.Contains(example, help);
             if (name.StartsWith("jobs ", StringComparison.Ordinal) || name is "snapshot" or "diff" or "info" or "search" or "inspect" or "refs" or "preview" or "export" || name.StartsWith("daemon ", StringComparison.Ordinal) || name.StartsWith("profile ", StringComparison.Ordinal))

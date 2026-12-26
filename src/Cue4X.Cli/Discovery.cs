@@ -18,6 +18,18 @@ internal static class Discovery
 {
     private const int ContractMajor = 1;
 
+    private static readonly Dictionary<int, string> ExitCodes = new()
+    {
+        [(int)Exit.Success] = "Success, including empty results or accepted submission",
+        [(int)Exit.Internal] = "Internal failure",
+        [(int)Exit.InvalidRequest] = "Invalid request",
+        [(int)Exit.NotFound] = "Target absent in the available scope",
+        [(int)Exit.Conflict] = "Conflict or job pending/canceled",
+        [(int)Exit.Unavailable] = "Data, capability or I/O unavailable",
+        [(int)Exit.Partial] = "Keep successes on stdout and inspect stderr. Treat coverage as incomplete"
+    };
+    private const string Recovery = "Branch on exit and stderr JSON code, never message text. Follow hint.";
+
     public static int Show(Command root, string[] path, bool schema)
     {
         var command = root;
@@ -30,12 +42,19 @@ internal static class Discovery
 
         if (!schema)
             return Help(command);
+        var execution = new
+        {
+            exitCodes = ExitCodes, recovery = Recovery,
+            stderr = new { code = "string", message = "string", hint = "string", field = "optional string", stage = "optional string", unavailable = "optional integer" }
+        };
         if (command is not CliCommand task)
-            return Output.Json(new { contractMajor = ContractMajor, commands = Commands(command) });
+            return Output.Json(new { contractMajor = ContractMajor, execution, commands = Commands(command) });
 
         return Output.Json(new
         {
             contractMajor = ContractMajor,
+            execution,
+            submission = task.Options.Any(o => o.Name == "--async") ? Jobs.Submission : null,
             command = Path(task),
             task.Description,
             arguments = task.Arguments.Select(a => new
@@ -64,6 +83,8 @@ internal static class Discovery
             Console.WriteLine($"Usage: cue4x {Path(task)} {string.Join(' ', args.Concat(options))}");
             foreach (var symbol in task.Children)
                 Console.WriteLine($"  {symbol.Name}  {symbol.Description}");
+            if (task.Options.Any(o => o.Name == "--async"))
+                Console.WriteLine(Jobs.Workflow);
             Console.WriteLine($"Cost: {task.Cost}\nExample: {task.Example}\nRecovery: {task.Recovery}");
         }
         else
@@ -73,6 +94,8 @@ internal static class Discovery
             Console.WriteLine("Use cue4x help <command> for details or cue4x --version for the version.");
             Console.WriteLine($"Example: {(command.Name == "profile" ? Profiles.Example : Games.Example)}");
         }
+        Console.WriteLine("Exit: " + string.Join(" | ", ExitCodes.Select(pair => $"{pair.Key} {pair.Value}")));
+        Console.WriteLine(Recovery);
         return (int)Exit.Success;
     }
 
