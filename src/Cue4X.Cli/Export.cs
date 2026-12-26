@@ -14,7 +14,7 @@ internal static class Export
         return items;
     }
 
-    internal sealed record Result(Artifact[]? Items = null, string? Error = null);
+    internal sealed record Result(Artifact[]? Items = null, string? Error = null, int? Unavailable = null);
 
     internal sealed record Query(string[] Ids, string Directory, bool Overwrite, string Format, int? Quality,
         string? Folder = null, bool Batch = false, bool Flat = false, string? Lod = null, string? Mip = null, bool Sockets = false, string? Nanite = null, bool Morphs = false, string? StreamingLevel = null, string? AudioFormat = null, bool Materials = false)
@@ -24,7 +24,7 @@ internal static class Export
         {
             try
             {
-                if (mount.Info.Partial) return new(Error: "mount_failed");
+                if (mount.Info.Partial) return new(Error: "mount_failed", Unavailable: mount.Info.Unavailable);
                 if (!Path.IsPathFullyQualified(Directory)) return new(Error: "invalid_argument");
                 var resources = index();
                 if (!Batch) return new(AssetExport.Write(profile, mount, resources, Ids, Directory, Overwrite, Format, Quality, token, lod: Lod, mip: Mip, sockets: Sockets, nanite: Nanite, morphs: Morphs, streamingLevel: StreamingLevel, audioFormat: AudioFormat, materials: Materials));
@@ -96,13 +96,13 @@ internal static class Export
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var command = new CliCommand("export", "Write JSON properties, raw files, texture images, meshes, PoseAsset (UEPOSE), AnimSequence, AnimMontage or AnimComposite (PSA, UEANIM or USDA) or single audio tracks.",
             "cue4x export 'obj:<version>:Fixture/Content/Shield.uasset#1' --format png --output ./out",
-            new { partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { mediaId = "decimal string", source = "allocated Landscape layer object path or bank or package table or fsb/pcm8 or fsb/pcm16 or fsb/pcm32 or fsb/gcadpcm or fsb/imaadpcm or fsb/fadpcm or fsb/mpeg or fsb/vorbis or awb/adx or acb/adx", offset = "absolute byte offset", folder = "package folder ID", mip = "stored mip index", slice = "array layer index", owner = "embedded object or media file ID", index = "zero-based segment, embedded file or bank row", role = "primary with source layer path then weightmap with source layer paths for weightmap, primary then sequence (_SEQ1 onward) for segmented PSA and UEANIM, primary then media for banks, primary then mip, slice or panorama for images, primary then embedded for embedded, primary then GeometryCollection (glb, usda, pskx, uemodel, LOD 0) or Landscape proxy or LandscapeComponent geometry (glb, usda, pskx, uemodel), mesh for World or BlueprintGeneratedClass USDA, lod or nanite for meshes, companion for raw or material and texture for --materials, or texture for material-png or USDA materials", path = "absolute path", bytes = "integer" } }, code = "failure only" } } })
+            new { partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { mediaId = "decimal string", source = "allocated Landscape layer object path or bank or package table or fsb/pcm8 or fsb/pcm16 or fsb/pcm32 or fsb/gcadpcm or fsb/imaadpcm or fsb/fadpcm or fsb/mpeg or fsb/vorbis or awb/adx or acb/adx", offset = "absolute byte offset", folder = "package folder ID", mip = "stored mip index", slice = "array layer index", owner = "embedded object or media file ID", index = "zero-based segment, embedded file or bank row", role = "primary with source layer path then weightmap with source layer paths for weightmap, primary then sequence (_SEQ1 onward) for segmented PSA and UEANIM, primary then media for banks, primary then mip, slice or panorama for images, primary then embedded for embedded, primary then GeometryCollection (glb, usda, pskx, uemodel, LOD 0) or Landscape proxy or LandscapeComponent geometry (glb, usda, pskx, uemodel), mesh for World or BlueprintGeneratedClass USDA, lod or nanite for meshes, companion for raw or material and texture for --materials, or texture for material-png or USDA materials", path = "absolute path", bytes = "integer" } }, code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only" } } })
         {
             Conversions = ["heightmap", "weightmap", "media", "embedded", "raw", "gif", "png", "jpeg", "webp", "tga", "hdr", "audio", "wav", "glb", "psk", "pskx", "uemodel", "usda", "abc", "psa", "ueanim", "uepose", "material", "material-png", "cpp", "json", "metadata"],
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
                 "mapping_required", "missing_skeleton", "codec_unavailable", "vgmstream_missing", "radadec_missing", "decoder_timeout", "unsupported", "decode_failed", "io_error", "output_exists", "daemon_unavailable", "partial"],
             Cost = "1–20 positional IDs or up to 100 batch items. Folder conversions scan up to 100 packages in mounted order and select matching object IDs in slot order. Default synchronous.",
-            Recovery = "For vgmstream_missing configure CUE4X_VGMSTREAM or request explicit approval before install-vgmstream. For radadec_missing set CUE4X_RADADEC to a trusted absolute radadec.exe path. Retry only failed IDs after fixing the destination or data."
+            Recovery = "Check code and hint on stderr and failed items. Check info for mount_failed. Retry failed IDs only."
         };
         var folder = new Option<string>("--folder") { Description = "VERSION:mounted/path, recursive raw, embedded, json, metadata or matching package objects except media. Narrow to 100 packages and 100 results. Use a fresh output directory." };
         var manifest = new Option<string>("--ids-file") { Description = "UTF-8 file with 1–100 exact IDs, one per line. Batch output uses one directory per mounted path." };
@@ -132,14 +132,18 @@ internal static class Export
             var mipSelection = p.GetValue(mip);
             if (!AssetExport.ValidMip(target!, mipSelection))
                 return Output.Invalid("Use --mip INDEX or all with png, jpeg, webp, tga or hdr.");
-            if (p.GetValue(morphs) && (target is not ("psk" or "glb" or "uemodel" or "usda") || p.GetValue(nanite) != null))
+            if (p.GetValue(morphs) && p.GetValue(nanite) != null)
+                return Output.Invalid("--morph-targets conflicts with --nanite. Omit one of them.");
+            if (p.GetValue(morphs) && target is not ("psk" or "glb" or "uemodel" or "usda"))
                 return Output.Invalid("Use --morph-targets with glb, psk, uemodel or usda without --nanite.");
             var includeSockets = p.GetValue(sockets);
             if (includeSockets && target is not ("psk" or "pskx" or "uemodel" or "usda"))
                 return Output.Invalid("Use --sockets with psk, pskx, uemodel or usda.");
             var geometry = p.GetValue(nanite);
+            if (geometry == "only" && p.GetValue(lod) != null)
+                return Output.Invalid("--nanite only conflicts with --lod. Omit --lod to use Nanite geometry.");
             if (geometry != null && (geometry is not ("only" or "none" or "first" or "last") ||
-                target is not ("glb" or "pskx" or "uemodel" or "usda") || geometry == "only" && p.GetValue(lod) != null))
+                target is not ("glb" or "pskx" or "uemodel" or "usda")))
                 return Output.Invalid("Use --nanite only, none, first or last with a static mesh format. Omit --lod with only.");
             if (p.GetValue(streaming) != null && target != "usda")
                 return Output.Invalid("Use --streaming-level with --format usda.");
@@ -155,9 +159,10 @@ internal static class Export
                 return Output.Invalid("Select one World ID with --streaming-level.");
             var scope = p.GetValue(folder);
             var file = p.GetValue(manifest);
-            if ((values.Length > 0 ? 1 : 0) + (scope != null ? 1 : 0) + (file != null ? 1 : 0) != 1 ||
-                p.GetValue(background) && p.GetValue(independent))
-                return Output.Invalid("Choose IDs, --folder or --ids-file. Async requires the daemon.");
+            if ((values.Length > 0 ? 1 : 0) + (scope != null ? 1 : 0) + (file != null ? 1 : 0) != 1)
+                return Output.Invalid("Choose exactly one of positional IDs, --folder or --ids-file.");
+            if (p.GetValue(background) && p.GetValue(independent))
+                return Output.Invalid("--async conflicts with --no-daemon. Omit one of them.");
             if (file != null)
             {
                 try { values = File.ReadLines(file).Take(101).ToArray(); }
@@ -166,8 +171,10 @@ internal static class Export
             }
             try
             {
+                if (p.GetValue(audioFormat) != null && file != null)
+                    return Output.Invalid("--audio-format conflicts with --ids-file. Pass one SoundWave object directly.");
                 if (p.GetValue(audioFormat) is { } key && (string.IsNullOrWhiteSpace(key) || values.Length != 1 ||
-                    file != null || target is not ("audio" or "wav") || ResourceId.Parse(values[0]).Slot == null))
+                    target is not ("audio" or "wav") || ResourceId.Parse(values[0]).Slot == null))
                     return Output.Invalid("Use --audio-format with one SoundWave object and --format audio or wav.");
                 if (p.GetValue(streaming) is { } selector && ResourceId.Parse(selector).Slot == null)
                     return Output.Invalid("Pass a streaming object ID from inspect.");
@@ -186,6 +193,8 @@ internal static class Export
                         "heightmap" or "weightmap" or "gif" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "abc" or "psa" or "ueanim" or "uepose" or "material" or "material-png" => id.Slot != null,
                         _ => !id.IsPackage || id.Slot != null
                     };
+                    if (!valid && mipSelection != null && id.IsImageFile && target is ("png" or "jpeg" or "webp" or "tga"))
+                        return Output.Invalid("--mip requires a texture object. Omit --mip for an image file.");
                     if (!valid)
                         return Output.Invalid("Pass file IDs for media, package/file IDs for raw, package IDs for metadata, package/object IDs for embedded, cpp or JSON, JSON/LOCRES/LOCMETA/shader, pipeline-cache, Verse path lookup or Oodle dictionary metadata file IDs for JSON, PNG/JPG/JPEG/BMP/SVG file IDs for raster output without --mip, object IDs for textures, materials and meshes or object/file IDs for audio.");
                 }
@@ -197,9 +206,11 @@ internal static class Export
             string directory;
             try { directory = LocalProfile.Resolve(p.GetValue(output)!, Environment.CurrentDirectory, "output"); }
             catch (InvalidSetting) { return Output.Invalid("Invalid output path."); }
+            if (scope != null && target == "media")
+                return Output.Invalid("--folder conflicts with --format media. Select media banks by file ID.");
             if (scope != null && (scope.Length < 66 || scope[64] != ':' || !ResourceId.ValidVersion(scope[..64]) ||
-                !ResourceId.ValidPath(scope[65..]) || target == "media"))
-                return Output.Invalid("Use VERSION:mounted/path. Select media banks by file ID.");
+                !ResourceId.ValidPath(scope[65..])))
+                return Output.Invalid("Use --folder VERSION:mounted/path.");
             var settings = Profiles.Read(selection);
             try
             {
@@ -207,27 +218,24 @@ internal static class Export
                 if (p.GetValue(background))
                     return Jobs.Call(() => Daemon.Jobs("submit", cancellation, selection: selection, export: query));
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, export: query).Export!;
-                if (result.Error != null) return Failure(result.Error);
+                if (result.Error != null) return Failure(result.Error, result.Unavailable);
                 var items = result.Items!;
                 var failures = items.Where(item => !item.Written).ToArray();
                 var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
                 if (failures.Length == items.Length)
                 {
                     foreach (var item in items)
-                        Console.Error.WriteLine(JsonSerializer.Serialize(new { item.Id, item.Code, item.Artifacts, message = "Export failed.", hint = command.Recovery }, options));
+                        Console.Error.WriteLine(JsonSerializer.Serialize(ConversionError.Receipt(item, target!), options));
                     return (int)Class(items[0].Code!);
                 }
-                Console.WriteLine(JsonSerializer.Serialize(new { partial = failures.Length > 0, items }, options));
+                Console.WriteLine(JsonSerializer.Serialize(new { partial = failures.Length > 0, items = items.Select(item => ConversionError.Receipt(item, target!)) }, options));
                 return failures.Length == 0 ? 0 : Failure("partial");
             }
             catch (Daemon.Unavailable) { return Daemon.Error(); }
             catch (Exception) { return Failure("mount_failed"); }
 
-            int Failure(string code) => Output.Error(Class(code), code, "Could not export every resource.",
-                scope != null && code == "invalid_argument" ? "Narrow the folder to 100 inputs and 100 matching objects or use --ids-file."
-                : target == "media" && code is ("unsupported" or "decode_failed")
-                    ? "Inspect the bank and check its ranges. AWB/ACB requires plain ADX v3/v4. FMOD requires plain FSB5 v1 PCM8/16/32, GCADPCM (1, 2, 6 or 8 channels) with DSP coefficients, full-block IMA ADPCM, FADPCM, single-stream MPEG Layer III or Vorbis with a known setup CRC. Use raw for the complete file."
-                    : command.Recovery!);
+            int Failure(string code, int? unavailable = null) =>
+                ConversionError.Describe(code, target, unavailable, scope != null).Write(Class(code));
         })));
         return command;
     }

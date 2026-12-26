@@ -316,6 +316,7 @@ public sealed class PreviewTests(CliHost host) : CliTestBase(host)
             var banner = await ObjectId("Banner", 0);
             var other = await ObjectId("Other", 0);
             await Check(2, "invalid_argument", "preview", shield, "--size", "513");
+            await Check(2, "invalid_argument", "preview", shield, "--size", "64", "--duration-ms", "100");
             await Check(2, "invalid_argument", "preview", "bad");
             await Check(2, "invalid_argument", ["preview", .. Enumerable.Repeat(badge, 17)]);
             await Check(3, "not_found", "preview", badge, shield[..^1] + "2");
@@ -340,6 +341,8 @@ public sealed class PreviewTests(CliHost host) : CliTestBase(host)
             var sheet = await Check(6, "partial", "preview", badge, other, shield, "--size", "64");
             var items = sheet.GetProperty("items");
             Assert.Equal("unsupported", items[1].GetProperty("code").GetString());
+            Assert.Contains("Inspect", items[1].GetProperty("hint").GetString());
+            Assert.DoesNotContain("vgmstream", sheet.GetRawText());
             Assert.Equal(3, items[2].GetProperty("number").GetInt32());
             Assert.Equal(shield, items[2].GetProperty("id").GetString());
             using (var image = Image.Load<Rgba32>(sheet.GetProperty("path").GetString()!))
@@ -355,6 +358,19 @@ public sealed class PreviewTests(CliHost host) : CliTestBase(host)
             var row = (await Check(0, null, "export", selected, "--format", "png", "--output", "out"))[0];
             using var exported = Image.Load<Rgba32>(row.GetProperty("path").GetString()!);
             Assert.Equal(new Rgba32(50, 2, 3, 255), exported[0, 0]);
+
+            if (!independent) await Run(["daemon", "stop"], config: config);
+            File.WriteAllText(Path.Combine(root.FullName, "Broken.pak"), "broken");
+            var failed = await Run(independent ? ["preview", shield, "--no-daemon"] : ["preview", shield],
+                directory.FullName, config, profile);
+            Assert.Equal(5, failed.Exit);
+            Assert.Empty(failed.Stdout);
+            var error = JsonLine(failed.Stderr);
+            Assert.Equal("mount_failed", error.GetProperty("code").GetString());
+            Assert.Equal(1, error.GetProperty("unavailable").GetInt32());
+            Assert.Contains("info", error.GetProperty("hint").GetString());
+            Assert.DoesNotContain("vgmstream", failed.Stderr);
+            Assert.DoesNotContain("radadec", failed.Stderr);
         }
         finally
         {
@@ -422,6 +438,7 @@ public sealed class PreviewTests(CliHost host) : CliTestBase(host)
                     Assert.Equal(5, failed.Exit);
                     Assert.Empty(failed.Stdout);
                     Assert.Equal(error, JsonLine(failed.Stderr).GetProperty("code").GetString());
+                    Assert.DoesNotContain(codec == "RADA" ? "vgmstream" : "radadec", failed.Stderr);
                     var batch = await Invoke("export", id, "--format", "wav", "--output", name + "Wave");
                     Assert.Equal(5, batch.Exit);
                     Assert.Empty(batch.Stdout);
