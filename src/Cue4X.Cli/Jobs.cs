@@ -7,7 +7,15 @@ internal static class Jobs
     internal static readonly object Shape = new
     {
         id = "string", state = "queued|running|completed|failed|canceled",
-        packagesRead = "integer (packages, inventory resources or export attempts)", succeeded = "integer (pages or written items)", failed = "integer (attempts)", error = "string|null"
+        packagesRead = "integer (packages, inventory resources or export attempts)", succeeded = "integer (pages or written items)", failed = "integer (attempts)", error = "string|null (failure code when failed)"
+    };
+
+    internal const string Workflow = "With --async read top-level id from stdout. Poll cue4x jobs status <id>, then cue4x jobs result <id>. Jobs take no --profile. Wait and retry queue_full.";
+    internal static readonly object Submission = new
+    {
+        when = "--async accepted",
+        required = Shape,
+        workflow = Workflow
     };
 
     public static Command Create()
@@ -15,14 +23,14 @@ internal static class Jobs
         var group = new Command("jobs", "Manage daemon jobs.");
         foreach (var action in new[] { "list", "status", "cancel", "result" })
         {
-            var id = new Argument<string>("id") { Description = "Job ID from --async." };
+            var id = new Argument<string>("id") { Description = "Pass the top-level id from --async as a positional argument. No --profile." };
             var (limit, cursor) = Paging.Options();
             var command = new CliCommand(action, action switch
             {
-                "list" => "List retained jobs newest first.",
-                "status" => "Read state and page counts.",
-                "cancel" => "Request cancellation and check status until terminal.",
-                _ => "Read the submitted result. Use next on the original command."
+                "list" => "List retained jobs newest first in items. Takes no arguments or options.",
+                "status" => "Read state and counts. Lookup succeeds even for failed jobs. Read error for the failure code.",
+                "cancel" => "Returns status. Poll until terminal. Completed, failed and canceled states are immutable.",
+                _ => "On exit 6 keep stdout, inspect stderr and treat coverage as incomplete. Follow resultNext here with --cursor, then next on the original search or diff."
             }, $"cue4x jobs {action}" + (action == "list" ? "" : " <id>"), action switch
             {
                 "list" => new { items = new[] { Shape } },
@@ -30,6 +38,19 @@ internal static class Jobs
                 {
                     items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
                     exportFields = new { written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute output", bytes = "integer", artifacts = "member receipts", code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only" },
+                    failure = "Read stderr code and hint. Failed work can have no stdout. Export receipts can accompany all-failed or canceled results.",
+                    modes = new
+                    {
+                        search = new { required = new[] { "items", "scope", "coverage", "partial", "next", "resultNext" }, scope = "string|null", scan = "scan modes only", items = "Submitted projection or group rows" },
+                        export = new { required = new[] { "items", "partial", "resultNext" }, item = new
+                        {
+                            id = "string", written = "boolean", path = "string|null", bytes = "integer|null",
+                            artifacts = "array|null", streamingLevel = "string|null", code = "string|null",
+                            failureOnly = new { message = "string", hint = "string", stage = "string|null" }
+                        }, partial = "All receipts across pages. Canceled exports may retain attempted items." },
+                        snapshot = Versions.SnapshotShape, diff = Versions.DiffShape
+                    },
+                    paging = "Search and export use --limit and --cursor here. Snapshot and diff require offset zero and ignore page size. Finish resultNext on this ID before using next on the original search or diff. Null ends each sequence.",
                     snapshotFields = Versions.SnapshotShape, diffFields = Versions.DiffShape,
                     next = "string|null", resultNext = "string|null",
                     scan = ScanCoverage.Shape, partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", conflicts = "integer" }
@@ -37,11 +58,11 @@ internal static class Jobs
                 _ => Shape
             })
             {
-                Cost = "Reads daemon memory. Jobs expire after five minutes or daemon exit.",
-                Recovery = "Poll pending work. Resubmit missing jobs. Check profile settings for mount failures.",
-                Errors = ["invalid_argument", "daemon_unavailable", "not_found", "job_pending", "job_canceled",
+                Cost = "Reads daemon memory without --profile. Terminal jobs expire after five minutes, eviction or daemon exit.",
+                Recovery = "Wait on job_pending. For failed jobs correct error before resubmission. Restart invalid_cursor or stale_cursor without --cursor. Reduce the submitted page on result_too_large. For not_found or job_canceled reconcile writes before resubmitting. Check profile settings for mount failures.",
+                Errors = ["invalid_argument", "invalid_cursor", "daemon_unavailable", "not_found", "job_pending", "job_canceled",
                     "stale_id", "mapping_required", "missing_skeleton", "codec_unavailable", "vgmstream_missing",
-                    "radadec_missing", "decoder_timeout", "unsupported", "decode_failed", "invalid_cursor", "stale_cursor", "mount_failed", "result_too_large", "partial", "ambiguous_source", "invalid_snapshot", "incompatible_snapshot", "missing_source", "output_exists", "io_error", "internal"]
+                    "radadec_missing", "decoder_timeout", "unsupported", "decode_failed", "stale_cursor", "mount_failed", "result_too_large", "partial", "ambiguous_source", "invalid_snapshot", "incompatible_snapshot", "missing_source", "output_exists", "io_error", "internal"]
             };
             if (action != "list") command.Add(id);
             if (action == "result")

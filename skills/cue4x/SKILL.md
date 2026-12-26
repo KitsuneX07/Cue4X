@@ -71,7 +71,7 @@ Inspect a matching package ID to distinguish exports by type, name and slot, inc
 
 ## Background search
 
-For a slow search, submit one page with `cue4x search --async` and keep its job ID. The local daemon must be available. Poll `jobs status` with that ID at intervals, cancel unwanted work with `jobs cancel`, and read completed pages with `jobs result`. Follow `resultNext` within that snapshot. Use `next` on a new search with the original filters to advance through the mount. Wait on pending jobs. If the daemon loses the job or it expires, verify the profile and resubmit only if still needed.
+On exit 6 keep usable stdout, read the stderr code and hint, and report incomplete coverage or mixed outcomes. For a slow search, submit one page with `cue4x search --async` and save the top-level id. Use that ID alone for status, cancellation and retrieval. The local daemon must be available. Poll `jobs status` with that ID at intervals, cancel unwanted work with `jobs cancel`, and read completed pages with `jobs result`. A successful status lookup can report failed work. Check state and error before retrying. Follow `resultNext` within that snapshot. Use `next` on a new search with the original filters to advance through the mount. Wait on pending jobs. If the daemon loses the job or it expires, verify the profile and resubmit only if still needed.
 
 ## Compare installations
 

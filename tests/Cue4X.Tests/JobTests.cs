@@ -227,6 +227,9 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
     {
         await Failure(2, "invalid_argument", "search", "--async", "--no-daemon");
         await Failure(2, "invalid_argument", "jobs", "list", "extra");
+        await Failure(2, "invalid_argument", "jobs", "status", "unknown", "--profile", "unused");
+        await Failure(2, "invalid_argument", "jobs", "cancel", "unknown", "--limit", "1");
+        await Failure(2, "invalid_argument", "jobs", "result");
         await Failure(2, "invalid_argument", "jobs", "result", "unknown", "--limit", "0");
         if (!Daemon.Supported) return;
         var folder = Directory.CreateTempSubdirectory();
