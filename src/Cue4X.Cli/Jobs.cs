@@ -28,7 +28,7 @@ internal static class Jobs
                 "list" => new { items = new[] { Shape } },
                 "result" => new
                 {
-                    items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
+                    items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", source = "text origin", index = "zero-based entry or row", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
                     exportFields = new { written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute output", bytes = "integer", artifacts = "member receipts", code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only" },
                     snapshotFields = Versions.SnapshotShape, diffFields = Versions.DiffShape,
                     next = "string|null", resultNext = "string|null",

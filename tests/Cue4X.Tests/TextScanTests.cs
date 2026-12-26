@@ -1,0 +1,96 @@
+using System.Text.Json;
+using Cue4X.Core;
+using CUE4Parse.UE4.Assets.Objects;
+using CUE4Parse.UE4.Assets.Objects.Properties;
+using CUE4Parse.UE4.Objects.Core.i18N;
+using CUE4Parse.UE4.Objects.UObject;
+using Xunit;
+
+namespace Cue4X.Tests;
+
+public sealed class TextScanTests(CliHost host) : CliTestBase(host)
+{
+    [Fact]
+    public void NestedTextKeepsSelectorsAndHonorsLimits()
+    {
+        var id = ResourceId.Parse($"obj:{new string('A', 64)}:Demo.uasset#0");
+        var map = new UScriptMap();
+        map.Properties.Add(new StrProperty("中文"), new NameProperty(new FName("中文")));
+        var array = new UScriptArray([new TextProperty(new FText("中文", "中文")), new MapProperty(map)], "Property");
+        var node = Inspection.Read("/3", "中文", "ArrayProperty", new ArrayProperty(array), id);
+        var hits = new List<TextHit>();
+        new TextScan("中文", default).Visit(node, hits.Add);
+        Assert.Equal(["/3/0", "/3/1/0/0", "/3/1/0/1"], hits.Select(hit => hit.At));
+        var fieldHits = new List<TextHit>();
+        new TextScan("中文", default).Visit(node, fieldHits.Add, row: 2);
+        Assert.All(fieldHits, hit => Assert.Equal(2, hit.Index));
+        var scan = new TextScan("中文", default);
+        scan.Visit(node, hits.Add, depth: 32);
+        Assert.Equal("depth", scan.Limit);
+        Assert.Equal(0, scan.Matches);
+        Assert.Throws<OperationCanceledException>(() => new TextScan("中文", new(true)).Visit(node, hits.Add));
+    }
+
+    [Fact]
+    public async Task TextPagesAndJobsReadTablesWithoutMappings()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "profile.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            var data = directory.CreateSubdirectory("data");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Tables", "Tables.pak"), Path.Combine(data.FullName, "Tables.pak"));
+            async Task<JsonElement> Check(int exit, params string[] args)
+            {
+                var result = await Run(args, profile: profile);
+                Assert.True(result.Exit == exit, result.Stderr + result.Stdout);
+                if (exit == 0) Assert.Empty(result.Stderr);
+                else Assert.Equal("partial", JsonLine(result.Stderr).GetProperty("code").GetString());
+                return JsonLine(result.Stdout);
+            }
+
+            Assert.Empty((await Check(0, "search", "Farewell")).GetProperty("items").EnumerateArray());
+            await Failure(2, "invalid_argument", "search", "--under", "Fixture", "--scan", "text");
+            await Failure(2, "invalid_argument", "search", "Bye", "--scan", "text", "--value", "1");
+            string[] scan = ["--scan", "text"];
+            var page = await Check(6, ["search", "Farewell", ..scan, "--no-daemon"]);
+            Assert.True(page.GetProperty("partial").GetBoolean());
+            Assert.True(page.GetProperty("scan").GetProperty("failed").GetInt32() > 0);
+            var key = Assert.Single(page.GetProperty("items").EnumerateArray());
+            Assert.EndsWith("Labels.uasset", key.GetProperty("path").GetString());
+            Assert.Equal("stringTable.key", key.GetProperty("source").GetString());
+            var value = Assert.Single((await Check(6, ["search", "bye", ..scan])).GetProperty("items").EnumerateArray());
+            Assert.Equal("Bye", value.GetProperty("context").GetString());
+            Assert.Equal(key.GetProperty("id").GetString(), value.GetProperty("id").GetString());
+            Assert.Equal(key.GetProperty("index").GetInt32(), value.GetProperty("index").GetInt32());
+            var empty = await Check(0, ["search", "Labels", ..scan, "--under", "Fixture/Content", "--type", "Texture2D", "--no-daemon"]);
+            Assert.False(empty.GetProperty("partial").GetBoolean());
+            Assert.Equal(4, empty.GetProperty("scan").GetProperty("packages").GetInt32());
+            Assert.Equal("present", empty.GetProperty("scope").GetString());
+            Assert.Empty(empty.GetProperty("items").EnumerateArray());
+            var row = Assert.Single((await Check(6, ["search", "Second", ..scan])).GetProperty("items").EnumerateArray());
+            Assert.Equal("dataTable.name", row.GetProperty("source").GetString());
+            Assert.Equal(1, row.GetProperty("index").GetInt32());
+            var longValue = await Check(6, ["search", new string('A', 150), ..scan]);
+            Assert.True(Assert.Single(longValue.GetProperty("items").EnumerateArray()).GetProperty("context").GetString()!.Length <= 98);
+            var first = await Check(6, ["search", "e", ..scan, "--limit", "1"]);
+            var cursor = first.GetProperty("next").GetString()!;
+            await Failure(2, "invalid_cursor", "search", "Bye", "--scan", "text", "--cursor", cursor);
+            var second = await Check(6, ["search", "e", ..scan, "--cursor", cursor]);
+            Assert.NotEqual(first.GetProperty("items")[0].GetProperty("context").GetString(), second.GetProperty("items")[0].GetProperty("context").GetString());
+            var job = (await Check(0, ["search", "Farewell", ..scan, "--async"])).GetProperty("id").GetString()!;
+            for (var attempt = 0; attempt < 30; attempt++)
+            {
+                if ((await Check(0, "jobs", "status", job)).GetProperty("state").GetString() == "completed") break;
+                await Task.Delay(50);
+            }
+            var result = await Check(6, "jobs", "result", job);
+            Assert.Equal(key.GetRawText(), result.GetProperty("items")[0].GetRawText());
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+}

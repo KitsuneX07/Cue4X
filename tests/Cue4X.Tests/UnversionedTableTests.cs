@@ -186,6 +186,23 @@ public sealed class UnversionedTableTests(CliHost host) : CliTestBase(host)
             Assert.False(noMap.GetProperty("mappings").GetBoolean());
             var search = await Check(noMapProfile, 0, null, "search", "DT_AllProperties");
             var package = Assert.Single(search.GetProperty("items").EnumerateArray()).GetProperty("id").GetString()!;
+            var unmapped = await Run(["search", "NestedAlpha", "--scan", "text", "--no-daemon"], directory.FullName, config, noMapProfile);
+            Assert.Equal(6, unmapped.Exit);
+            Assert.Equal("partial", JsonLine(unmapped.Stderr).GetProperty("code").GetString());
+            var missing = JsonLine(unmapped.Stdout);
+            Assert.Empty(missing.GetProperty("items").EnumerateArray());
+            Assert.True(missing.GetProperty("scan").GetProperty("text").GetProperty("mappingRequired").GetInt32() > 0);
+            var mapped = await Run(["search", "NestedAlpha", "--scan", "text", "--no-daemon"], directory.FullName, config,
+                Path.Combine(directory.FullName, "Unversioned.json"));
+            Assert.True(mapped.Exit is 0 or 6, mapped.Stderr);
+            if (mapped.Exit == 6) Assert.Equal("partial", JsonLine(mapped.Stderr).GetProperty("code").GetString());
+            else Assert.Empty(mapped.Stderr);
+            var fields = JsonLine(mapped.Stdout).GetProperty("items").EnumerateArray().ToArray();
+            Assert.Equal(2, fields.Select(x => x.GetProperty("id").GetString()).Distinct().Count());
+            var field = Assert.Single(fields, x => x.GetProperty("type").GetString() == "DataTable");
+            Assert.Equal("dataTable.field", field.GetProperty("source").GetString());
+            Assert.Equal("NestedAlpha", field.GetProperty("context").GetString());
+            Assert.StartsWith("/", field.GetProperty("at").GetString());
             await Check(noMapProfile, 5, "mapping_required", "inspect", package);
             await Check(noMapProfile, 5, "mapping_required",
                 "export", package, "--format", "json", "--output", "no-map-package");

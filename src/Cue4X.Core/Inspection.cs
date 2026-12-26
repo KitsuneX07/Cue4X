@@ -12,6 +12,7 @@ public sealed record ExportSlot(ResourceId Id);
 public sealed record Inspection(string At, string? Name, string? Type, object? Value,
     IReadOnlyList<Inspection>? Children = null)
 {
+    internal bool NumericDisplay { get; init; }
     public string[]? AudioFormats { get; init; }
 
     public static Inspection Open(GameMount mount, ResourceIndex index, ResourceId id, Func<byte[], string>? decodeLua = null, bool crossBank = false)
@@ -65,7 +66,7 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
 
     public static List<FPropertyTag> Tags(IPackage package, int slot) => Decode(package, slot).Properties;
 
-    internal static CUE4Parse.UE4.Assets.Exports.UObject Decode(IPackage package, int slot)
+    public static CUE4Parse.UE4.Assets.Exports.UObject Decode(IPackage package, int slot)
     {
         if (package.HasFlags(EPackageFlags.PKG_UnversionedProperties) && package.Mappings == null)
             throw new SelectionError("mapping_required");
@@ -80,7 +81,7 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
-    internal static Inspection Properties(string at, string? name, string type, List<FPropertyTag> tags,
+    public static Inspection Properties(string at, string? name, string type, List<FPropertyTag> tags,
         ResourceId id) =>
         new(at, name, type, null, new ChildrenList(tags.Count, i =>
         {
@@ -139,14 +140,14 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
             case null when tag == null:
                 throw new SelectionError("decode_failed");
             case double number when !double.IsFinite(number):
-                return new(at, name, type, number.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                return new(at, name, type, number.ToString(System.Globalization.CultureInfo.InvariantCulture)) { NumericDisplay = true };
             case float single when !float.IsFinite(single):
-                return new(at, name, type, single.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                return new(at, name, type, single.ToString(System.Globalization.CultureInfo.InvariantCulture)) { NumericDisplay = true };
             case null or string or bool or byte or sbyte or short or ushort or int or uint or long or ulong
                 or float or double or decimal:
                 return new(at, name, type, tag.GenericValue);
             default:
-                return new(at, name, type, new { reason = "unsupported" });
+                return new(at, name, type, new UnsupportedValue());
         }
     }
 

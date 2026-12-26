@@ -1,13 +1,18 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Cue4X.Core;
 
 namespace Cue4X.Cli;
 
 internal sealed record ScanCoverage(int Packages, int Exports, int Failed, bool Truncated)
 {
-    public bool Incomplete => Failed > 0 || Truncated;
-    public static readonly object Shape = new { packages = "integer", exports = "integer", failed = "integer", truncated = "boolean", incomplete = "boolean" };
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextCoverage? Text { get; init; }
+    public bool Incomplete => Failed > 0 || Truncated || Text is { Unsupported: > 0 };
+    public static readonly object Shape = new { packages = "integer", exports = "integer", failed = "integer", truncated = "boolean", incomplete = "boolean", text = new { visited = "integer", matches = "integer", unsupported = "integer", mappingRequired = "integer", limit = "packages|exports|nodes|depth|null" } };
 }
+
+internal sealed record TextCoverage(int Visited, int Matches, int Unsupported, int MappingRequired, string? Limit);
 
 internal sealed record ScanOptions(string? Mode, string? Type, string? Property, string? Value, string? Group)
 {
@@ -17,6 +22,7 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
             return kind is "package" or "file" && Mode == null && Type == null && Property == null && Value == null;
         if (kind != "package" || directory.Length + query.Length == 0 || Type == "" ||
             Group is not (null or "type")) return false;
+        if (Mode == "text") return query.Length > 0 && Group == null && Property == null && Value == null;
         if (Mode == "exports") return Property == null && Value == null;
         return Mode == "properties" && !string.IsNullOrEmpty(Property) && Group == null;
     }
@@ -41,7 +47,16 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
         var exports = 0;
         var failed = 0;
         var truncated = false;
+        var text = Mode == "text" ? new TextScan(filter.Query, token) : null;
+        var mappingRequired = 0;
         var expected = Value == null ? default : JsonSerializer.Deserialize<JsonElement>(Value);
+
+        void Failure(Exception error)
+        {
+            failed++;
+            if (error is SelectionError { Code: "mapping_required" } or CUE4Parse.UE4.Exceptions.MappingException)
+                mappingRequired++;
+        }
 
         void Add(string key, long bytes)
         {
@@ -53,11 +68,11 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
             groups[key] = (total.Count + 1, total.Bytes + bytes);
         }
 
-        void Hit(ResourceId id, string type, string? at)
+        void Hit(ResourceId id, string type, string? at, TextHit? hit = null)
         {
             if (remaining > 0) remaining--;
             else if (rows.Count <= filter.Size)
-                rows.Add(new(id.ToString(), id.Path, "object", type, at));
+                rows.Add(new(id.ToString(), id.Path, "object", type, at, Hit: hit));
         }
 
         void MatchTags(CUE4Parse.UE4.Assets.IPackage package, int i, ResourceId objectId, string type)
@@ -129,14 +144,24 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
                             continue;
                         }
                         if (Type != null && type != Type) continue;
-                        if (Group == "type") Add(type, 0);
+                        if (text != null)
+                        {
+                            var objectId = id.Object(i);
+                            text.Read(package, i, objectId, hit => Hit(objectId, type, hit.At, hit));
+                            if (text.Limit != null)
+                            {
+                                truncated = true;
+                                break;
+                            }
+                        }
+                        else if (Group == "type") Add(type, 0);
                         else if (Property == null) Hit(id.Object(i), type, null);
                         else MatchTags(package, i, id.Object(i), type);
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException) { failed++; }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { Failure(ex); }
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException) { failed++; }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Failure(ex); }
             progress?.Invoke(packages);
             if (truncated) break;
         }
@@ -144,6 +169,10 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
             rows.AddRange(groups.Skip(filter.Offset).Take(filter.Size + 1).Select(pair =>
                 new Search.Row(null, pair.Key, "group", Count: pair.Value.Count, Bytes: Mode == null ? pair.Value.Bytes : null)));
         return new(rows.ToArray(), index.Conflicts.Count, index.Conflicts.FirstOrDefault()?.Path,
-            new(packages, exports, failed, truncated));
+            new(packages, exports, failed, truncated)
+            {
+                Text = text == null ? null : new(text.Visited, text.Matches, text.Unsupported, mappingRequired,
+                    text.Limit ?? (truncated ? exports == 10000 ? "exports" : "packages" : null))
+            });
     }
 }
