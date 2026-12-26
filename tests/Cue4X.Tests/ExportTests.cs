@@ -28,6 +28,11 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
     {
         var schema = JsonLine(await Success("schema", "export"));
         var conversions = schema.GetProperty("conversions").EnumerateArray().Select(item => item.GetString());
+        var formats = schema.GetProperty("result").GetProperty("modes").GetProperty("object").GetProperty("formats");
+        foreach (var type in formats.EnumerateObject())
+            Assert.All(type.Value.EnumerateArray(), format => Assert.Contains(format.GetString(), conversions));
+        Assert.Contains("wav", formats.GetProperty("SoundWave").EnumerateArray().Select(value => value.GetString()));
+        Assert.DoesNotContain("hdr", formats.GetProperty("TextureCube").EnumerateArray().Select(value => value.GetString()));
         var help = await Success("help", "export");
         foreach (var format in new[] { "png", "jpeg", "webp", "tga" })
         {

@@ -11,6 +11,8 @@ Get this skill from the Cue4X GitHub checkout under `skills/cue4x`. Before the f
 
 Use the user's CLI executable. In a source checkout follow the README build steps and substitute `dotnet run --no-build --project src/Cue4X.Cli --` for `cue4x` from the repository root. Use absolute paths when changing working directories. Check `cue4x --help` for available operations and query the live contract (for example, `cue4x schema search`) before choosing arguments, projections or conversions. Parse JSON stdout even on failure, read stderr diagnostics separately and check the exit code.
 
+Use `cue4x schema inspect` to distinguish package rows, children and selected leaves. Copy the package row's object ID and look up its type in `cue4x schema export` under `result.modes.object.formats`. Check the format description and constraints before writing. For a multi-format SoundWave, copy an exact audioFormats key. Use `cue4x schema preview` to choose image or audio fields and `cue4x schema refs` to check import scope. An unsupported Pak target gives no evidence about incoming imports.
+
 For preview, export and jobs result, check each failed item's code and hint, including partial pages. Use stage and unavailable when present. For mount_failed run info with the same profile and check coverage. Refresh stale IDs with search and inspect. For unsupported compare the inspected type and options with the requested conversion. Only act on decoder-specific missing codes under the approval rules below.
 
 ## Establish coverage

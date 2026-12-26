@@ -34,7 +34,10 @@ public sealed class RefsTests(CliHost host) : CliTestBase(host)
             var target = await Find("Target");
             var alpha = await Find("Alpha");
             var first = await Check(0, null, "refs", target, "--limit", "1");
-            Assert.Equal("iostore-imports", first.GetProperty("scope").GetString());
+            var schema = JsonLine(await Success("schema", "refs")).GetProperty("result");
+            AssertRequired(schema, first);
+            AssertRequired(schema.GetProperty("modes").GetProperty("iostore"), first.GetProperty("items")[0], "itemRequired");
+            Assert.Equal(schema.GetProperty("scope").GetString(), first.GetProperty("scope").GetString());
             Assert.Equal(3, first.GetProperty("coverage").GetProperty("scanned").GetInt32());
             Assert.Equal(alpha, first.GetProperty("items")[0].GetProperty("id").GetString());
             var cursor = first.GetProperty("next").GetString()!;

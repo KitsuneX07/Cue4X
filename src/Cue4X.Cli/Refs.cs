@@ -19,6 +19,14 @@ internal static class Refs
             "cue4x refs 'pkg:<version>:Fixture/Content/Target.uasset' --fields path",
             new
             {
+                input = "One package ID without an object slot. --fields always retains id. Path is projected.",
+                required = new[] { "scope", "items", "next", "partial", "coverage" },
+                modes = new
+                {
+                    iostore = new { scope = "iostore-imports", itemRequired = new[] { "id" }, fields = SelectableFields, partial = "skipped > 0" },
+                    unsupported = new { when = "No usable IoStore entry, including traditional Pak", exit = 5, stdout = "empty", stderr = "unsupported" }
+                },
+                failure = "Exit 6 can have only stderr for an absent target on an incomplete mount.",
                 scope = "iostore-imports", items = new[] { new { id = "package ID", path = "string" } },
                 next = "string|null", partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
             })

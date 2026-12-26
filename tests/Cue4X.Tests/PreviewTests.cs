@@ -128,6 +128,9 @@ public sealed class PreviewTests(CliHost host) : CliTestBase(host)
             await Check(5, "decode_failed", "preview", await Track("Broken"));
             await Check(5, "unsupported", "preview", await Track("Unsupported"));
             var full = await Check(0, null, "preview", sound);
+            var audio = JsonLine(await Success("schema", "preview")).GetProperty("result");
+            AssertRequired(audio, full);
+            AssertRequired(audio.GetProperty("modes").GetProperty("audio"), full);
             var shortOgg = await Check(0, null, "preview", ogg, "--duration-ms", "30000");
             Assert.Equal(800, shortOgg.GetProperty("frames").GetInt32());
             Assert.Equal(100, full.GetProperty("durationMs").GetDouble());
@@ -265,10 +268,19 @@ public sealed class PreviewTests(CliHost host) : CliTestBase(host)
             await Check(5, "decode_failed", "export", broken, "--format", "png", "--output", "out");
             Assert.False(File.Exists(Path.Combine(directory.FullName, "out", "Broken.png")));
             var sheet = await Check(6, "partial", "preview", shield, broken, alpha, "--size", "64");
+            var preview = JsonLine(await Success("schema", "preview")).GetProperty("result");
+            var imageMode = preview.GetProperty("modes").GetProperty("image");
+            AssertRequired(preview, sheet);
+            AssertRequired(imageMode, sheet);
+            AssertRequired(imageMode, sheet.GetProperty("items")[0], "success");
+            AssertRequired(imageMode, sheet.GetProperty("items")[1], "failure");
             var items = sheet.GetProperty("items");
             Assert.Equal(alpha, items[2].GetProperty("id").GetString());
             Assert.Equal(3, items[2].GetProperty("number").GetInt32());
             var mixed = await Check(6, "partial", "export", shield, alpha, "--format", "png", "--output", "out");
+            var receipt = JsonLine(await Success("schema", "export")).GetProperty("result").GetProperty("modes").GetProperty("receipt");
+            AssertRequired(receipt, mixed[0], "success");
+            AssertRequired(receipt, mixed[1], "failure");
             Assert.True(mixed[0].GetProperty("written").GetBoolean());
             Assert.Equal("output_exists", mixed[1].GetProperty("code").GetString());
         }

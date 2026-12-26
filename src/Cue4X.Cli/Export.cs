@@ -77,6 +77,18 @@ internal static class Export
         }
     }
 
+    private static readonly string[] Formats = ["heightmap", "weightmap", "media", "embedded", "raw", "gif", "png", "jpeg", "webp", "tga", "hdr", "audio", "wav", "glb", "psk", "pskx", "uemodel", "usda", "abc", "psa", "ueanim", "uepose", "material", "material-png", "cpp", "json", "metadata"];
+
+    private static Dictionary<string, string[]> ObjectFormats()
+    {
+        string[] types = ["SoundWave", "PaperFlipbook", "PaperSprite", "Texture2D", "Texture2DArray", "TextureCube",
+            "MaterialInstanceConstant", "Landscape", "LandscapeStreamingProxy", "LandscapeComponent", "GroomAsset",
+            "PoseAsset", "AnimSequence", "AnimMontage", "AnimComposite", "SkeletalMesh", "StaticMesh", "Skeleton",
+            "World", "BlueprintGeneratedClass", "Material", "GeometryCollection", "SplineMeshComponent"];
+        return types.ToDictionary(type => type, type => Formats.Where(format =>
+            format != "cpp" && AssetExport.Matches(type == "SplineMeshComponent" ? "StaticMesh" : type, format)).ToArray());
+    }
+
     public static Command Create()
     {
         var ids = new Argument<string[]>("id") { Arity = new ArgumentArity(0, 20), Description = "1–20 package or file IDs from search for raw, package IDs for metadata, package or object IDs for embedded, cpp or JSON, standalone document IDs for JSON, object IDs from inspect for meshes, textures or audio, or standalone audio or image file IDs from search." };
@@ -96,9 +108,33 @@ internal static class Export
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var command = new CliCommand("export", "Write JSON properties, raw files, texture images, meshes, PoseAsset (UEPOSE), AnimSequence, AnimMontage or AnimComposite (PSA, UEANIM or USDA) or single audio tracks.",
             "cue4x export 'obj:<version>:Fixture/Content/Shield.uasset#1' --format png --output ./out",
-            new { partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { mediaId = "decimal string", source = "allocated Landscape layer object path or bank or package table or fsb/pcm8 or fsb/pcm16 or fsb/pcm32 or fsb/gcadpcm or fsb/imaadpcm or fsb/fadpcm or fsb/mpeg or fsb/vorbis or awb/adx or acb/adx", offset = "absolute byte offset", folder = "package folder ID", mip = "stored mip index", slice = "array layer index", owner = "embedded object or media file ID", index = "zero-based segment, embedded file or bank row", role = "primary with source layer path then weightmap with source layer paths for weightmap, primary then sequence (_SEQ1 onward) for segmented PSA and UEANIM, primary then media for banks, primary then mip, slice or panorama for images, primary then embedded for embedded, primary then GeometryCollection (glb, usda, pskx, uemodel, LOD 0) or Landscape proxy or LandscapeComponent geometry (glb, usda, pskx, uemodel), mesh for World or BlueprintGeneratedClass USDA, lod or nanite for meshes, companion for raw or material and texture for --materials, or texture for material-png or USDA materials", path = "absolute path", bytes = "integer" } }, code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only" } } })
+            new Func<object>(() => new
+            {
+                required = new[] { "partial", "items" },
+                when = "Synchronous only. For --async follow submission then schema jobs result result.modes.export.",
+                modes = new
+                {
+                    package = new { formats = new[] { "metadata", "json", "raw", "embedded", "cpp" } },
+                    file = new { formats = new[] { "raw", "json", "media", "audio", "wav", "png", "jpeg", "webp", "tga" }, when = "Check --format description for supported file types. No --mip." },
+                    @object = new { formats = ObjectFormats(), common = new[] { "json", "embedded" }, explicitOnly = "SplineMeshComponent", cpp = "UClass objects" },
+                    selection = new { exactlyOne = new[] { "id", "--ids-file", "--folder" }, folder = "Excludes media", asyncConflict = "--no-daemon", destination = "--output outside the data root", batch = "1-20 positional IDs or up to 100 manifest or folder results" },
+                    receipt = new { success = new[] { "id", "written", "path", "bytes" }, failure = new[] { "id", "written", "code", "message", "hint" },
+                        artifacts = "Optional even on failure when members were published. Each requires role, path and bytes. Other fields depend on role." }
+                },
+                constraints = new Dictionary<string, string>
+                {
+                    ["--audio-format"] = "One positional SoundWave, audio or wav. Copy an audioFormats key from inspect.",
+                    ["--streaming-level"] = "One positional World, usda, direct streaming object ID",
+                    ["--quality"] = "jpeg or webp", ["--mip"] = "Texture object, png jpeg webp tga hdr",
+                    ["--lod"] = "Mesh glb psk pskx uemodel usda. Conflicts with --nanite=only.",
+                    ["--nanite"] = "StaticMesh glb pskx uemodel usda. Excludes --morph-targets.",
+                    ["--morph-targets"] = "SkeletalMesh glb psk uemodel usda",
+                    ["--sockets"] = "StaticMesh or SkeletalMesh psk pskx uemodel usda, Skeleton pskx uemodel", ["--materials"] = "usda scenes and meshes"
+                },
+                failure = ConversionError.BatchFailure,
+                partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { mediaId = "decimal string", source = "allocated Landscape layer object path or bank or package table or fsb/pcm8 or fsb/pcm16 or fsb/pcm32 or fsb/gcadpcm or fsb/imaadpcm or fsb/fadpcm or fsb/mpeg or fsb/vorbis or awb/adx or acb/adx", offset = "absolute byte offset", folder = "package folder ID", mip = "stored mip index", slice = "array layer index", owner = "embedded object or media file ID", index = "zero-based segment, embedded file or bank row", role = "primary with source layer path then weightmap with source layer paths for weightmap, primary then sequence (_SEQ1 onward) for segmented PSA and UEANIM, primary then media for banks, primary then mip, slice or panorama for images, primary then embedded for embedded, primary then GeometryCollection (glb, usda, pskx, uemodel, LOD 0) or Landscape proxy or LandscapeComponent geometry (glb, usda, pskx, uemodel), mesh for World or BlueprintGeneratedClass USDA, lod or nanite for meshes, companion for raw or material and texture for --materials, or texture for material-png or USDA materials", path = "absolute path", bytes = "integer" } }, code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only" } } }))
         {
-            Conversions = ["heightmap", "weightmap", "media", "embedded", "raw", "gif", "png", "jpeg", "webp", "tga", "hdr", "audio", "wav", "glb", "psk", "pskx", "uemodel", "usda", "abc", "psa", "ueanim", "uepose", "material", "material-png", "cpp", "json", "metadata"],
+            Conversions = Formats,
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
                 "mapping_required", "missing_skeleton", "codec_unavailable", "vgmstream_missing", "radadec_missing", "decoder_timeout", "unsupported", "decode_failed", "io_error", "output_exists", "daemon_unavailable", "partial"],
             Cost = "1–20 positional IDs or up to 100 batch items. Folder conversions scan up to 100 packages in mounted order and select matching object IDs in slot order. Default synchronous.",
@@ -128,7 +164,7 @@ internal static class Export
         command.SetAction((p, cancellation) => Task.FromResult(Profiles.Execute(() =>
         {
             var target = p.GetValue(format);
-            if (target is not ("heightmap" or "weightmap" or "media" or "embedded" or "raw" or "gif" or "png" or "jpeg" or "webp" or "tga" or "hdr" or "audio" or "wav" or "glb" or "psk" or "pskx" or "uemodel" or "usda" or "abc" or "psa" or "ueanim" or "uepose" or "material" or "material-png" or "cpp" or "json" or "metadata")) return Output.Invalid("Use --format heightmap, weightmap, media, embedded, raw, gif, png, jpeg, webp, tga, hdr, audio, wav, glb, psk, pskx, uemodel, usda, abc, psa, ueanim, uepose, material, material-png, cpp, json or metadata.");
+            if (target == null || !Formats.Contains(target)) return Output.Invalid("Use --format heightmap, weightmap, media, embedded, raw, gif, png, jpeg, webp, tga, hdr, audio, wav, glb, psk, pskx, uemodel, usda, abc, psa, ueanim, uepose, material, material-png, cpp, json or metadata.");
             var mipSelection = p.GetValue(mip);
             if (!AssetExport.ValidMip(target!, mipSelection))
                 return Output.Invalid("Use --mip INDEX or all with png, jpeg, webp, tga or hdr.");
