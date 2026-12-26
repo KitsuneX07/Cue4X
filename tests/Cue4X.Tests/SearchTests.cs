@@ -27,6 +27,18 @@ public sealed class SearchTests(CliHost host) : CliTestBase(host)
                 return JsonLine(result.Stdout);
             }
 
+            Assert.Empty((await Page("--children")).GetProperty("items").EnumerateArray());
+            var rootItem = Assert.Single((await Page("--kind", "all", "--children")).GetProperty("items").EnumerateArray());
+            Assert.Equal("Fixture", rootItem.GetProperty("path").GetString());
+            var missing = await Page("--under", "Fixture/NoSuchDir");
+            Assert.Equal("missing", missing.GetProperty("scope").GetString());
+            var empty = await Page("NoSuchAsset", "--under", "Fixture/Content");
+            Assert.Empty(empty.GetProperty("items").EnumerateArray());
+            Assert.Equal("present", empty.GetProperty("scope").GetString());
+            await Failure(2, "invalid_argument", "search", "--under", "Fixture/");
+            await Failure(2, "invalid_argument", "search", "--scan", "properties");
+            await Failure(2, "invalid_argument", "search", "Shield", "--scan", "properties");
+            await Failure(2, "invalid_argument", "search", "Shield", "--scan", "properties", "--property", "Score", "--value", "secret");
             var first = await Page("--limit", "1");
             Assert.Equal(first.GetRawText(), (await Page("--no-daemon", "--limit", "1")).GetRawText());
             var token = first.GetProperty("next").GetString()!;

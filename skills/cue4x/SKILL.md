@@ -22,6 +22,10 @@ For preview, export and jobs result, check each failed item's code and hint, inc
 
 ## Narrow the selection
 
+Search defaults to packages. Try `cue4x search --children --kind all` to see immediate folders too. Use `cue4x search --under Fixture/Content` without a trailing slash. All path modes ignore case. Literal searches substrings, glob matches the entire path (`*` and `?` can cross /), and regex searches anywhere unless anchored. Try `cue4x search '*Shield.uasset' --match glob` or `cue4x search '^Fixture/Content/Shield[.]uasset$' --match regex`.
+
+For empty results, `scope` describes the virtual directory before filtering. `present` means root or indexed descendants, `missing` means no indexed descendants with complete index coverage, and `unknown` means incomplete index coverage prevents deciding. Check partial and scan coverage separately. For properties supply text or --under and a top-level --property. In PowerShell 7.3+ Standard mode use `cue4x search Shield --scan properties --property Score --value '"41"'` for a JSON string. Unquoted 41, true and null retain their JSON types.
+
 For counts and indexed bytes use `cue4x search Shield --group directory`. Narrow by path before reading export metadata with `cue4x search Shield --scan exports --group type`. Decode only when needed, for example `cue4x search Shield --scan properties --property Score --value 41`. Recheck the returned object ID and at with inspect. Check partial and scan coverage before inferring absence. Narrow incomplete scans and use --async for slow pages.
 
 Translate the user's concept into likely path fragments and synonyms yourself. Start with a small package page such as `cue4x search Shield --limit 5`. Browse immediate children or narrow by directory before widening the query. Follow `next` with the same options and cursor until enough evidence is available. Pass each returned ID unchanged as one quoted argument. On stale IDs or cursors, recheck the mount, restart discovery and confirm the selection again.
