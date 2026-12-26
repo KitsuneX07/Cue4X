@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public sealed class RefsTests(CliHost host) : CliTestBase(host)
+public sealed class RefsTests(CliHost host, Xunit.Abstractions.ITestOutputHelper log) : CliTestBase(host)
 {
     private static void WritePackage(DirectoryInfo root, string name, string dependency, string? archive = null, bool ue5 = false)
     {
@@ -59,6 +59,25 @@ public sealed class RefsTests(CliHost host) : CliTestBase(host)
             string Id(string name) => index.Entries.Single(entry => entry.Id.Path == $"Fixture/Content/{name}.uasset").Id.ToString();
             Assert.Empty(PackageImports.Incoming(index, Id("To"), mount, default).Matches);
             Assert.Equal(Id("From"), Assert.Single(PackageImports.Incoming(index, Id("Content/To"), mount, default).Matches).ToString());
+            var file = Path.Combine(root.Parent!.FullName, root.Name + ".refs");
+            try
+            {
+                PakIndex.Build(mount, file, default);
+                var original = File.ReadAllBytes(file);
+                Assert.Throws<OperationCanceledException>(() => PakIndex.Build(mount, file, new CancellationToken(true)));
+                Assert.Equal(original, File.ReadAllBytes(file));
+                var content = Id("Content/To");
+                var from = Id("From");
+                mount.Dispose();
+                var cached = PackageImports.Incoming(index, content, mount, default, file);
+                Assert.Equal("index", cached.Source);
+                Assert.Equal(from, Assert.Single(cached.Matches).ToString());
+                Assert.True(PackageImports.Incoming(index, content, mount, default).Failed > 0);
+            }
+            finally
+            {
+                File.Delete(file);
+            }
             var target = Id("To");
             Assert.Throws<OperationCanceledException>(() => PackageImports.Incoming(index, target, mount, new CancellationToken(true)));
         }
@@ -82,6 +101,7 @@ public sealed class RefsTests(CliHost host) : CliTestBase(host)
             WritePackage(root, "Other/B", "/Game/Missing");
             WritePackage(root, "C", "/Game/B");
 
+            long lastIndependent = 0;
             async Task<JsonElement> Query(string path, int exit, params string[] options)
             {
                 var search = await Run(["search", path], profile: profile);
@@ -90,30 +110,72 @@ public sealed class RefsTests(CliHost host) : CliTestBase(host)
                 string[] args = ["refs", id, ..options];
                 var result = await Run(args, profile: profile);
                 Assert.True(result.Exit == exit, result.Stderr + result.Stdout);
+                var independent = System.Diagnostics.Stopwatch.StartNew();
                 Assert.Equal(result, await Run([..args, "--no-daemon"], profile: profile));
+                lastIndependent = independent.ElapsedMilliseconds;
                 if (exit == 0) Assert.Empty(result.Stderr);
                 else Assert.Equal("partial", JsonLine(result.Stderr).GetProperty("code").GetString());
                 return JsonLine(result.Stdout);
             }
 
+            var unsafeProfile = Path.Combine(root.FullName, "unsafe.json");
+            File.WriteAllText(unsafeProfile, """{"game":"GAME_UE4_27","root":"."}""");
+            var blocked = await Run(["index", "build"], profile: unsafeProfile);
+            Assert.Equal(5, blocked.Exit);
+            Assert.Empty(blocked.Stdout);
+            Assert.Equal("index_unavailable", JsonLine(blocked.Stderr).GetProperty("code").GetString());
+            Assert.False(File.Exists(unsafeProfile + ".refs"));
+            var cache = profile + ".refs";
+            async Task Build(int exit)
+            {
+                var result = await Run(["index", "build"], profile: profile);
+                Assert.True(result.Exit == exit, result.Stderr + result.Stdout);
+                Assert.Equal(exit != 0, JsonLine(result.Stdout).GetProperty("partial").GetBoolean());
+                if (exit == 0) Assert.Empty(result.Stderr);
+                else Assert.Equal("partial", JsonLine(result.Stderr).GetProperty("code").GetString());
+            }
+
+            var live = await Query("B.uasset", 0, "--limit", "1");
+            var elapsed = lastIndependent;
+            Assert.Equal("live", live.GetProperty("source").GetString());
+            Assert.False(File.Exists(cache));
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            await Build(0);
+            var buildTime = timer.ElapsedMilliseconds;
             var first = await Query("B.uasset", 0, "--limit", "1");
+            log.WriteLine($"live={elapsed} build={buildTime} reuse={lastIndependent} bytes={new FileInfo(cache).Length}");
+            Assert.Equal("index", first.GetProperty("source").GetString());
+            Assert.Equal(live.GetProperty("items").GetRawText(), first.GetProperty("items").GetRawText());
             Assert.Equal("pak-imports", first.GetProperty("scope").GetString());
             Assert.Equal(4, first.GetProperty("coverage").GetProperty("scanned").GetInt32());
             Assert.EndsWith("/A.uasset", first.GetProperty("items")[0].GetProperty("path").GetString());
             var last = await Query("B.uasset", 0, "--cursor", first.GetProperty("next").GetString()!);
             Assert.EndsWith("/C.uasset", Assert.Single(last.GetProperty("items").EnumerateArray()).GetProperty("id").GetString());
             Assert.Empty((await Query("Other/B.uasset", 0)).GetProperty("items").EnumerateArray());
+            File.WriteAllBytes(cache, [1, 2]);
+            Assert.Equal("live", (await Query("B.uasset", 0)).GetProperty("source").GetString());
+            await Build(0);
             WritePackage(root, "A", "/Game/Missing", "A_1_P.pak");
             var patched = await Query("B.uasset", 0, "--fields", "path");
+            Assert.Equal("live", patched.GetProperty("source").GetString());
             Assert.EndsWith("/C.uasset", Assert.Single(patched.GetProperty("items").EnumerateArray()).GetProperty("id").GetString());
             WritePackage(root, "A", "/Game/B", "Other_1_P.pak");
+            await Build(6);
             var conflict = await Query("B.uasset", 6);
             Assert.Single(conflict.GetProperty("items").EnumerateArray());
             Assert.Equal(3, conflict.GetProperty("coverage").GetProperty("scanned").GetInt32());
             TitleMediaTests.Pak(Path.Combine(root.FullName, "Broken.pak"), "Broken.uasset", [1, 2]);
+            await Build(6);
             var empty = await Query("C.uasset", 6);
+            Assert.Equal("index", empty.GetProperty("source").GetString());
             Assert.Empty(empty.GetProperty("items").EnumerateArray());
             Assert.Equal(1, empty.GetProperty("coverage").GetProperty("failed").GetInt32());
+            directory.CreateSubdirectory("extra");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","roots":["data","extra"]}""");
+            await Build(6);
+            Assert.Equal("index", (await Query("B.uasset", 6)).GetProperty("source").GetString());
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","roots":["extra","data"]}""");
+            Assert.Equal("live", (await Query("B.uasset", 6)).GetProperty("source").GetString());
         }
         finally
         {
@@ -177,11 +239,17 @@ public sealed class RefsTests(CliHost host) : CliTestBase(host)
 
             WritePackage(root, "Legacy", "/Game/Missing", ue5: true);
             TitleMediaTests.Pak(Path.Combine(root.FullName, "Bad.pak"), "Bad.uasset", [1]);
+            var built = await Run(["index", "build"], profile: profile);
+            Assert.Equal(6, built.Exit);
+            Assert.Equal("partial", JsonLine(built.Stderr).GetProperty("code").GetString());
+            Assert.Equal(4, JsonLine(built.Stdout).GetProperty("coverage").GetProperty("outside").GetInt32());
             var store = await Check(6, "partial", "refs", await Find("Target"));
+            Assert.Equal("live", store.GetProperty("source").GetString());
             Assert.Equal(2, store.GetProperty("coverage").GetProperty("outside").GetInt32());
             Assert.Equal(1, store.GetProperty("coverage").GetProperty("failed").GetInt32());
             Assert.Equal(2, store.GetProperty("items").GetArrayLength());
             var pak = await Check(6, "partial", "refs", await Find("Legacy"));
+            Assert.Equal("index", pak.GetProperty("source").GetString());
             Assert.Equal("pak-imports", pak.GetProperty("scope").GetString());
             Assert.Equal(4, pak.GetProperty("coverage").GetProperty("outside").GetInt32());
             Assert.Equal(1, pak.GetProperty("coverage").GetProperty("scanned").GetInt32());

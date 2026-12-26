@@ -20,7 +20,7 @@ internal static class Refs
             new
             {
                 input = "One package ID without an object slot. --fields always retains id. Path is projected. Coverage outside counts other formats, failed counts unreadable entries within scope.",
-                required = new[] { "scope", "items", "next", "partial", "coverage" },
+                source = "live|index", required = new[] { "source", "scope", "items", "next", "partial", "coverage" },
                 modes = new
                 {
                     iostore = new { scope = "iostore-imports", itemRequired = new[] { "id" }, fields = SelectableFields, partial = "skipped > 0" },
@@ -32,7 +32,7 @@ internal static class Refs
                 next = "string|null", partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", outside = "integer", failed = "integer" }
             })
         {
-            Cost = "Scan IoStore headers for IoStore targets or read effective Pak packages for Pak targets on each page.",
+            Cost = "Read IoStore headers or a matching Pak index. Without a usable index each Pak page scans packages. Run index build for repeated Pak queries.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
                 "ambiguous_source", "profile_required", "mount_failed", "unsupported", "daemon_unavailable", "partial"],
             Recovery = "Search again for current IDs. Check coverage, archive access and package headers.",
@@ -80,7 +80,7 @@ internal static class Refs
                 if (result.Error != null) throw new SelectionError(result.Error);
                 var coverage = new { scanned = result.Scanned, skipped = result.Skipped + info.Unavailable, outside = result.Outside, failed = result.Failed };
                 var partial = coverage.skipped > 0;
-                Output.Json(new { scope = result.Scope, items = result.Items, next = paging.Next(result.More, position + size), partial, coverage });
+                Output.Json(new { scope = result.Scope, source = result.Source, items = result.Items, next = paging.Next(result.More, position + size), partial, coverage });
                 return partial ? Partial() : 0;
             }
             catch (Daemon.Unavailable) { return Daemon.Error(); }
@@ -104,5 +104,5 @@ internal static class Refs
         return command;
     }
 
-    private static int Partial() => Output.Error(Exit.Partial, "partial", "Some sources could not be scanned.", "Check scope, coverage, archive access and package headers.");
+    internal static int Partial() => Output.Error(Exit.Partial, "partial", "Some sources could not be scanned.", "Check scope, coverage, archive access and package headers.");
 }
