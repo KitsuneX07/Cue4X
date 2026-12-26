@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param([switch]$Purge)
 
-# The installer dot-sources these helpers from the same checkout.
+# The installer dot-sources these helpers from the same release bundle.
 function Assert-Cue4XPath([string]$Path) {
     if ($Path -notmatch '^[a-zA-Z]:[\\/]') { throw "Expected a local absolute path: $Path" }
     $current = [IO.Path]::GetFullPath($Path)
