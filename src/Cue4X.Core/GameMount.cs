@@ -13,6 +13,7 @@ namespace Cue4X.Core;
 
 public sealed record MountInfo(string Version, int Mounted, int Unavailable, int LooseFiles, bool Mappings)
 {
+    public MappingProbe? MappingProbe { get; init; }
     public bool Partial => Unavailable > 0;
 }
 

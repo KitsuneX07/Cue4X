@@ -125,6 +125,22 @@ For info and search, `coverage.sourceScope` is `profile-root`. Only recognized s
 
 Coverage counts sources. Each mounted archive and each indexed loose file contributes one to `scanned`. Each unavailable archive contributes one to `skipped`. A companion .ucas file belongs to its .utoc source. A loaded mapping sets `mappings` to true. Check individual properties separately. If no archive mounts and no loose package is available, expect `mount_failed`. Use `profile check` to diagnose missing local inputs.
 
+### Mapping evidence
+
+Use `cue4x profile check ./demo.json` for offline availability and parsing. In `cue4x info`, `mappings:true` confirms that the mount loaded a table. To investigate actual use, run `cue4x info --profile ./demo.json --probe-mappings`. Only this option adds `mappingProbe`. It uses local inputs and up to two additional isolated mounts shared across the sample. A broken configured mapping still fails the mount. A skipped archive still gives partial output and exit 6.
+
+Read `status` first. Only `sampled` completed the scan. `notLoaded` skips comparison, `sourceChanged` means the mounts differed, and `probeFailed` leaves the result unknown. In `effective-packages` scope, `scanned` counts up to the first 16 unambiguous package paths in ordinal order after overrides. `truncated` signals additional packages. Only slot zero of each resolved unversioned package is eligible. `attempted` counts object comparisons. Package IDs record earlier skips or failures. Object IDs identify the exact export for follow-up with `inspect` on the same version.
+
+| Sample reason | Evidence |
+| --- | --- |
+| `emptyTableMissingType` | The same export failed directly on its class lookup with an empty type table. The loaded table decoded one or more properties. Only these objects count toward `succeeded`. |
+| `missingType` | Both readers lacked the required class mapping. |
+| `unknownPropertyIndex` | The supplied table could not resolve the index of a property with a nonzero value for this sample. Check the preset and schema together. |
+| `tagged`, `noExport`, `noDifferenceObserved` | Tagged properties, no export or a readable control leave use unobserved. |
+| `sourceChanged`, `unresolvedExport`, `decodeFailed`, `inconclusive` | The comparison lacks reliable evidence. |
+
+`properties` counts decoded properties supporting positive evidence. `buildCompatibility` remains `unknown` because no verified build identity binds the mapping to the game. Zero attempts, matching reads and successful samples all leave unsampled objects undetermined.
+
 ## Mount lifetime
 
 For `info`, `search`, `inspect`, `refs`, `preview` and `export`, select a [saved profile or explicit JSON file](game-profiles.md#reuse-a-profile) with `--profile <name-or-file>` or `CUE4X_PROFILE`. Resolve relative output paths against the caller's working directory. Treat the game data root as read-only, even with `--overwrite`.

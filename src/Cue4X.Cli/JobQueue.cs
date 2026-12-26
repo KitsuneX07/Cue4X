@@ -38,6 +38,9 @@ internal sealed class JobQueue : IDisposable
         lastFinish = milliseconds();
     }
 
+    // CUE4Parse serializes with a process-wide fatal-error switch.
+    internal object SerializationGate { get; } = new();
+
     public TimeSpan Idle(TimeSpan elapsed)
     {
         lock (pending)
@@ -74,11 +77,12 @@ internal sealed class JobQueue : IDisposable
             int? unavailable = null;
             try
             {
-                data = work.Run(work.Job.Stop.Token, count =>
-                {
-                    lock (pending)
-                        work.Job.Status = work.Job.Status with { PackagesRead = count };
-                });
+                lock (SerializationGate)
+                    data = work.Run(work.Job.Stop.Token, count =>
+                    {
+                        lock (pending)
+                            work.Job.Status = work.Job.Status with { PackagesRead = count };
+                    });
                 if (JsonSerializer.SerializeToUtf8Bytes(data).Length > 8 * 1024 * 1024)
                     error = "result_too_large";
             }
