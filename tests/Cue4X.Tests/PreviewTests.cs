@@ -331,8 +331,8 @@ public sealed class PreviewTests(CliHost host) : CliTestBase(host)
             await Check(2, "invalid_argument", "preview", shield, "--size", "64", "--duration-ms", "100");
             await Check(2, "invalid_argument", "preview", "bad");
             await Check(2, "invalid_argument", ["preview", .. Enumerable.Repeat(badge, 17)]);
-            await Check(3, "not_found", "preview", badge, shield[..^1] + "2");
-            await Check(4, "stale_id", "preview", shield, shield[..4] + new string('0', 64) + shield[68..]);
+            await Check(3, "not_found", "preview", "--strict", badge, shield[..^1] + "2");
+            await Check(4, "stale_id", "preview", "--strict", shield, shield[..4] + new string('0', 64) + shield[68..]);
             await Check(5, "unsupported", "preview", other);
             var original = (await Check(0, null, "preview", banner)).GetProperty("path").GetString()!;
             using (var image = Image.Load<Rgba32>(original))
@@ -373,7 +373,7 @@ public sealed class PreviewTests(CliHost host) : CliTestBase(host)
 
             if (!independent) await Run(["daemon", "stop"], config: config);
             File.WriteAllText(Path.Combine(root.FullName, "Broken.pak"), "broken");
-            var failed = await Run(independent ? ["preview", shield, "--no-daemon"] : ["preview", shield],
+            var failed = await Run(independent ? ["preview", shield, "--strict", "--no-daemon"] : ["preview", shield, "--strict"],
                 directory.FullName, config, profile);
             Assert.Equal(5, failed.Exit);
             Assert.Empty(failed.Stdout);
@@ -383,6 +383,60 @@ public sealed class PreviewTests(CliHost host) : CliTestBase(host)
             Assert.Contains("info", error.GetProperty("hint").GetString());
             Assert.DoesNotContain("vgmstream", failed.Stderr);
             Assert.DoesNotContain("radadec", failed.Stderr);
+            var current = (await Check(6, "partial", "search", "Shield"))[0].GetProperty("id").GetString()!;
+            var fresh = (await Check(6, "partial", "inspect", current))[1].GetProperty("id").GetString()!;
+            Assert.NotEqual(shield, fresh);
+            var partial = await Check(6, "partial", "preview", shield, fresh[..^1] + "9", fresh);
+            Assert.Equal(1, partial.GetProperty("unavailable").GetInt32());
+            var cells = partial.GetProperty("items");
+            var change = cells[0].GetProperty("mountChange");
+            Assert.Equal(shield.Split(':')[1], change.GetProperty("previousVersion").GetString());
+            Assert.Equal(fresh.Split(':')[1], change.GetProperty("currentVersion").GetString());
+            Assert.Equal("stale_id", cells[0].GetProperty("code").GetString());
+            Assert.Equal("not_found", cells[1].GetProperty("code").GetString());
+            Assert.Equal(3, cells[2].GetProperty("number").GetInt32());
+            Assert.True(File.Exists(partial.GetProperty("path").GetString()));
+            var files = await Check(6, "partial", "export", shield, fresh, "--format", "png", "--output", "usable");
+            Assert.Equal("stale_id", files[0].GetProperty("code").GetString());
+            Assert.True(File.Exists(files[1].GetProperty("path").GetString()));
+            await Check(5, "mount_failed", "export", fresh, "--strict", "--format", "png", "--output", "strict");
+            if (!independent)
+            {
+                foreach (var strict in new[] { false, true })
+                {
+                    var destination = strict ? "queued-strict" : "queued";
+                    string[] args = ["export", fresh, "--async", "--format", "png", "--output", destination];
+                    var submit = await Run(strict ? [.. args, "--strict"] : args, directory.FullName, config, profile);
+                    Assert.Equal(0, submit.Exit);
+                    Assert.Empty(submit.Stderr);
+                    var job = JsonLine(submit.Stdout).GetProperty("id").GetString()!;
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    while (true)
+                    {
+                        var status = await Run(["jobs", "status", job], directory.FullName, config, profile);
+                        Assert.Equal(0, status.Exit);
+                        Assert.Empty(status.Stderr);
+                        var state = JsonLine(status.Stdout).GetProperty("state").GetString();
+                        if (state is "completed" or "failed")
+                        {
+                            Assert.Equal(strict ? "failed" : "completed", state);
+                            break;
+                        }
+                        await Task.Delay(50, timeout.Token);
+                    }
+                    if (strict)
+                    {
+                        await Check(5, "mount_failed", "jobs", "result", job);
+                        Assert.False(Directory.Exists(Path.Combine(directory.FullName, destination)));
+                    }
+                    else
+                    {
+                        var results = await Check(6, "partial", "jobs", "result", job);
+                        Assert.True(File.Exists(results[0].GetProperty("path").GetString()));
+                    }
+                }
+            }
+            Assert.False(Directory.Exists(Path.Combine(directory.FullName, "strict")));
         }
         finally
         {

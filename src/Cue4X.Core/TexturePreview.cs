@@ -12,14 +12,31 @@ public sealed record PreviewPage(bool Partial, PreviewItem[] Items, string? Path
 public static class TexturePreview
 {
     public static PreviewPage Create(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, int? size, string cache)
+        string[] ids, int? size, string cache, bool strict = false)
     {
-        if (mount.Info.Partial) throw new SelectionError("mount_failed");
         if (ids.Length is < 1 or > 16 || size is < 64 or > 512)
             throw new SelectionError("invalid_argument");
 
-        var slots = ids.Select(id => ResourceId.Parse(id).IsImageFile ? index.Resolve(id) :
-            index.ResolveObject(id, file => mount.Provider.LoadPackage(file).ExportMapLength)).ToArray();
+        var slots = new Selection?[ids.Length];
+        var errors = new SelectionError?[ids.Length];
+        for (var i = 0; i < ids.Length; i++)
+        {
+            try
+            {
+                slots[i] = ResourceId.Parse(ids[i]).IsImageFile ? index.Resolve(ids[i]) :
+                    index.ResolveObject(ids[i], file => mount.Provider.LoadPackage(file).ExportMapLength);
+            }
+            catch (SelectionError error)
+            {
+                if (strict || error.Code == "invalid_argument") throw;
+                errors[i] = error;
+            }
+            catch (Exception)
+            {
+                if (strict) throw new SelectionError("decode_failed");
+                errors[i] = new SelectionError("decode_failed");
+            }
+        }
         var options = new ExportOptions(texturePlatform: profile.Versions.Platform, exportHdrTexturesAsHdr: false);
         var items = new List<PreviewItem>();
         var edge = size ?? 256;
@@ -34,7 +51,8 @@ public static class TexturePreview
             byte[] png;
             try
             {
-                var selection = slots[i];
+                if (errors[i] is { } failure) throw failure;
+                var selection = slots[i]!;
                 png = selection.Slot is int slot
                     ? AssetExport.Decode(mount.Provider.LoadPackage(selection.File), slot, options, true)
                     : BitmapFile.Encode(selection.File, options);
@@ -68,7 +86,7 @@ public static class TexturePreview
             image.SaveAsPng(stream);
             var bytes = stream.ToArray();
             var path = PreviewCache.Store(cache, profile.Roots, bytes, ".png");
-            return new(items.Any(item => item.Code != null), items.ToArray(), path, image.Width, image.Height, bytes.LongLength);
+            return new(mount.Info.Partial || items.Any(item => item.Code != null), items.ToArray(), path, image.Width, image.Height, bytes.LongLength);
         }
     }
 

@@ -30,10 +30,10 @@ internal static class EmbeddedExport
         return digest.ReadableCode;
     }
 
-    internal static Artifact[] Write(GameMount mount, ResourceIndex index, string[] ids, string directory,
+    internal static Func<Artifact>[] Plan(GameMount mount, ResourceIndex index, string[] ids, string directory,
         string root, bool overwrite, HashSet<string> paths, CancellationToken token, bool mediaBank = false, int? mediaIndex = null)
     {
-        var plans = new List<(string Id, List<Member> Files, string? Error)>();
+        var plans = new List<(string Id, List<Member> Files)>();
         foreach (var id in ids)
         {
             var resource = ResourceId.Parse(id);
@@ -79,7 +79,8 @@ internal static class EmbeddedExport
                         if (!paths.Add(path) || AssetExport.Linked(path)) throw new SelectionError("invalid_argument");
                         files.Add(new((bank as AcbBank)?.Owner ?? id, i, path, () => bank.Read(entry), entry));
                     }
-                    plans.Add((id, files, files.Count == 0 ? "unsupported" : null));
+                    if (files.Count == 0) throw new SelectionError("unsupported");
+                    plans.Add((id, files));
                     continue;
                 }
                 var package = mount.Provider.LoadPackage(selection.File);
@@ -174,18 +175,15 @@ internal static class EmbeddedExport
                         }));
                     }
                 }
-                plans.Add((id, files, files.Count == 0 ? "unsupported" : null));
-            }
-            catch (SelectionError error) when (error.Code is not ("invalid_argument" or "not_found"))
-            {
-                plans.Add((id, files, error.Code));
+                if (files.Count == 0) throw new SelectionError("unsupported");
+                plans.Add((id, files));
             }
             catch (Exception error) when (error is not SelectionError and not OperationCanceledException)
             {
-                plans.Add((id, files, "decode_failed"));
+                throw new SelectionError("decode_failed");
             }
         }
-        return plans.Select(plan => Publish(plan.Id, plan.Files, plan.Error)).ToArray();
+        return plans.Select(plan => (Func<Artifact>)(() => Publish(plan.Id, plan.Files))).ToArray();
 
         static void Validate(string name)
         {
@@ -206,9 +204,8 @@ internal static class EmbeddedExport
             if (!overwrite && File.Exists(path)) throw new SelectionError("output_exists");
         }
 
-        Artifact Publish(string id, List<Member> files, string? error)
+        Artifact Publish(string id, List<Member> files)
         {
-            if (error != null) return new(id, false, Code: error);
             var receipts = new List<MemberReceipt>();
             try
             {

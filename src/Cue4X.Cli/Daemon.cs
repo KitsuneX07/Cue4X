@@ -323,7 +323,7 @@ internal static class Daemon
                 {
                     var result = exportQuery.Run(profile, mount, index, token, progress);
                     if (result.Error != null) throw new JobQueue.SearchFailure(result.Error, result.Unavailable, result.MountChange);
-                    return new JobQueue.Result(Receipts: result.Items);
+                    return new JobQueue.Result(Receipts: result.Items, Skipped: result.Unavailable);
                 }, token);
             }, exportQuery.Format));
         if (request.Action is "submit" or "inventory" && request.Inventory is { } query)

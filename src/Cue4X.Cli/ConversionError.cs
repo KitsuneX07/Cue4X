@@ -8,7 +8,7 @@ internal sealed record ConversionError(string Code, string Message, string Hint,
 {
     internal static readonly object VersionFields = new { previousVersion = "selection mount version", currentVersion = "info.version at resolution" };
     internal const string Refresh = "Run search again and inspect the target to confirm its current ID before retrying.";
-    internal const string BatchFailure = "Mixed results: stdout partial=true, stderr partial, exit 6. All items failed: empty stdout, one stderr JSON per item. First code sets exit: invalid_argument 2, not_found 3, ambiguous_source/stale_id/output_exists 4, otherwise 5. Request failures may have a single diagnostic. Failure stage is optional.";
+    internal const string BatchFailure = "Incomplete coverage may omit newer versions. Check stdout for published results and stderr for unavailable counts even on exit 6. Use --strict for complete mounts and selection preflight. Mixed results: stdout partial=true, stderr partial, exit 6. All items failed: empty stdout, one stderr JSON per item. First code sets exit: invalid_argument 2, not_found 3, ambiguous_source/stale_id/output_exists 4, otherwise 5. Request failures may have a single diagnostic. Failure stage is optional.";
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
@@ -44,6 +44,7 @@ internal sealed record ConversionError(string Code, string Message, string Hint,
             "decode_failed" => new(code, $"{operation} could not decode the data.", "Check the game preset and verify package companions and bulk data."),
             "output_exists" => new(code, "An export destination already exists.", "Choose a fresh --output directory or use --overwrite to replace existing files."),
             "io_error" => new(code, $"{operation} encountered an I/O error.", format == null ? "Check input access and preview cache permissions." : "Check input access, --output permissions and free space."),
+            "partial" when unavailable != null => new(code, $"{operation} used incomplete sources. Newer versions may be missing.", "Run info, restore unavailable sources and refresh IDs. Check item receipts.", "mount", unavailable),
             "partial" => new(code, $"{operation} completed with failed inputs.", "Check each failed item's code and hint. Retry only affected IDs."),
             "job_canceled" or "canceled" => new(code, "Export was canceled.", "Check existing receipts before resubmitting."),
             _ => new(code, $"{operation} failed.", "Inspect the selected IDs and verify source access with info.")

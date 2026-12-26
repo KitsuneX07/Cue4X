@@ -21,7 +21,7 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
     internal static IEnumerable<FStaticSwitchParameter> Overrides(FStaticSwitchParameter[]? switches) =>
         (switches ?? []).Where(item => item.bOverride);
 
-    public Artifact[] Write(string[] ids)
+    public Func<Artifact>[] Plan(string[] ids)
     {
         var plans = ids.Select(id =>
         {
@@ -35,7 +35,7 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
                 throw new SelectionError("invalid_argument");
             return (id, package, slot, path);
         }).ToArray();
-        return plans.Select(plan => WriteOne(plan.id, plan.package, plan.slot, plan.path)).ToArray();
+        return plans.Select(plan => (Func<Artifact>)(() => WriteOne(plan.id, plan.package, plan.slot, plan.path))).ToArray();
     }
 
     private (byte[] Primary, Dictionary<string, (IPackage Package, int Slot, string? File)> Textures)

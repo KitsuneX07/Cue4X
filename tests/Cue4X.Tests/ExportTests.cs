@@ -7,6 +7,49 @@ namespace Cue4X.Tests;
 
 public sealed class ExportTests(CliHost host) : CliTestBase(host)
 {
+    [Fact]
+    public void PartialMountPreflightUsesCurrentSelections()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var root = directory.CreateSubdirectory("data");
+            var output = Path.Combine(directory.FullName, "published");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Base.pak"), Path.Combine(root.FullName, "Base.pak"));
+            File.WriteAllText(Path.Combine(root.FullName, "Broken.pak"), "broken");
+            var profile = new Cue4X.Core.LocalProfile(root.FullName, "GAME_UE4_27",
+                new CUE4Parse.UE4.Versions.VersionContainer(CUE4Parse.UE4.Versions.EGame.GAME_UE4_27), null, null);
+            using var mount = Cue4X.Core.GameMount.Open(profile);
+            var index = new Cue4X.Core.ResourceIndex(mount);
+            var id = index.Entries.First(entry => entry.Id.IsPackage).Id.ToString();
+            var query = new Cue4X.Cli.Export.Query([id], output, false, "raw", null);
+            Assert.Equal("mount_failed", (query with { Strict = true }).Run(profile, mount, () => index).Error);
+            Assert.False(Directory.Exists(output));
+            var manifest = query with { Batch = true };
+            using var stop = new CancellationTokenSource();
+            stop.Cancel();
+            var canceled = manifest.Run(profile, mount, () => index, stop.Token);
+            Assert.Equal("canceled", canceled.Error);
+            Assert.Null(canceled.Items);
+            Assert.False(Directory.Exists(output));
+            var collision = (query with { Ids = [id, id] }).Run(profile, mount, () => index);
+            Assert.Equal("invalid_argument", collision.Error);
+            Assert.False(Directory.Exists(output));
+            var stale = id[..4] + new string('0', 64) + id[68..];
+            var result = (query with { Ids = [stale, id] }).Run(profile, mount, () => index);
+            Assert.Equal(1, result.Unavailable);
+            Assert.Equal("stale_id", result.Items![0].Code);
+            Assert.Equal(index.Version, result.Items[0].MountChange!.CurrentVersion);
+            var receipt = result.Items[1];
+            Assert.True(receipt.Written);
+            Assert.True(File.Exists(receipt.Path));
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
     [Theory]
     [InlineData("unsupported", "material", "Texture2D")]
     [InlineData("stale_id", "png", "search")]
@@ -64,7 +107,7 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             {
                 var change = JsonLine(result.Stderr).GetProperty("mountChange");
                 Assert.Equal(new string('0', 64), change.GetProperty("previousVersion").GetString());
-                Assert.Equal(args[1].Split(':')[1], change.GetProperty("currentVersion").GetString());
+                Assert.Equal((args[1] == "--strict" ? args[2] : args[1]).Split(':')[1], change.GetProperty("currentVersion").GetString());
             }
             if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
             Assert.Empty(result.Stdout);
@@ -96,6 +139,8 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             Assert.Equal(21, batch.GetArrayLength());
             Assert.True(batch[0].GetProperty("written").GetBoolean());
             Assert.All(batch.EnumerateArray().Skip(1), item => Assert.False(item.GetProperty("written").GetBoolean()));
+            await Check(2, "invalid_argument", "export", "--strict", "--ids-file", "ids.txt", "--format", "json", "--output", "duplicates");
+            Assert.False(Directory.Exists(Path.Combine(directory.FullName, "duplicates")));
             var folder = package.Split(':')[1] + ":Fixture/Content";
             var tree = await Check(0, null, "export", "--folder", folder, "--format", "raw", "--output", "tree");
             Assert.Contains(tree.EnumerateArray(), item => item.GetProperty("id").GetString() == package);
@@ -136,13 +181,17 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             var damaged = await ObjectId("Damaged", 0);
             var corrupt = await ObjectId("Corrupt", 0);
             string[] options = ["--format", "json", "--output", "out"];
-            await Check(3, "not_found", ["export", package, shield[..^1] + "2", ..options]);
+            await Check(3, "not_found", ["export", "--strict", package, shield[..^1] + "2", ..options]);
             await Check(2, "invalid_argument", ["export", package, package, ..options]);
             await Check(2, "invalid_argument", ["export", package, "--format", "json", "--output", "data"]);
-            await Check(4, "stale_id", ["export", package, shield[..4] + new string('0', 64) + shield[68..], ..options]);
+            await Check(4, "stale_id", ["export", "--strict", package, shield[..4] + new string('0', 64) + shield[68..], ..options]);
             Assert.False(Directory.Exists(output));
             await Check(5, "decode_failed", ["export", damaged, ..options]);
             await Check(5, "decode_failed", ["export", corrupt, ..options]);
+            var selectionBatch = await Check(6, "partial", ["export", shield[..^1] + "2", package, damaged, "--format", "json", "--output", "selectionBatch"]);
+            Assert.Equal("not_found", selectionBatch[0].GetProperty("code").GetString());
+            Assert.True(File.Exists(selectionBatch[1].GetProperty("path").GetString()));
+            Assert.Equal("decode_failed", selectionBatch[2].GetProperty("code").GetString());
             var items = await Check(0, null, ["export", package, shield, records, labels, ..options]);
             var objects = Read(items[0]);
             Assert.Equal(2, objects.GetArrayLength());
@@ -323,11 +372,11 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             string[] options = ["--format", "png", "--output", "out"];
             await Check(2, "invalid_argument", ["export", ..Enumerable.Repeat(badge, 21), ..options]);
             await Check(2, "invalid_argument", ["export", shield, shield[..^1] + "0", ..options]);
-            await Check(3, "not_found", ["export", badge, shield[..^1] + "2", ..options]);
+            await Check(3, "not_found", ["export", "--strict", badge, shield[..^1] + "2", ..options]);
             await Check(2, "invalid_argument", "export", badge, "--format", "png", "--output", "data/out");
             await Check(2, "invalid_argument", ["export", badge, "bad", ..options]);
             var stale = shield[..4] + new string('0', 64) + shield[68..];
-            await Check(4, "stale_id", ["export", badge, stale, ..options]);
+            await Check(4, "stale_id", ["export", "--strict", badge, stale, ..options]);
             await Check(2, "invalid_argument", "export", badge, "--format", "png", "--output", "out/../data");
             await Check(2, "invalid_argument", "export", badge, "--format", "png", "--output", "NUL");
             await Check(2, "invalid_argument", "export", badge, "--format", "jpg", "--output", "out");
@@ -457,7 +506,7 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             var unsupported = await Track("Unsupported");
             string[] wav = ["--format", "wav", "--output", "out"];
             await Check(2, "invalid_argument", ["export", click, "--format", "wav", "--output", "data"]);
-            await Check(4, "stale_id", ["export", click, ogg[..5] + new string('0', 64) + ogg[69..], ..wav]);
+            await Check(4, "stale_id", ["export", "--strict", click, ogg[..5] + new string('0', 64) + ogg[69..], ..wav]);
             await Check(5, "decode_failed", ["export", broken, ..wav]);
             await Check(5, "unsupported", ["export", unsupported, ..wav]);
             var duetPackage = (await Check(0, null, "search", "Duet"))[0].GetProperty("id").GetString()!;
@@ -548,7 +597,7 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             await Check(2, "invalid_argument", ["export", "obj" + package[3..] + "#0", .. options]);
             await Check(2, "invalid_argument", ["export", @"C:\data\Set.uasset", .. options]);
             await Check(3, "not_found", ["export", "file" + package[3..^6] + "uexp", .. options]);
-            await Check(4, "stale_id", ["export", text, package[..4] + new string('0', 64) + package[68..], .. options]);
+            await Check(4, "stale_id", ["export", "--strict", text, package[..4] + new string('0', 64) + package[68..], .. options]);
             Assert.False(Directory.Exists(output));
             var bulk = Path.Combine(output, "Set.ubulk");
             Directory.CreateDirectory(output);

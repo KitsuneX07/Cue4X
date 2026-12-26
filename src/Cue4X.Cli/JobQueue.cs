@@ -13,7 +13,7 @@ internal sealed class JobQueue : IDisposable
     }
     internal sealed record Status(string Id, string State, int Succeeded, int Failed, string? Error, int PackagesRead = 0);
     internal sealed record Result(MountInfo? Info = null, Search.Page? Page = null, string[]? Fields = null,
-        string? Key = null, int Offset = 0, int Size = 0, Versions.Receipt? Snapshot = null, Versions.Page? Diff = null, Cue4X.Core.Artifact[]? Receipts = null);
+        string? Key = null, int Offset = 0, int Size = 0, Versions.Receipt? Snapshot = null, Versions.Page? Diff = null, Cue4X.Core.Artifact[]? Receipts = null, int? Skipped = null);
     internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null, int? Unavailable = null, string? ExportFormat = null, MountChange? MountChange = null);
 
     private sealed class Job
@@ -162,7 +162,7 @@ internal sealed class JobQueue : IDisposable
                 }
             }
             if (action != "result") return new(job.Status);
-            if (job.Data?.Receipts != null) return new(Data: job.Data, ExportFormat: job.ExportFormat, Error: job.Status.State == "canceled" ? "job_canceled" : null);
+            if (job.Data?.Receipts != null) return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Data.Skipped, Error: job.Status.State == "canceled" ? "job_canceled" : null);
             return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Unavailable, MountChange: job.MountChange, Error: job.Status.State switch
             {
                 "completed" => null,

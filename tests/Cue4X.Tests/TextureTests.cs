@@ -241,7 +241,7 @@ public sealed class TextureTests(CliHost host) : CliTestBase(host)
             Assert.Equal(1, Assert.Single(batch[0].GetProperty("artifacts").EnumerateArray()).GetProperty("mip").GetInt32());
             Assert.Equal(4, batch[1].GetProperty("artifacts").GetArrayLength());
             var stale = steps[..4] + new string('0', 64) + steps[68..];
-            await Check(4, "stale_id", "export", steps, stale, "--format", "png", "--mip", "all", "--output", "stale");
+            await Check(4, "stale_id", "export", "--strict", steps, stale, "--format", "png", "--mip", "all", "--output", "stale");
             Assert.False(Directory.Exists(Path.Combine(directory.FullName, "stale")));
             var first = await Check(0, null, "export", steps, "--format", "png", "--output", "first");
             Assert.EndsWith("Steps.png", first[0].GetProperty("path").GetString());

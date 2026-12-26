@@ -9,7 +9,6 @@ public static class AudioPreview
 {
     public static AudioClip? Create(GameMount mount, ResourceIndex index, string id, int durationMs, string cache, IReadOnlyList<string> roots, string? audioFormat = null)
     {
-        if (mount.Info.Partial) throw new SelectionError("mount_failed");
         var bytes = TryDecode(mount, index.Resolve(id), durationMs, audioFormat);
         if (bytes == null) return null;
         var rate = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(24));

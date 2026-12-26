@@ -15,7 +15,6 @@ internal static class TextureExport
         HashSet<string> paths, ExportOptions options, string extension, string directory, string root,
         bool overwrite, CancellationToken token)
     {
-        Artifact Failed(string code) => new(id, false, Code: code);
         UTexture texture;
         int[] levels;
         try
@@ -24,7 +23,7 @@ internal static class TextureExport
             if (obj is UPaperSprite or UPaperFlipbook)
             {
                 if (mip != null || extension is not ("png" or "webp" or "gif") ||
-                    obj is UPaperSprite && extension == "gif") return () => Failed("unsupported");
+                    obj is UPaperSprite && extension == "gif") throw new SelectionError("unsupported");
                 if (!paths.Add(path) || AssetExport.Linked(path)) throw new SelectionError("invalid_argument");
                 return () => RawExport.Publish(id, [new RawExport.Output(path, () => Paper(obj))],
                     directory, root, overwrite, token);
@@ -32,10 +31,10 @@ internal static class TextureExport
             if (extension == "gif" || obj is not UTexture source || source is not (UTexture2D or UTexture2DArray or UTextureCube)
                 || source.ExportType is not ("Texture2D" or "Texture2DArray" or "TextureCube")
                 || source.PlatformData.VTData != null && source is not UTexture2D)
-                return () => Failed("unsupported");
+                throw new SelectionError("unsupported");
             if (extension == "hdr" && (source is UTextureCube || source.PlatformData.VTData != null ||
                 source.Format is not (EPixelFormat.PF_FloatRGBA or EPixelFormat.PF_R16F or EPixelFormat.PF_R32_FLOAT)))
-                return () => Failed("unsupported");
+                throw new SelectionError("unsupported");
             texture = source;
             if (texture.PlatformData.VTData != null)
                 levels = VirtualTexture.Levels(texture, mip);
@@ -49,11 +48,11 @@ internal static class TextureExport
                     _ => [int.Parse(mip, System.Globalization.CultureInfo.InvariantCulture)]
                 };
                 if (levels.Length == 0 || levels.Any(i => texture.GetMip(i) == null))
-                    return () => Failed(mip is null or "all" ? "decode_failed" : "not_found");
+                    throw new SelectionError(mip is null or "all" ? "decode_failed" : "not_found");
             }
         }
-        catch (SelectionError error) { return () => Failed(error.Code); }
-        catch (Exception) { return () => Failed("decode_failed"); }
+        catch (SelectionError) { throw; }
+        catch (Exception) { throw new SelectionError("decode_failed"); }
 
         var targets = new List<Target>();
         foreach (var level in levels)
@@ -63,7 +62,7 @@ internal static class TextureExport
             if (layers < 1 || layers > 2048 || texture is UTexture2DArray && layers != texture.PlatformData.GetNumSlices()
                 || texture is UTexture2D && data != null && data.SizeZ != 1 || texture is UTextureCube &&
                 (texture.PlatformData.GetNumSlices() != 6 || data!.SizeZ is not (1 or 6) || data.SizeX != data.SizeY))
-                return () => Failed("decode_failed");
+                throw new SelectionError("decode_failed");
             for (var layer = 0; layer < layers; layer++)
             {
                 int? slice = texture is UTexture2DArray ? layer : null;
