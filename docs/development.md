@@ -1,0 +1,51 @@
+# Build, test, and package Cue4X
+
+## Build from source
+
+On Windows x64, use Git, the .NET 10 SDK, CMake, and the Visual Studio C++ build tools. Choose a short checkout path outside any game directory. If you already have the repository, start at its root and skip the clone.
+
+```powershell
+git clone --depth 1 https://github.com/KitsuneX07/Cue4X.git
+Set-Location .\Cue4X
+```
+
+Initialize the nested dependencies before building. The native library needs them for Alembic support.
+
+```powershell
+git -c core.longpaths=true submodule update --init --recursive
+dotnet build
+$exe = (Resolve-Path .\src\Cue4X.Cli\bin\Debug\net10.0\cue4x.exe).Path
+& $exe --version
+```
+
+In a new linked Windows worktree, you can replace the submodule command with [`init-submodules.ps1`](../init-submodules.ps1) if the main worktree already has the submodules. Git contacts the upstream repositories and copies cached objects into independent repositories with `--reference --dissociate`. Missing caches use the standard Git update.
+
+For agent use, continue with [Install the skill](../INSTALL.md#2-install-the-skill). To run the [README example](../README.md#try-it-without-a-game) directly, add the build directory to the current PowerShell session.
+
+```powershell
+$env:Path = "$(Split-Path -Parent $exe);$env:Path"
+```
+
+## Test
+
+Tests check native library loading and run the CLI in separate processes to verify output, diagnostics, and exit codes. Start with the tests for the changed behavior. For example, to check the [synthetic packages](../tests/Cue4X.Tests/Fixtures/README.md), run the following from the repository root.
+
+```powershell
+dotnet test tests/Cue4X.Tests --filter PackageFixtureTests
+```
+
+Use `dotnet test tests/Cue4X.Tests -c Release` for a full release check.
+
+## Local packaging check
+
+Use a fresh checkout with recursive submodules initialized. Each package needs a fresh version directory under `artifacts`. The packager writes the Windows x64 ZIP and its SHA-256 file there. The installer test substitutes local files for GitHub downloads and uses a disposable profile and PATH in a child process.
+
+```powershell
+.\package.ps1 0.1.0
+.\package.ps1 0.2.0
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\install.ps1
+```
+
+For clean-machine acceptance, copy both artifact pairs, `install.ps1`, `tests\install.ps1`, and `tests\Cue4X.Tests\Fixtures\raw` to a fresh Windows x64 VM without .NET or build tools. Preserve the directory structure. Run the last command as a standard user and check all PASS lines.
+
+Repeat the [portable installation](../INSTALL.md#install-a-release) there. Use the sandbox path printed by the test to run `.\portable\cue4x.exe info --profile <sandbox>\demo.json --no-daemon`. Expect two mounted archives.
