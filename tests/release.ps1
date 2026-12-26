@@ -54,3 +54,24 @@ if ((Get-DependencyWarnings $audit) -notmatch 'GHSA-j3p4-wp97-rph4') { throw 'Ad
 $library.vulnerabilities[0].advisoryurl = 'https://example.org/new'
 Expect-Rejection 'new advisory' { Get-DependencyWarnings $audit }
 Write-Host 'PASS reviewed and new dependency alerts'
+
+# GitHub may clear a run's pull_requests array when the PR is merged.
+& {
+    $head = @{ sha = 'approved'; ref = 'develop'; repo = @{ full_name = 'org/project' } }
+    $run = @{ id = 17; head_sha = $head.sha; head_branch = $head.ref; head_repository = $head.repo; pull_requests = @() }
+    $tree = git rev-parse 'HEAD^{tree}'
+    function gh {
+        switch -Wildcard ($args[1]) {
+            '*/pulls' {
+                @{ number = 7; base = @{ ref = 'main' }; merged_at = 'now'; merge_commit_sha = $env:GITHUB_SHA; head = $head } | ConvertTo-Json -Depth 5
+            }
+            '*/integration.yml/runs?*' { @{ workflow_runs = @($run) } | ConvertTo-Json -Depth 5 }
+            '*/17/artifacts' { @{ artifacts = @(@{ name = "regression-$tree"; expired = $false }) } | ConvertTo-Json -Depth 5 }
+            default { throw "Unexpected request $args" }
+        }
+    }
+    if (!(Test-IntegrationRegression)) { throw 'Expected verified regression evidence' }
+    $run.head_repository = @{ full_name = 'other/project' }
+    Expect-Rejection 'No successful' { Test-IntegrationRegression }
+}
+Write-Host 'PASS merged PR with an empty run association and mismatched repository'
