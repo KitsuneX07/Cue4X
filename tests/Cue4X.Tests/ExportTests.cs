@@ -7,6 +7,22 @@ namespace Cue4X.Tests;
 
 public sealed class ExportTests(CliHost host) : CliTestBase(host)
 {
+    [Theory]
+    [InlineData("unsupported", "material", "Texture2D")]
+    [InlineData("stale_id", "png", "search")]
+    [InlineData("not_found", null, "inspect")]
+    [InlineData("decode_failed", "wav", "preset")]
+    [InlineData("mount_failed", null, "info")]
+    [InlineData("partial", "png", "code")]
+    public void ConversionHintsFollowEvidence(string code, string? format, string expected)
+    {
+        var error = Cli.ConversionError.Describe(code, format);
+        Assert.Contains(expected, error.Hint);
+        Assert.DoesNotContain("vgmstream", error.Hint);
+        Assert.DoesNotContain("radadec", error.Hint);
+        Assert.DoesNotContain("mapping", error.Hint);
+    }
+
     [Fact]
     public async Task TextureExportDiscovery()
     {
@@ -94,8 +110,16 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
                 Assert.True(File.Exists(first.GetProperty("items")[0].GetProperty("path").GetString()));
                 var rest = await Check(6, "partial", "jobs", "result", job, "--cursor", first.GetProperty("resultNext").GetString()!);
                 Assert.Equal(20, rest.GetArrayLength());
+                Assert.Equal("invalid_argument", rest[0].GetProperty("code").GetString());
+                Assert.Contains("duplicate", rest[0].GetProperty("hint").GetString());
             }
             var shield = await ObjectId("Shield", 1);
+            File.WriteAllLines(Path.Combine(directory.FullName, "slots.txt"), [shield, shield[..^1] + "999"]);
+            var slots = await Check(6, "partial", "export", "--ids-file", "slots.txt", "--format", "png", "--output", "slots");
+            Assert.True(slots[0].GetProperty("written").GetBoolean());
+            Assert.Equal("not_found", slots[1].GetProperty("code").GetString());
+            Assert.Contains("inspect", slots[1].GetProperty("hint").GetString());
+            Assert.DoesNotContain("vgmstream", slots.GetRawText());
             var records = await ObjectId("Records", 0);
             var labels = await ObjectId("Labels", 0);
             var damaged = await ObjectId("Damaged", 0);
@@ -219,6 +243,7 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             }
             Assert.True(retry[0].GetProperty("written").GetBoolean());
             Assert.Equal("output_exists", retry[1].GetProperty("code").GetString());
+            Assert.Contains("--output", retry[1].GetProperty("hint").GetString());
             var audio = await Check(0, null, "export", "--folder", folder, "--format", "wav", "--output", "tracks");
             Assert.Equal(1, audio.GetArrayLength());
             Assert.True(File.ReadAllBytes(audio[0].GetProperty("path").GetString()!).AsSpan().StartsWith("RIFF"u8));
@@ -247,6 +272,12 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             Assert.True(result.Exit == exit, result.Stderr);
             if (code == null) Assert.Empty(result.Stderr);
             else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (code == "unsupported" && args.Contains("material"))
+            {
+                Assert.DoesNotContain("vgmstream", result.Stderr);
+                Assert.DoesNotContain("radadec", result.Stderr);
+                Assert.Contains("material", JsonLine(result.Stderr).GetProperty("hint").GetString());
+            }
             if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
             Assert.Empty(result.Stdout);
             return default;
@@ -276,6 +307,7 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
                 Path.Combine(root.FullName, "Gradient.pak"));
             var gradient = await ObjectId("Gradient", 0);
             var shield = await ObjectId("Shield", 1);
+            await Check(5, "unsupported", "export", shield, "--format", "material", "--output", "out");
             var badge = await ObjectId("Badge", 0);
             string[] options = ["--format", "png", "--output", "out"];
             await Check(2, "invalid_argument", ["export", ..Enumerable.Repeat(badge, 21), ..options]);

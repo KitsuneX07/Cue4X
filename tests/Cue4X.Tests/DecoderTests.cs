@@ -35,6 +35,8 @@ public sealed class DecoderTests(CliHost host) : CliTestBase(host)
             Assert.Equal(5, preview.Exit);
             Assert.Empty(preview.Stdout);
             Assert.Contains("vgmstream_missing", preview.Stderr);
+            Assert.DoesNotContain("radadec", preview.Stderr);
+            Assert.Contains("explicit approval", JsonLine(preview.Stderr).GetProperty("hint").GetString());
             var batch = await Invoke("export", wem, click, "--format", "wav", "--output", "out");
             Assert.Equal(6, batch.Exit);
             Assert.Contains("vgmstream_missing", batch.Stdout);

@@ -5,16 +5,22 @@ namespace Cue4X.Cli;
 
 internal sealed class JobQueue : IDisposable
 {
-    internal sealed class SearchFailure(string code) : Exception { public string Code => code; }
+    internal sealed class SearchFailure(string code, int? unavailable = null) : Exception
+    {
+        public string Code => code;
+        public int? Unavailable => unavailable;
+    }
     internal sealed record Status(string Id, string State, int Succeeded, int Failed, string? Error, int PackagesRead = 0);
     internal sealed record Result(MountInfo? Info = null, Search.Page? Page = null, string[]? Fields = null,
         string? Key = null, int Offset = 0, int Size = 0, Versions.Receipt? Snapshot = null, Versions.Page? Diff = null, Cue4X.Core.Artifact[]? Receipts = null);
-    internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null);
+    internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null, int? Unavailable = null, string? ExportFormat = null);
 
     private sealed class Job
     {
         public Status Status = new(Guid.NewGuid().ToString("N"), "queued", 0, 0, null);
         public readonly CancellationTokenSource Stop = new();
+        public string? ExportFormat;
+        public int? Unavailable;
         public Result? Data;
         public long Finished;
     }
@@ -41,14 +47,14 @@ internal sealed class JobQueue : IDisposable
 
     public Response Submit(Func<CancellationToken, Result> run) => Submit((token, _) => run(token));
 
-    public Response Submit(Func<CancellationToken, Action<int>, Result> run)
+    public Response Submit(Func<CancellationToken, Action<int>, Result> run, string? exportFormat = null)
     {
         lock (pending)
         {
             Trim();
             if (pending.Count >= 8)
                 return new(Error: "queue_full");
-            var job = new Job();
+            var job = new Job { ExportFormat = exportFormat };
             history.Insert(0, job);
             pending.Enqueue((job, run));
             StartNext();
@@ -65,6 +71,7 @@ internal sealed class JobQueue : IDisposable
         {
             Result? data = null;
             string? error = null;
+            int? unavailable = null;
             try
             {
                 data = work.Run(work.Job.Stop.Token, count =>
@@ -75,7 +82,7 @@ internal sealed class JobQueue : IDisposable
                 if (JsonSerializer.SerializeToUtf8Bytes(data).Length > 8 * 1024 * 1024)
                     error = "result_too_large";
             }
-            catch (SearchFailure failure) { error = failure.Code; }
+            catch (SearchFailure failure) { error = failure.Code; unavailable = failure.Unavailable; }
             catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { error = "invalid_argument"; }
             catch (Exception) { error = "mount_failed"; }
 
@@ -86,7 +93,10 @@ internal sealed class JobQueue : IDisposable
                 if (job.Stop.IsCancellationRequested)
                     Finish(job, "canceled");
                 else if (error != null)
+                {
+                    job.Unavailable = unavailable;
                     Finish(job, "failed", error);
+                }
                 else
                 {
                     job.Data = data;
@@ -139,8 +149,8 @@ internal sealed class JobQueue : IDisposable
                 }
             }
             if (action != "result") return new(job.Status);
-            if (job.Data?.Receipts != null) return new(Data: job.Data, Error: job.Status.State == "canceled" ? "job_canceled" : null);
-            return new(Data: job.Data, Error: job.Status.State switch
+            if (job.Data?.Receipts != null) return new(Data: job.Data, ExportFormat: job.ExportFormat, Error: job.Status.State == "canceled" ? "job_canceled" : null);
+            return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Unavailable, Error: job.Status.State switch
             {
                 "completed" => null,
                 "failed" => job.Status.Error,

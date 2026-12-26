@@ -322,10 +322,10 @@ internal static class Daemon
                 return background.Use(profile, (mount, index) =>
                 {
                     var result = exportQuery.Run(profile, mount, index, token, progress);
-                    if (result.Error != null) throw new JobQueue.SearchFailure(result.Error);
+                    if (result.Error != null) throw new JobQueue.SearchFailure(result.Error, result.Unavailable);
                     return new JobQueue.Result(Receipts: result.Items);
                 }, token);
-            }));
+            }, exportQuery.Format));
         if (request.Action is "submit" or "inventory" && request.Inventory is { } query)
         {
             if (request.Action == "submit")

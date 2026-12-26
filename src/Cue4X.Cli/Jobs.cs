@@ -29,7 +29,7 @@ internal static class Jobs
                 "result" => new
                 {
                     items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
-                    exportFields = new { written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute output", bytes = "integer", artifacts = "member receipts", code = "failure" },
+                    exportFields = new { written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute output", bytes = "integer", artifacts = "member receipts", code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only" },
                     snapshotFields = Versions.SnapshotShape, diffFields = Versions.DiffShape,
                     next = "string|null", resultNext = "string|null",
                     scan = ScanCoverage.Shape, partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", conflicts = "integer" }
@@ -40,7 +40,8 @@ internal static class Jobs
                 Cost = "Reads daemon memory. Jobs expire after five minutes or daemon exit.",
                 Recovery = "Poll pending work. Resubmit missing jobs. Check profile settings for mount failures.",
                 Errors = ["invalid_argument", "daemon_unavailable", "not_found", "job_pending", "job_canceled",
-                    "invalid_cursor", "stale_cursor", "mount_failed", "result_too_large", "partial", "ambiguous_source", "invalid_snapshot", "incompatible_snapshot", "missing_source", "output_exists", "io_error", "internal"]
+                    "stale_id", "mapping_required", "missing_skeleton", "codec_unavailable", "vgmstream_missing",
+                    "radadec_missing", "decoder_timeout", "unsupported", "decode_failed", "invalid_cursor", "stale_cursor", "mount_failed", "result_too_large", "partial", "ambiguous_source", "invalid_snapshot", "incompatible_snapshot", "missing_source", "output_exists", "io_error", "internal"]
             };
             if (action != "list") command.Add(id);
             if (action == "result")
@@ -75,12 +76,13 @@ internal static class Jobs
         if (response.Data?.Receipts is { } items)
         {
             if (start > 0 && start >= items.Length) return Paging.InvalidCursor();
-            var page = items.Skip(start).Take(count).ToArray();
+            var format = response.ExportFormat ?? "unknown";
+            var page = items.Skip(start).Take(count).Select(item => ConversionError.Receipt(item, format)).ToArray();
             var partial = response.Error == "job_canceled" || items.Any(i => !i.Written);
             Output.Json(new { partial, items = page, resultNext = snapshot?.Next(start + count < items.Length, start + count) });
             if (!partial) return 0;
             var failure = response.Error ?? (items.All(i => !i.Written) ? items[0].Code! : "partial");
-            return Output.Error(failure == "job_canceled" ? Exit.Conflict : Export.Class(failure), failure, "Export incomplete.", "Check receipts before retrying.");
+            return ConversionError.Describe(failure, format).Write(failure == "job_canceled" ? Exit.Conflict : Export.Class(failure));
         }
         if (response.Data is { Snapshot: not null } or { Diff: not null })
         {
@@ -94,6 +96,8 @@ internal static class Jobs
                 data.Offset, data.Size, snapshot, start, count);
         }
         var code = response.Error!;
+        if (response.ExportFormat != null && code is not ("job_pending" or "job_canceled" or "result_too_large"))
+            return ConversionError.Describe(code, response.ExportFormat, response.Unavailable).Write(Export.Class(code));
         if (code is "invalid_snapshot" or "incompatible_snapshot" or "partial" or "ambiguous_source" or "output_exists" or "io_error" or "missing_source")
             return Versions.Error(code);
         var exit = code switch
