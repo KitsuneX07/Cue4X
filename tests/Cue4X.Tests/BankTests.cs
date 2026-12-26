@@ -18,6 +18,7 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
         Assert.Contains("fsb/pcm32", exportSchema);
         Assert.Contains("fsb/gcadpcm", exportSchema);
         Assert.Contains("fsb/pcm16", exportSchema);
+        Assert.Contains("fsb/mpeg", exportSchema);
         Assert.Contains("fsb/vorbis", exportSchema);
         Assert.Contains("fsb/fadpcm", exportSchema);
         Assert.Contains("awb/adx", exportSchema);
@@ -162,6 +163,62 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
         .. new byte[32], 19,0,0,0,0,4,0,0, 8,0,0,22, 182,163,11,7,
         1,0,0, 1,0,0, 1,0,0, 0,0
     ];
+
+    // Zero side information and main data encode silence. MPEG-1 mono
+    // 128/160 kbps (second frame padded), then MPEG-2 stereo 64 kbps.
+    private static readonly byte[] First = [0xff, 0xfb, 0x90, 0xc0, .. new byte[413]];
+    private static readonly byte[] Second = [0xff, 0xfb, 0xa2, 0xc0, .. new byte[519]];
+    private static readonly byte[] Stereo = [0xff, 0xf3, 0x84, 0, .. new byte[188]];
+
+    private static byte[] Mpeg()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write("FSB5"u8);
+        writer.Write(1);
+        writer.Write(2);
+        writer.Write(16);
+        writer.Write(0);
+        writer.Write(960 + Stereo.Length);
+        writer.Write(11);
+        writer.Write(new byte[32]);
+        writer.Write(2304UL << 34 | 16UL);
+        writer.Write(576UL << 34 | 30UL << 7 | 44UL);
+        writer.Write(First);
+        writer.Write(new byte[] { 255, 251, 144 });
+        writer.Write(Second);
+        writer.Write((byte)255);
+        writer.Write(new byte[16]);
+        writer.Write(Stereo);
+        return stream.ToArray();
+    }
+
+    [Fact]
+    public void MpegFrames()
+    {
+        var bank = new FmodBank(Mpeg());
+        Assert.Equal(960, bank.Entries[0].Bytes);
+        Assert.Equal(1036, bank.Entries[1].Offset);
+        Assert.Equal(First.Concat(Second).ToArray(), bank.Read(bank.Entries[0]));
+        Assert.Equal(Stereo, bank.Read(bank.Entries[1]));
+
+        void Reject(int index, byte value, string code = "decode_failed")
+        {
+            var bytes = Mpeg();
+            bytes[index] = value;
+            Assert.Equal(code, Assert.Throws<SelectionError>(() => new FmodBank(bytes)).Code);
+        }
+        Reject(60, 80, "unsupported");
+        Reject(68, 172);
+        Reject(76, 0);
+        Reject(77, 0xfd, "unsupported");
+        Reject(78, 0xf0);
+        Reject(79, 0);
+        Reject(496, 0);
+        Reject(498, 0xe2);
+        Reject(1020, 1);
+        Reject(1038, 0x94);
+    }
 
     [Fact]
     public void VorbisSilence()
@@ -317,6 +374,10 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             ];
             void Save(string name, byte[] content) => File.WriteAllBytes(Path.Combine(root.FullName, name), content);
             Save("Pulse.fsb", solo);
+            Save("Frames.fsb", Mpeg());
+            var damaged = Mpeg();
+            damaged[496] = 0;
+            Save("Gap.fsb", damaged);
             Save("Silence.fsb", Silence());
             var unknownSetup = Silence();
             unknownSetup[72] ^= 1;
@@ -481,6 +542,25 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
                 var actual = new byte[expected.Length];
                 wave.ReadExactly(actual);
                 Assert.Equal(expected, actual);
+            }
+            var frames = Track("Frames.fsb");
+            rows = await Check(0, null, "inspect", frames);
+            Assert.Equal("fsb/mpeg", rows[0].GetProperty("type").GetString());
+            Assert.Equal(960, rows[0].GetProperty("value").GetProperty("bytes").GetInt32());
+            await Check(5, "decode_failed", ["export", Track("Gap.fsb"), .. options]);
+            var mp3 = await Check(0, null, "export", frames, "--format", "media", "--output", "mp3");
+            var mp3Tracks = mp3[0].GetProperty("artifacts");
+            Assert.Equal(2, mp3Tracks.GetArrayLength());
+            for (var i = 0; i < 2; i++)
+            {
+                var artifact = mp3Tracks[i];
+                Assert.Equal("fsb/mpeg", artifact.GetProperty("source").GetString());
+                Assert.Equal(i == 0 ? 76 : 1036, artifact.GetProperty("offset").GetInt32());
+                var path = artifact.GetProperty("path").GetString()!;
+                Assert.EndsWith($"Frames.fsb.{i}.mp3", path);
+                var expected = i == 0 ? First.Concat(Second).ToArray() : Stereo;
+                Assert.Equal(expected.Length, artifact.GetProperty("bytes").GetInt32());
+                Assert.Equal(expected, File.ReadAllBytes(path));
             }
             var silence = Track("Silence.fsb");
             rows = await Check(0, null, "inspect", silence);
