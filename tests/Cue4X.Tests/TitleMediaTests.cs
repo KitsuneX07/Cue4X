@@ -44,10 +44,103 @@ public sealed class TitleMediaTests(CliHost host) : CliTestBase(host)
         file.Write(SHA1.HashData(buffer.ToArray()));
     }
 
+    // UE4.27 tagged DataTable layout from Fixtures/generate.py, split at the export offset.
+    private static void WriteTable(DirectoryInfo data, string title)
+    {
+        string[] names = ["None", "/Script/CoreUObject", "Package", "/Script/Engine", "Class",
+            "DataTable", "Records", "RowStruct", "ObjectProperty", "First", "Second",
+            "Title", "Bank", "Event", "StrProperty", "IntProperty"];
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        void Name(string key) => writer.Write((long)Array.IndexOf(names, key));
+        void Ints(params int[] values)
+        {
+            foreach (var value in values)
+                writer.Write(value);
+        }
+
+        stream.Position = 256;
+        foreach (var name in names)
+        {
+            writer.Write(name.Length + 1);
+            writer.Write(Encoding.ASCII.GetBytes(name + "\0"));
+            writer.Write(0);
+        }
+
+        var imports = (int)stream.Position;
+        Name("/Script/CoreUObject");
+        Name("Package");
+        writer.Write(0);
+        Name("/Script/Engine");
+        Name("/Script/CoreUObject");
+        Name("Class");
+        writer.Write(-1);
+        Name("DataTable");
+        var export = (int)stream.Position;
+        var header = export + 104;
+        stream.Position = 0;
+        Ints(unchecked((int)0x9E2A83C1), -7, 0, 0, 0, 0, header);
+        Ints(5);
+        writer.Write("None"u8);
+        writer.Write((byte)0);
+        Ints(unchecked((int)0x80000200), names.Length, 256, 0, 0, 1, export, 2, imports);
+        stream.Position += 104;
+        Ints(-1, header);
+
+        void Tag(string field, string type, int size)
+        {
+            Name(field);
+            Name(type);
+            Ints(size, 0);
+            writer.Write((byte)0);
+        }
+
+        void StringTag(string field, string value)
+        {
+            Tag(field, "StrProperty", 4 + (value.Length + 1) * 2);
+            writer.Write(-value.Length - 1);
+            writer.Write(Encoding.Unicode.GetBytes(value + "\0"));
+        }
+
+        stream.Position = header;
+        Tag("RowStruct", "ObjectProperty", 4);
+        Ints(-2);
+        Name("None");
+        Ints(0, 2);
+        Name("First");
+        StringTag("Title", title);
+        Name("None");
+        Name("Second");
+        StringTag("Title", title);
+        StringTag("Bank", "Fixture/Content/A.bnk");
+        Tag("Event", "IntProperty", 4);
+        Ints(7);
+        Name("None");
+        var size = stream.Position - header;
+        writer.Write(0x9E2A83C1u);
+
+        stream.Position = export;
+        Ints(-2, 0, 0, 0);
+        Name("Records");
+        Ints(3);
+        writer.Write(size);
+        writer.Write((long)header);
+        stream.Position += 40;
+        Ints(-1, 0, 0, 0, 0);
+        var bytes = stream.ToArray();
+        Pak(Path.Combine(data.FullName, "Header.pak"), "Records.uasset", bytes[..header]);
+        Pak(Path.Combine(data.FullName, "Payload.pak"), "Records.uexp", bytes[header..]);
+    }
+
+    [Fact]
+    public Task TaggedTitleToMedia() => VerifyMedia(false, true);
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task TitleToMedia(bool patchOnly)
+    public Task TitleToMedia(bool patchOnly) => VerifyMedia(patchOnly, false);
+
+    private async Task VerifyMedia(bool patchOnly, bool table)
     {
         const string title = "雨落小巷";
         var temp = Directory.CreateTempSubdirectory();
@@ -56,11 +149,16 @@ public sealed class TitleMediaTests(CliHost host) : CliTestBase(host)
             var data = temp.CreateSubdirectory("data");
             var profile = Path.Combine(temp.FullName, "profile.json");
             File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
-            Pak(Path.Combine(data.FullName, "Patch.pak"), "Rows.json", """
-                [{"Title":"雨落小巷","Bank":"Fixture/Content/A.bnk","Event":7},
-                 {"Title":"雨落小巷"},
-                 {"Title":"雨落小巷","Bank":"Fixture/Content/B.bnk","Event":7}]
-                """u8.ToArray());
+            if (table)
+                WriteTable(data, title);
+            else
+            {
+                Pak(Path.Combine(data.FullName, "Patch.pak"), "Rows.json", """
+                    [{"Title":"雨落小巷","Bank":"Fixture/Content/A.bnk","Event":7},
+                     {"Title":"雨落小巷"},
+                     {"Title":"雨落小巷","Bank":"Fixture/Content/B.bnk","Event":7}]
+                    """u8.ToArray());
+            }
             if (!patchOnly)
             {
                 var bank = WwiseTests.Bank([8,0,0,0], WwiseTests.Play(8, 10), WwiseTests.Sound(10, 42));
@@ -74,17 +172,19 @@ public sealed class TitleMediaTests(CliHost host) : CliTestBase(host)
                     WwiseTests.Bank([8,0,0,0], WwiseTests.Play(8, 10), WwiseTests.Sound(10, 43, 2)));
             }
 
-            async Task<JsonElement> Items(params string[] args)
+            async Task<JsonElement> Page(params string[] args)
             {
                 var result = await Run(args, directory: temp.FullName, profile: profile);
                 Assert.True(result.Exit == 0, result.Stderr + result.Stdout);
                 Assert.Empty(result.Stderr);
-                return JsonLine(result.Stdout).GetProperty("items");
+                return JsonLine(result.Stdout);
             }
+
+            async Task<JsonElement> Items(params string[] args) => (await Page(args)).GetProperty("items");
 
             Assert.Empty((await Items("search", title)).EnumerateArray());
             var hits = await Items("search", title, "--scan", "text");
-            Assert.Equal(3, hits.GetArrayLength());
+            Assert.Equal(table ? 2 : 3, hits.GetArrayLength());
             var output = Path.Combine(temp.FullName, "out");
             var withoutEvent = 0;
             var missingStreams = 0;
@@ -92,8 +192,21 @@ public sealed class TitleMediaTests(CliHost host) : CliTestBase(host)
             foreach (var hit in hits.EnumerateArray())
             {
                 var id = hit.GetProperty("id").GetString()!;
-                var at = hit.GetProperty("at").GetString()!;
-                var fields = await Items("inspect", id, "--at", at[..at.LastIndexOf('/')]);
+                var selector = hit.GetProperty("at").GetString()!;
+                JsonElement fields;
+                if (table)
+                {
+                    Assert.Equal("dataTable.field", hit.GetProperty("source").GetString());
+                    var entry = hit.GetProperty("index").ToString();
+                    var selected = await Page("inspect", id, "--entry", entry, "--at", selector);
+                    Assert.Equal(title, selected.GetProperty("selected").GetProperty("value").GetString());
+                    fields = await Items("inspect", id, "--entry", entry);
+                }
+                else
+                {
+                    fields = await Items("inspect", id, "--at", selector[..selector.LastIndexOf('/')]);
+                }
+
                 var row = fields.EnumerateArray().ToDictionary(x => x.GetProperty("name").GetString()!, x => x.GetProperty("value"));
                 Assert.Equal(title, row["Title"].GetString());
                 if (!row.ContainsKey("Event"))
@@ -138,7 +251,7 @@ public sealed class TitleMediaTests(CliHost host) : CliTestBase(host)
             }
 
             Assert.Equal(1, withoutEvent);
-            Assert.Equal(patchOnly ? 0 : 1, missingStreams);
+            Assert.Equal(patchOnly || table ? 0 : 1, missingStreams);
             Assert.False(Directory.Exists(output));
             if (patchOnly)
             {
@@ -161,6 +274,9 @@ public sealed class TitleMediaTests(CliHost host) : CliTestBase(host)
             Assert.Equal(artifact.GetProperty("path").GetString(), selectedPath);
             Assert.EndsWith("A.bnk.2.42.wem", selectedPath);
             Assert.Equal(new byte[] { 3, 4 }, File.ReadAllBytes(selectedPath));
+
+            if (table)
+                return;
 
             var all = Path.Combine(temp.FullName, "all");
             var full = Assert.Single((await Items("export", confirmed.Id, "--format", "media", "--output", all)).EnumerateArray());
