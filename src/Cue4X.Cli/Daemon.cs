@@ -322,7 +322,7 @@ internal static class Daemon
                 return background.Use(profile, (mount, index) =>
                 {
                     var result = exportQuery.Run(profile, mount, index, token, progress);
-                    if (result.Error != null) throw new JobQueue.SearchFailure(result.Error, result.Unavailable);
+                    if (result.Error != null) throw new JobQueue.SearchFailure(result.Error, result.Unavailable, result.MountChange);
                     return new JobQueue.Result(Receipts: result.Items);
                 }, token);
             }, exportQuery.Format));
@@ -344,7 +344,7 @@ internal static class Daemon
                 background.Use(ReadProfile(request), (mount, index) =>
                 {
                     var page = filter.Find(mount, index, token, progress);
-                    if (page == null) throw new JobQueue.SearchFailure("stale_cursor");
+                    if (page == null) throw new JobQueue.SearchFailure("stale_cursor", change: new(filter.Version, mount.Info.Version));
                     if (filter.Offset > 0 && page.Rows.Length == 0) throw new JobQueue.SearchFailure("invalid_cursor");
                     return new JobQueue.Result(mount.Info, page, fields, filter.Key(fields), filter.Offset, filter.Size);
                 }, token)));

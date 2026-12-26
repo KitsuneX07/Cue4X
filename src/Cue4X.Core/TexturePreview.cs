@@ -5,7 +5,7 @@ using SixLabors.ImageSharp.Processing;
 
 namespace Cue4X.Core;
 
-public sealed record PreviewItem(int Number, string Id, int? Width = null, int? Height = null, string? Code = null);
+public sealed record PreviewItem(int Number, string Id, int? Width = null, int? Height = null, string? Code = null, MountChange? MountChange = null);
 public sealed record PreviewPage(bool Partial, PreviewItem[] Items, string? Path = null,
     int Width = 0, int Height = 0, long Bytes = 0);
 
@@ -41,7 +41,7 @@ public static class TexturePreview
             }
             catch (SelectionError error)
             {
-                items.Add(new(i + 1, ids[i], Code: error.Code));
+                items.Add(new(i + 1, ids[i], Code: error.Code, MountChange: error.MountChange));
                 continue;
             }
             if (sheet == null && size == null)

@@ -7,7 +7,7 @@ namespace Cue4X.Cli;
 
 internal static class Preview
 {
-    internal sealed record Result(PreviewPage? Page = null, string? Error = null, AudioClip? Audio = null, int? Unavailable = null);
+    internal sealed record Result(PreviewPage? Page = null, string? Error = null, AudioClip? Audio = null, int? Unavailable = null, MountChange? MountChange = null);
 
     internal sealed record Query(string[] Ids, int? Size, int? DurationMs, string? AudioFormat = null)
     {
@@ -25,7 +25,7 @@ internal static class Preview
                 if (DurationMs != null || AudioFormat != null) return new(Error: "unsupported");
                 return new(TexturePreview.Create(profile, mount, resources, Ids, Size, cache));
             }
-            catch (SelectionError error) { return new(Error: error.Code, Unavailable: error.Code == "mount_failed" && mount.Info.Partial ? mount.Info.Unavailable : null); }
+            catch (SelectionError error) { return new(Error: error.Code, MountChange: error.MountChange, Unavailable: error.Code == "mount_failed" && mount.Info.Partial ? mount.Info.Unavailable : null); }
             catch (Exception) { return new(Error: "io_error"); }
         }
     }
@@ -56,7 +56,7 @@ internal static class Preview
                 id = "audio input ID", sampleRateHz = "audio integer", channels = "audio integer",
                 frames = "audio clip frames", durationMs = "actual audio clip milliseconds",
                 partial = "image boolean", path = "absolute WAV or PNG path", width = "pixels", height = "pixels", bytes = "integer",
-                items = new[] { new { number = "one-based cell", id = "original object or file ID", width = "source pixels", height = "source pixels", code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only" } } })
+                items = new[] { new { number = "one-based cell", id = "original object or file ID", width = "source pixels", height = "source pixels", code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only", mountChange = ConversionError.VersionFields } } })
         {
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
                 "mapping_required", "vgmstream_missing", "radadec_missing", "decoder_timeout", "unsupported", "decode_failed", "io_error", "daemon_unavailable", "partial"],
@@ -100,7 +100,7 @@ internal static class Preview
             {
                 var query = new Query(values, edge, ms, p.GetValue(audioFormat));
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, preview: query).Preview!;
-                if (result.Error != null) return Failure(result.Error, result.Unavailable);
+                if (result.Error != null) return Failure(result.Error, result.Unavailable, result.MountChange);
                 if (result.Audio != null) return Output.Json(result.Audio);
                 var page = result.Page!;
                 var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
@@ -116,8 +116,8 @@ internal static class Preview
             catch (Daemon.Unavailable) { return Daemon.Error(); }
             catch (Exception) { return Failure("mount_failed"); }
 
-            int Failure(string code, int? unavailable = null) =>
-                ConversionError.Describe(code, null, unavailable).Write(Export.Class(code));
+            int Failure(string code, int? unavailable = null, MountChange? change = null) =>
+                ConversionError.Describe(code, null, unavailable, change: change).Write(Export.Class(code));
         })));
         return command;
     }

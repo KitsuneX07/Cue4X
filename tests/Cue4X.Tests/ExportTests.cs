@@ -60,6 +60,12 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             Assert.True(result.Exit == exit, result.Stderr);
             if (code == null) Assert.Empty(result.Stderr);
             else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (code == "stale_id")
+            {
+                var change = JsonLine(result.Stderr).GetProperty("mountChange");
+                Assert.Equal(new string('0', 64), change.GetProperty("previousVersion").GetString());
+                Assert.Equal(args[1].Split(':')[1], change.GetProperty("currentVersion").GetString());
+            }
             if (exit is 0 or 6) return JsonLine(result.Stdout).GetProperty("items");
             Assert.Empty(result.Stdout);
             return default;

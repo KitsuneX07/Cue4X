@@ -5,15 +5,16 @@ namespace Cue4X.Cli;
 
 internal sealed class JobQueue : IDisposable
 {
-    internal sealed class SearchFailure(string code, int? unavailable = null) : Exception
+    internal sealed class SearchFailure(string code, int? unavailable = null, MountChange? change = null) : Exception
     {
         public string Code => code;
         public int? Unavailable => unavailable;
+        public MountChange? MountChange => change;
     }
     internal sealed record Status(string Id, string State, int Succeeded, int Failed, string? Error, int PackagesRead = 0);
     internal sealed record Result(MountInfo? Info = null, Search.Page? Page = null, string[]? Fields = null,
         string? Key = null, int Offset = 0, int Size = 0, Versions.Receipt? Snapshot = null, Versions.Page? Diff = null, Cue4X.Core.Artifact[]? Receipts = null);
-    internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null, int? Unavailable = null, string? ExportFormat = null);
+    internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null, int? Unavailable = null, string? ExportFormat = null, MountChange? MountChange = null);
 
     private sealed class Job
     {
@@ -21,6 +22,7 @@ internal sealed class JobQueue : IDisposable
         public readonly CancellationTokenSource Stop = new();
         public string? ExportFormat;
         public int? Unavailable;
+        public MountChange? MountChange;
         public Result? Data;
         public long Finished;
     }
@@ -75,6 +77,7 @@ internal sealed class JobQueue : IDisposable
             Result? data = null;
             string? error = null;
             int? unavailable = null;
+            MountChange? change = null;
             try
             {
                 lock (SerializationGate)
@@ -86,7 +89,12 @@ internal sealed class JobQueue : IDisposable
                 if (JsonSerializer.SerializeToUtf8Bytes(data).Length > 8 * 1024 * 1024)
                     error = "result_too_large";
             }
-            catch (SearchFailure failure) { error = failure.Code; unavailable = failure.Unavailable; }
+            catch (SearchFailure failure)
+            {
+                error = failure.Code;
+                unavailable = failure.Unavailable;
+                change = failure.MountChange;
+            }
             catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { error = "invalid_argument"; }
             catch (Exception) { error = "mount_failed"; }
 
@@ -99,6 +107,7 @@ internal sealed class JobQueue : IDisposable
                 else if (error != null)
                 {
                     job.Unavailable = unavailable;
+                    job.MountChange = change;
                     Finish(job, "failed", error);
                 }
                 else
@@ -154,7 +163,7 @@ internal sealed class JobQueue : IDisposable
             }
             if (action != "result") return new(job.Status);
             if (job.Data?.Receipts != null) return new(Data: job.Data, ExportFormat: job.ExportFormat, Error: job.Status.State == "canceled" ? "job_canceled" : null);
-            return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Unavailable, Error: job.Status.State switch
+            return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Unavailable, MountChange: job.MountChange, Error: job.Status.State switch
             {
                 "completed" => null,
                 "failed" => job.Status.Error,

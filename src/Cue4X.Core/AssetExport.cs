@@ -20,7 +20,9 @@ namespace Cue4X.Core;
 
 public sealed record MemberReceipt(string Role, string Path, long Bytes, string? Owner = null, int? Index = null, int? Mip = null, int? Slice = null,
     string? MediaId = null, string? Source = null, int? Offset = null, uint? Folder = null);
-public sealed record Artifact(string Id, bool Written, string? Path = null, long? Bytes = null, string? Code = null, MemberReceipt[]? Artifacts = null, string? StreamingLevel = null);
+public sealed record Artifact(string Id, bool Written, string? Path = null, long? Bytes = null, string? Code = null, MemberReceipt[]? Artifacts = null, string? StreamingLevel = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    MountChange? MountChange = null);
 
 public static class AssetExport
 {
@@ -276,7 +278,7 @@ public static class AssetExport
                     }
                 }
             }
-            catch (SelectionError error) { return new Artifact(plan.Id, false, Code: error.Code); }
+            catch (SelectionError error) { return new Artifact(plan.Id, false, Code: error.Code, MountChange: error.MountChange); }
             catch (CUE4Parse.UE4.Exceptions.MappingException) when (format is "metadata" or "json")
             {
                 return new Artifact(plan.Id, false, Code: "mapping_required");

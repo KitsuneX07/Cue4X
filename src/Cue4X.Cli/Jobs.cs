@@ -37,7 +37,7 @@ internal static class Jobs
                 "result" => new
                 {
                     items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property or document selector", source = "text origin", offset = "Unicode scalar position in plain text", index = "zero-based entry or row", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
-                    exportFields = new { written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute output", bytes = "integer", artifacts = "member receipts", code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only" },
+                    exportFields = new { written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute output", bytes = "integer", artifacts = "member receipts", code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only", mountChange = ConversionError.VersionFields },
                     failure = "Read stderr code and hint. Failed work can have no stdout. Export receipts can accompany all-failed or canceled results.",
                     modes = new
                     {
@@ -103,7 +103,9 @@ internal static class Jobs
             Output.Json(new { partial, items = page, resultNext = snapshot?.Next(start + count < items.Length, start + count) });
             if (!partial) return 0;
             var failure = response.Error ?? (items.All(i => !i.Written) ? items[0].Code! : "partial");
-            return ConversionError.Describe(failure, format).Write(failure == "job_canceled" ? Exit.Conflict : Export.Class(failure));
+            var change = failure == "stale_id" ? items[0].MountChange : null;
+            return ConversionError.Describe(failure, format, change: change)
+                .Write(failure == "job_canceled" ? Exit.Conflict : Export.Class(failure));
         }
         if (response.Data is { Snapshot: not null } or { Diff: not null })
         {
@@ -117,14 +119,15 @@ internal static class Jobs
                 data.Offset, data.Size, snapshot, start, count);
         }
         var code = response.Error!;
+        if (code == "stale_cursor") return Paging.StaleCursor(response.MountChange);
         if (response.ExportFormat != null && code is not ("job_pending" or "job_canceled" or "result_too_large"))
-            return ConversionError.Describe(code, response.ExportFormat, response.Unavailable).Write(Export.Class(code));
+            return ConversionError.Describe(code, response.ExportFormat, response.Unavailable, change: response.MountChange).Write(Export.Class(code));
         if (code is "invalid_snapshot" or "incompatible_snapshot" or "partial" or "ambiguous_source" or "output_exists" or "io_error" or "missing_source")
             return Versions.Error(code);
         var exit = code switch
         {
             "not_found" => Exit.NotFound,
-            "job_pending" or "job_canceled" or "stale_cursor" => Exit.Conflict,
+            "job_pending" or "job_canceled" => Exit.Conflict,
             "invalid_cursor" or "invalid_argument" => Exit.InvalidRequest,
             _ => Exit.Unavailable
         };
@@ -134,7 +137,7 @@ internal static class Jobs
             "queue_full" => "Wait for a free slot and retry.",
             "result_too_large" => "Reduce --limit and resubmit.",
             "mount_failed" => "Run profile check and resubmit.",
-            "invalid_cursor" or "stale_cursor" => "Restart the query without --cursor.",
+            "invalid_cursor" => "Restart the query without --cursor.",
             "invalid_argument" => "Simplify the expression and resubmit.",
             _ => "Resubmit the original command with --async."
         });

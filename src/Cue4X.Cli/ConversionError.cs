@@ -4,8 +4,10 @@ using Cue4X.Core;
 
 namespace Cue4X.Cli;
 
-internal sealed record ConversionError(string Code, string Message, string Hint, string? Stage = null, int? Unavailable = null)
+internal sealed record ConversionError(string Code, string Message, string Hint, string? Stage = null, int? Unavailable = null, MountChange? MountChange = null, string? Field = null)
 {
+    internal static readonly object VersionFields = new { previousVersion = "selection mount version", currentVersion = "info.version at resolution" };
+    internal const string Refresh = "Run search again and inspect the target to confirm its current ID before retrying.";
     internal const string BatchFailure = "Mixed results: stdout partial=true, stderr partial, exit 6. All items failed: empty stdout, one stderr JSON per item. First code sets exit: invalid_argument 2, not_found 3, ambiguous_source/stale_id/output_exists 4, otherwise 5. Request failures may have a single diagnostic. Failure stage is optional.";
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
@@ -13,13 +15,13 @@ internal sealed record ConversionError(string Code, string Message, string Hint,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    internal static ConversionError Describe(string code, string? format = null, int? unavailable = null, bool folder = false)
+    internal static ConversionError Describe(string code, string? format = null, int? unavailable = null, bool folder = false, MountChange? change = null)
     {
         var operation = format == null ? "Preview" : "Export";
         return code switch
         {
             "mount_failed" => new(code, $"{operation} could not access all sources.", "Run info with the same profile. Check unavailable archives and confirm the target is mounted.", "mount", unavailable),
-            "stale_id" => new(code, "The ID belongs to another inventory.", "Run search and inspect again to obtain a current ID.", "selection"),
+            "stale_id" => new(code, "The ID belongs to another mount version.", Refresh, "selection", MountChange: change),
             "not_found" => new(code, "No matching resource or selection was found.", "Check the path with search and verify object slots and available formats with inspect."),
             "ambiguous_source" => new(code, "Multiple sources match the selection.", "Check source conflicts with info and narrow the profile root.", "selection"),
             "invalid_argument" when folder => new(code, "Invalid folder selection or export options.", "Check --folder and narrow it to 100 inputs and 100 matching objects or use --ids-file."),
@@ -57,14 +59,14 @@ internal sealed record ConversionError(string Code, string Message, string Hint,
     internal static object Receipt(Artifact item, string format)
     {
         if (item.Code == null) return item;
-        var error = Describe(item.Code, format);
-        return new { item.Id, item.Written, item.Path, item.Bytes, item.Code, item.Artifacts, item.StreamingLevel, error.Message, error.Hint, error.Stage };
+        var error = Describe(item.Code, format, change: item.MountChange);
+        return new { item.Id, item.Written, item.Path, item.Bytes, item.Code, item.Artifacts, item.StreamingLevel, error.Message, error.Hint, error.Stage, error.MountChange };
     }
 
     internal static object Cell(PreviewItem item)
     {
         if (item.Code == null) return item;
-        var error = Describe(item.Code);
-        return new { item.Number, item.Id, item.Width, item.Height, item.Code, error.Message, error.Hint, error.Stage };
+        var error = Describe(item.Code, change: item.MountChange);
+        return new { item.Number, item.Id, item.Width, item.Height, item.Code, error.Message, error.Hint, error.Stage, error.MountChange };
     }
 }

@@ -29,7 +29,7 @@ internal static class Discovery
         [(int)Exit.Unavailable] = "Data, capability or I/O unavailable",
         [(int)Exit.Partial] = "Keep successes on stdout and inspect stderr. Treat coverage as incomplete"
     };
-    private const string Recovery = "Branch on exit and stderr JSON code, never message text. Follow hint.";
+    private const string Recovery = "Branch on exit and stderr JSON code, never message text. Follow hint. For stale_id or a stale mount cursor, restart without --cursor, search again and inspect to confirm the target.";
 
     public static int Show(Command root, string[] path, bool schema)
     {
@@ -46,7 +46,7 @@ internal static class Discovery
         var execution = new
         {
             exitCodes = ExitCodes, recovery = Recovery,
-            stderr = new { code = "string", message = "string", hint = "string", field = "optional string", stage = "optional string", unavailable = "optional integer" }
+            stderr = new { code = "string", message = "string", hint = "string", field = "optional string", stage = "optional string", unavailable = "optional integer", mountChange = ConversionError.VersionFields }
         };
         if (command is not CliCommand task)
             return Output.Json(new { contractMajor = ContractMajor, execution, commands = Commands(command) });
@@ -89,6 +89,8 @@ internal static class Discovery
                 Console.WriteLine(Jobs.Workflow);
             if (task.Name is "inspect" or "preview" or "export" or "refs")
                 Console.WriteLine($"Use cue4x schema {task.Name} for result.modes. Look up object types in cue4x schema export under result.modes.object.formats.");
+            if (task.Errors.Contains("stale_id") || task.Errors.Contains("stale_cursor") && task.Name == "search")
+                Console.WriteLine("For stale selections, restart without --cursor. " + ConversionError.Refresh);
             Console.WriteLine($"Cost: {task.Cost}\nExample: {task.Example}\nRecovery: {task.Recovery}");
         }
         else

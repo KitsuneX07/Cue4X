@@ -66,8 +66,10 @@ internal static class Refs
                 var settings = Profiles.Read(selection);
                 var query = new Inspect.Query(id.ToString(), [], position, size, projection, null, null, Incoming: true);
                 var (info, _, result, _, _) = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, query);
-                if (new Paging("refs", info.Version, key).Validate(size, token, out _) is int invalid) return invalid;
-                if (result!.Error == "invalid_cursor") return Paging.InvalidCursor();
+                if (new Paging("refs", info.Version, key).Validate(size, token, out _, mounted: true) is int invalid) return invalid;
+                if (result!.Error == "stale_id")
+                    return ConversionError.Describe("stale_id", change: new(id.Version, info.Version)).Write(Exit.Conflict);
+                if (result.Error == "invalid_cursor") return Paging.InvalidCursor();
                 if (result.Error == "not_found" && info.Partial) return Partial();
                 if (result.Error == "unsupported")
                     return Output.Error(Exit.Unavailable, "unsupported", "Target lacks a usable IoStore package store entry.",
@@ -86,7 +88,7 @@ internal static class Refs
                 var exit = error.Code switch
                 {
                     "not_found" => Exit.NotFound,
-                    "ambiguous_source" or "stale_id" => Exit.Conflict,
+                    "ambiguous_source" => Exit.Conflict,
                     "invalid_argument" => Exit.InvalidRequest,
                     _ => Exit.Unavailable
                 };
