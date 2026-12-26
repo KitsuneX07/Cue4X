@@ -20,13 +20,14 @@ internal static class Inspect
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
-        var command = new CliCommand("inspect", "Inspect a SoundWave object for audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, plain text such as txt, ini, csv, tsv, yaml, yml, xml, md, log, cfg, json5, verse, usda, uproject, uplugin, py, js, html, css, cs, sql and other pinned FModel text types, lua, luac (optional Lua 5.3 pseudocode via CUE4X_UNLUAC), json, locres, locmeta, AssetRegistry.bin (UE4.27 v6 or UE5.8/UE6.0 cooked v24), BinaryConfig.ini (ten branches), GlobalShaderCache.bin (header only, declared resource count), stinfo, ushaderbytecode, ushadercode, upipelinecache, GameFeatureVersePaths.bin (Verse path lookup), udic (Oodle dictionary header)).",
+        var command = new CliCommand("inspect", "Inspect Wwise v140 event associations or SoundWave audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, plain text such as txt, ini, csv, tsv, yaml, yml, xml, md, log, cfg, json5, verse, usda, uproject, uplugin, py, js, html, css, cs, sql and other pinned FModel text types, lua, luac (optional Lua 5.3 pseudocode via CUE4X_UNLUAC), json, locres, locmeta, AssetRegistry.bin (UE4.27 v6 or UE5.8/UE6.0 cooked v24), BinaryConfig.ini (ten branches), GlobalShaderCache.bin (header only, declared resource count), stinfo, ushaderbytecode, ushadercode, upipelinecache, GameFeatureVersePaths.bin (Verse path lookup), udic (Oodle dictionary header)).",
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
                 items = new[] { new { id = "object ID (package rows)", slot = "integer", at = "selector (object or file rows)",
-                    name = "string|null", type = "string|null", count = "integer", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder or FMOD rate and channels)", truncated = "boolean" } },
-                audioFormats = "exact platform keys on multi-format SoundWave objects", next = "string|null", selected = new { at = "selector", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder or FMOD rate and channels)", nextOffset = "integer|null (strings)" },
+                    name = "string|null", type = "string|null", count = "integer", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder, Wwise event association or FMOD rate and channels)", truncated = "boolean" } },
+                audioFormats = "exact platform keys on multi-format SoundWave objects", next = "string|null", selected = new { at = "selector", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder, Wwise event association or FMOD rate and channels)", nextOffset = "integer|null (strings)" },
+                association = "Wwise event value: version, bankId, eventId, status, complete, links (status, actionId, soundId, mediaId, targetBankId, actionOffset, soundOffset, scope, index, fileId or conflict path)",
                 partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
             })
         {
