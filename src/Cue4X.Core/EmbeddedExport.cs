@@ -31,7 +31,7 @@ internal static class EmbeddedExport
     }
 
     internal static Artifact[] Write(GameMount mount, ResourceIndex index, string[] ids, string directory,
-        string root, bool overwrite, HashSet<string> paths, CancellationToken token, bool mediaBank = false)
+        string root, bool overwrite, HashSet<string> paths, CancellationToken token, bool mediaBank = false, int? mediaIndex = null)
     {
         var plans = new List<(string Id, List<Member> Files, string? Error)>();
         foreach (var id in ids)
@@ -47,8 +47,12 @@ internal static class EmbeddedExport
                 if (mediaBank)
                 {
                     var bank = MediaBank.Open(selection.File, index);
+                    if (mediaIndex is int selected && (bank is not WwiseBank || selected < 0 ||
+                        selected >= bank.Entries.Count || bank.Entries[selected].Bytes == 0))
+                        throw new SelectionError("invalid_argument");
                     var total = 0L;
-                    for (var i = 0; i < bank.Entries.Count; i++)
+                    var mediaEnd = mediaIndex + 1 ?? bank.Entries.Count;
+                    for (var i = mediaIndex ?? 0; i < mediaEnd; i++)
                     {
                         var entry = bank.Entries[i];
                         if (entry.Bytes == 0) continue;

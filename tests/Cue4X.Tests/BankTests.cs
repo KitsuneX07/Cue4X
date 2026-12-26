@@ -13,6 +13,7 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
         var exportSchema = await Success("schema", "export");
         var schema = JsonLine(exportSchema);
         Assert.Contains("media", schema.GetProperty("conversions").EnumerateArray().Select(value => value.GetString()));
+        Assert.Contains("--media-index", exportSchema);
         Assert.Contains("mediaId", schema.ToString());
         Assert.Contains("fsb/pcm8", exportSchema);
         Assert.Contains("fsb/pcm32", exportSchema);
@@ -625,6 +626,14 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             Assert.Equal("noActions", rows[0].GetProperty("value").GetProperty("association").GetProperty("status").GetString());
             Assert.Equal("bank/unresolvedEvent", rows[0].GetProperty("type").GetString());
             string[] options = ["--format", "media", "--output", "out"];
+            File.WriteAllLines(Path.Combine(directory.FullName, "one.txt"), [toolbox]);
+            await Check(2, "invalid_argument", ["export", "--ids-file", "one.txt", "--media-index", "1", .. options]);
+            await Check(2, "invalid_argument", ["export", "--folder", "data", "--media-index", "1", .. options]);
+            foreach (var badIndex in new[] { "-1", "0", "3" })
+                await Check(2, "invalid_argument", ["export", toolbox, "--media-index", badIndex, .. options]);
+            await Check(2, "invalid_argument", ["export", toolbox, streams, "--media-index", "1", .. options]);
+            await Check(2, "invalid_argument", ["export", toolbox, "--format", "raw", "--media-index", "1", "--output", "out"]);
+            await Check(2, "invalid_argument", ["export", Track("PulsePair.fsb"), "--media-index", "0", .. options]);
             await Check(5, "decode_failed", ["export", broken, .. options]);
             await Check(5, "decode_failed", "inspect", broken);
             await Check(5, "decode_failed", ["export", missing, .. options]);
@@ -793,6 +802,43 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
                 await Check(5, code, "export", id, "--format", "media", "--output", "failed");
             }
             Assert.False(Directory.Exists(Path.Combine(directory.FullName, "failed")));
+            async Task Selected(string id, int index, byte[] expected, string folder)
+            {
+                var items = await Check(0, null, "export", id, "--format", "media", "--media-index", index.ToString(), "--output", folder);
+                var member = Assert.Single(items[0].GetProperty("artifacts").EnumerateArray());
+                Assert.Equal(index, member.GetProperty("index").GetInt32());
+                Assert.Equal(id, member.GetProperty("owner").GetString());
+                var path = Assert.Single(Directory.GetFiles(Path.Combine(directory.FullName, folder)));
+                Assert.Equal(member.GetProperty("path").GetString(), path);
+                Assert.Equal(expected, File.ReadAllBytes(path));
+            }
+            if (!independent)
+            {
+                var submission = await Run(["export", toolbox, "--format", "media", "--media-index", "2",
+                    "--output", "queued", "--async"], directory.FullName, config, profile);
+                Assert.Equal(0, submission.Exit);
+                Assert.Empty(submission.Stderr);
+                var job = JsonLine(submission.Stdout).GetProperty("id").GetString()!;
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                while (true)
+                {
+                    var status = await Run(["jobs", "status", job], directory.FullName, config, profile);
+                    Assert.Equal(0, status.Exit);
+                    Assert.Empty(status.Stderr);
+                    var state = JsonLine(status.Stdout).GetProperty("state").GetString();
+                    if (state == "completed") break;
+                    Assert.True(state is "queued" or "running", status.Stdout);
+                    await Task.Delay(50, timeout.Token);
+                }
+                var result = await Check(0, null, "jobs", "result", job);
+                var selected = Assert.Single(result[0].GetProperty("artifacts").EnumerateArray());
+                Assert.Equal(2, selected.GetProperty("index").GetInt32());
+                Assert.Equal(second, File.ReadAllBytes(Assert.Single(Directory.GetFiles(Path.Combine(directory.FullName, "queued")))));
+            }
+            await Selected(toolbox, 2, second, "duplicate");
+            await Check(4, "output_exists", "export", toolbox, "--format", "media", "--media-index", "2", "--output", "duplicate");
+            await Selected(streams, 0, first, "stream");
+            await Selected(packaged, 2, second, "nested");
             var exported = await Check(0, null, ["export", toolbox, streams, packaged, .. options]);
             void Verify(int item, int index, string id, int offset, byte[] expected)
             {

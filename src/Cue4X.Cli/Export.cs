@@ -17,17 +17,19 @@ internal static class Export
     internal sealed record Result(Artifact[]? Items = null, string? Error = null, int? Unavailable = null);
 
     internal sealed record Query(string[] Ids, string Directory, bool Overwrite, string Format, int? Quality,
-        string? Folder = null, bool Batch = false, bool Flat = false, string? Lod = null, string? Mip = null, bool Sockets = false, string? Nanite = null, bool Morphs = false, string? StreamingLevel = null, string? AudioFormat = null, bool Materials = false)
+        string? Folder = null, bool Batch = false, bool Flat = false, string? Lod = null, string? Mip = null, bool Sockets = false, string? Nanite = null, bool Morphs = false, string? StreamingLevel = null, string? AudioFormat = null, bool Materials = false, int? MediaIndex = null)
     {
         public Result Run(LocalProfile profile, GameMount mount, Func<ResourceIndex> index,
             CancellationToken token = default, Action<int>? progress = null)
         {
             try
             {
+                if (MediaIndex != null && (MediaIndex < 0 || Format != "media" || Ids.Length != 1 || Folder != null || !Flat && Batch))
+                    return new(Error: "invalid_argument");
                 if (mount.Info.Partial) return new(Error: "mount_failed", Unavailable: mount.Info.Unavailable);
                 if (!Path.IsPathFullyQualified(Directory)) return new(Error: "invalid_argument");
                 var resources = index();
-                if (!Batch) return new(AssetExport.Write(profile, mount, resources, Ids, Directory, Overwrite, Format, Quality, token, lod: Lod, mip: Mip, sockets: Sockets, nanite: Nanite, morphs: Morphs, streamingLevel: StreamingLevel, audioFormat: AudioFormat, materials: Materials));
+                if (!Batch) return new(AssetExport.Write(profile, mount, resources, Ids, Directory, Overwrite, Format, Quality, token, lod: Lod, mip: Mip, sockets: Sockets, nanite: Nanite, morphs: Morphs, streamingLevel: StreamingLevel, audioFormat: AudioFormat, materials: Materials, mediaIndex: MediaIndex));
                 var values = Ids;
                 if (Folder != null)
                 {
@@ -60,7 +62,7 @@ internal static class Export
                         var destination = Flat ? Directory : Path.Combine(Directory, path).Replace('/', Path.DirectorySeparatorChar);
                         if (!Flat && resource.Slot is int slot)
                             destination = Path.Combine(destination, slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                        receipts.Add(AssetExport.Write(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, paths, Lod, Mip, Sockets, Nanite, Morphs, StreamingLevel, AudioFormat, Materials).Single());
+                        receipts.Add(AssetExport.Write(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, paths, Lod, Mip, Sockets, Nanite, Morphs, StreamingLevel, AudioFormat, Materials, MediaIndex).Single());
                     }
                     catch (SelectionError error) { receipts.Add(new(value, false, Code: error.Code)); }
                     catch (Exception) { receipts.Add(new(value, false, Code: "io_error")); }
@@ -101,6 +103,7 @@ internal static class Export
         var audioFormat = new Option<string>("--audio-format") { Description = "Exact audioFormats key from inspect on a multi-format SoundWave object." };
         var streaming = new Option<string>("--streaming-level") { Description = "Export only one direct LevelStreamingAlwaysLoaded instance by object ID from inspect on the World package (USDA, default persistent level)." };
         var lod = new Option<string>("--lod") { Description = "Mesh source index (0-based) or all, default highest available. One file per LOD, use --materials for USDA dependencies." };
+        var mediaIndex = new Option<int?>("--media-index") { Description = "One positional Wwise BNK/PCK file ID with --format media. Use the zero-based inspect index of the confirmed media row. Omit for all media." };
         var quality = new Option<int?>("--quality") { Description = "JPEG or WebP only, 1–100 (default 100). JPEG is lossy. WebP below 100 is lossy and preserves alpha." };
         var output = new Option<string>("--output") { Required = true, Description = "Destination directory relative to caller or absolute." };
         var overwrite = new Option<bool>("--overwrite") { Arity = ArgumentArity.Zero, Description = "Replace each existing file atomically." };
@@ -125,6 +128,7 @@ internal static class Export
                 {
                     ["--audio-format"] = "One positional SoundWave, audio or wav. Copy an audioFormats key from inspect.",
                     ["--streaming-level"] = "One positional World, usda, direct streaming object ID",
+                    ["--media-index"] = mediaIndex.Description!,
                     ["--quality"] = "jpeg or webp", ["--mip"] = "Texture object, png jpeg webp tga hdr",
                     ["--lod"] = "Mesh glb psk pskx uemodel usda. Conflicts with --nanite=only.",
                     ["--nanite"] = "StaticMesh glb pskx uemodel usda. Excludes --morph-targets.",
@@ -156,6 +160,7 @@ internal static class Export
         command.Add(audioFormat);
         command.Add(lod);
         command.Add(mip);
+        command.Add(mediaIndex);
         command.Add(quality);
         command.Add(output);
         command.Add(overwrite);
@@ -199,6 +204,9 @@ internal static class Export
                 return Output.Invalid("Choose exactly one of positional IDs, --folder or --ids-file.");
             if (p.GetValue(background) && p.GetValue(independent))
                 return Output.Invalid("--async conflicts with --no-daemon. Omit one of them.");
+            var row = p.GetValue(mediaIndex);
+            if (row != null && (row < 0 || target != "media" || values.Length != 1 || file != null || scope != null))
+                return Output.Invalid("Use --media-index with one positional Wwise BNK/PCK file ID and --format media. Copy a nonnegative media row index from inspect.");
             if (file != null)
             {
                 try { values = File.ReadLines(file).Take(101).ToArray(); }
@@ -250,7 +258,7 @@ internal static class Export
             var settings = Profiles.Read(selection);
             try
             {
-                var query = new Query(values, directory, p.GetValue(overwrite), target, level, scope, file != null || scope != null || p.GetValue(background), file == null && scope == null, meshLod, mipSelection, includeSockets, geometry, p.GetValue(morphs), p.GetValue(streaming), p.GetValue(audioFormat), p.GetValue(materials));
+                var query = new Query(values, directory, p.GetValue(overwrite), target, level, scope, file != null || scope != null || p.GetValue(background), file == null && scope == null, meshLod, mipSelection, includeSockets, geometry, p.GetValue(morphs), p.GetValue(streaming), p.GetValue(audioFormat), p.GetValue(materials), row);
                 if (p.GetValue(background))
                     return Jobs.Call(() => Daemon.Jobs("submit", cancellation, selection: selection, export: query));
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, export: query).Export!;
