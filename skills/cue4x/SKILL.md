@@ -1,10 +1,11 @@
 ---
 name: cue4x
-description: Use Cue4X to find, inspect, preview and export Unreal Engine assets. Also use for Cue4X installation, paths, storage, privacy, cache cleanup, release notes, update checks, upgrades and uninstallation.
+description: Use Cue4X to find, inspect, preview and export Unreal Engine assets. Also use for Cue4X installation, paths, storage, privacy, cache cleanup, release notes, update checks, upgrades, uninstallation, bug reports and feature requests.
 ---
 
 # Cue4X
 
+- For a suspected Cue4X bug, feature request or GitHub issue follow [Reporting](references/reporting.md). Default to a sanitized local draft. Public submission requires explicit user authorization.
 - For file locations, disk usage, privacy, or retention, read [Files on Windows](references/filesystem.md).
 - For release checks, release notes, updates, cache cleanup, or uninstalling Cue4X, follow [Maintenance](references/maintenance.md). Only check for updates on request.
 - For a new installation, follow [INSTALL.md](https://github.com/KitsuneX07/Cue4X/blob/main/INSTALL.md). Use the verified installer and matching CLI from one stable GitHub Release. Never install from a checkout or build from source. No game profile is needed for installation or maintenance.
