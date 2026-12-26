@@ -8,13 +8,18 @@ using CUE4Parse.UE4.IO.Objects;
 
 namespace Cue4X.Core;
 
-public sealed record PackageImports(IReadOnlyList<ResourceId> Matches, int Scanned, int Skipped, string Scope, int Outside, int Failed)
+public sealed record PackageImports(IReadOnlyList<ResourceId> Matches, int Scanned, int Skipped, string Scope, int Outside, int Failed, string Source = "live")
 {
-    public static PackageImports Incoming(ResourceIndex index, string value, GameMount mount, CancellationToken cancellation)
+    public static PackageImports Incoming(ResourceIndex index, string value, GameMount mount, CancellationToken cancellation, string? cache = null)
     {
         var target = index.Resolve(value);
         if (target.File is FPakEntry && target.Slot == null)
-            return IncomingPak(index, target.File.Path, mount.Provider, cancellation);
+        {
+            var saved = cache == null ? null : PakIndex.Load(cache, mount.Info.Version);
+            if (saved != null)
+                return saved.Lookup(target.File.Path, mount.Provider.PathComparer, cancellation);
+            return ScanPak(index, target.File.Path, mount.Provider, cancellation, null);
+        }
         if (target.File is not FIoStoreEntry { IsPackageData: true } asset || target.Slot != null)
             throw new SelectionError("unsupported");
 
@@ -55,24 +60,25 @@ public sealed record PackageImports(IReadOnlyList<ResourceId> Matches, int Scann
         return new(matches, scanned, skipped, "iostore-imports", outside, skipped - outside - index.Conflicts.Count);
     }
 
-    private static PackageImports IncomingPak(ResourceIndex index, string target, IFileProvider provider, CancellationToken cancellation)
+    internal static PackageImports ScanPak(ResourceIndex index, string? target, IFileProvider provider,
+        CancellationToken cancellation, Dictionary<string, List<string>>? incoming)
     {
-        // A Content folder inside /Game is part of the long package name.
-        // FixPath treats that component as a physical path prefix.
-        var extension = Path.GetExtension(target);
-        bool IsTarget(string name)
+        string Resolve(string name, string extension)
         {
             var split = name.IndexOf('/', 1);
-            if (split < 0) return false;
+            if (split < 0) return "";
             var root = name[1..split];
-            var path = provider.PathComparer.Equals(root, "Game")
+            return provider.PathComparer.Equals(root, "Game")
                 ? provider.ProjectName + "/Content" + name[split..] + extension
                 : provider.PathComparer.Equals(root, "Engine")
                     ? "Engine/Content" + name[split..] + extension
                     : provider.FixPath(name + extension);
-            return provider.PathComparer.Equals(path, target);
         }
 
+        var targets = target == null
+            ? index.Entries.Where(e => e.Id.IsPackage && e.File is FPakEntry).Select(e => e.Id.Path).ToHashSet(provider.PathComparer)
+            : new HashSet<string>(provider.PathComparer) { target };
+        var extensions = targets.Select(path => Path.GetExtension(path)).Distinct().ToArray();
         var matches = new List<ResourceId>();
         var scanned = 0;
         var outside = 0;
@@ -88,8 +94,22 @@ public sealed record PackageImports(IReadOnlyList<ResourceId> Matches, int Scann
             }
             try
             {
-                if (ReadPakImports(file, cancellation).Any(IsTarget))
-                    matches.Add(entry.Id);
+                var paths = new HashSet<string>(provider.PathComparer);
+                foreach (var name in ReadPakImports(file, cancellation))
+                    foreach (var extension in extensions)
+                    {
+                        var path = Resolve(name, extension);
+                        if (targets.Contains(path)) paths.Add(path);
+                    }
+                if (target != null && paths.Contains(target)) matches.Add(entry.Id);
+                if (incoming != null)
+                {
+                    foreach (var path in paths)
+                    {
+                        if (!incoming.TryGetValue(path, out var sources)) incoming.Add(path, sources = []);
+                        sources.Add(entry.Id.ToString());
+                    }
+                }
                 scanned++;
             }
             catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException)

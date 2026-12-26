@@ -88,7 +88,7 @@ internal static class Daemon
         if (independent || !Supported)
         {
             using var session = new MountSession();
-            return session.Use(settings, (mount, index) => (probeMappings ? MappingProbe.Run(settings, mount.Info, cancellation) : mount.Info, filter?.Find(mount, index, cancellation), inspection?.Read(mount, index, cancellation), export?.Run(settings, mount, index, cancellation), preview?.Run(settings, mount, index)), cancellation);
+            return session.Use(settings, (mount, index) => (probeMappings ? MappingProbe.Run(settings, mount.Info, cancellation) : mount.Info, filter?.Find(mount, index, cancellation), inspection?.Read(mount, index, cancellation, Profiles.Location(selection)), export?.Run(settings, mount, index, cancellation), preview?.Run(settings, mount, index)), cancellation);
         }
 
         var file = Profiles.Location(selection);
@@ -373,7 +373,7 @@ internal static class Daemon
                 else
                 {
                     (info, page, inspection, export, preview) = mounts.Use(profile, (mount, index) =>
-                        (mount.Info, request.Filter?.Find(mount, index), request.Inspection?.Read(mount, index, cancellation), request.Export?.Run(profile, mount, index), request.Preview?.Run(profile, mount, index)));
+                        (mount.Info, request.Filter?.Find(mount, index), request.Inspection?.Read(mount, index, cancellation, request.Profile), request.Export?.Run(profile, mount, index), request.Preview?.Run(profile, mount, index)));
                 }
             }
             catch (RegexMatchTimeoutException)
