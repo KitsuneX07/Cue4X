@@ -63,8 +63,13 @@ public sealed class TitleMediaTests(CliHost host) : CliTestBase(host)
                 """u8.ToArray());
             if (!patchOnly)
             {
-                Pak(Path.Combine(data.FullName, "Base.pak"), "A.bnk",
-                    WwiseTests.Bank([8,0,0,0], WwiseTests.Play(8, 10), WwiseTests.Sound(10, 42)));
+                var bank = WwiseTests.Bank([8,0,0,0], WwiseTests.Play(8, 10), WwiseTests.Sound(10, 42));
+                Pak(Path.Combine(data.FullName, "Base.pak"), "A.bnk", [
+                    .. bank[..^30], .. "DIDX"u8, 24,0,0,0,
+                    41,0,0,0, 0,0,0,0, 2,0,0,0,
+                    42,0,0,0, 2,0,0,0, 2,0,0,0,
+                    .. "DATA"u8, 4,0,0,0, 1,2,3,4
+                ]);
                 Pak(Path.Combine(data.FullName, "Extra.pak"), "B.bnk",
                     WwiseTests.Bank([8,0,0,0], WwiseTests.Play(8, 10), WwiseTests.Sound(10, 43, 2)));
             }
@@ -143,13 +148,28 @@ public sealed class TitleMediaTests(CliHost host) : CliTestBase(host)
 
             // Simulate explicit approval of the verified embedded row only.
             var confirmed = Assert.Single(candidates);
-            var receipt = Assert.Single((await Items("export", confirmed.Id, "--format", "media", "--output", output)).EnumerateArray());
+            var index = confirmed.Link.GetProperty("index").GetInt32();
+            Assert.Equal(2, index);
+            var receipt = Assert.Single((await Items("export", confirmed.Id, "--format", "media",
+                "--media-index", index.ToString(), "--output", output)).EnumerateArray());
             var artifact = Assert.Single(receipt.GetProperty("artifacts").EnumerateArray());
             Assert.Equal(confirmed.Id, artifact.GetProperty("owner").GetString());
             Assert.Equal(confirmed.Link.GetProperty("index").GetInt32(), artifact.GetProperty("index").GetInt32());
             Assert.Equal(confirmed.Link.GetProperty("mediaId").ToString(), artifact.GetProperty("mediaId").GetString());
             Assert.Equal(2, artifact.GetProperty("bytes").GetInt32());
-            Assert.Equal(new byte[] { 0, 0 }, File.ReadAllBytes(artifact.GetProperty("path").GetString()!));
+            var selectedPath = Assert.Single(Directory.GetFiles(output));
+            Assert.Equal(artifact.GetProperty("path").GetString(), selectedPath);
+            Assert.EndsWith("A.bnk.2.42.wem", selectedPath);
+            Assert.Equal(new byte[] { 3, 4 }, File.ReadAllBytes(selectedPath));
+
+            var all = Path.Combine(temp.FullName, "all");
+            var full = Assert.Single((await Items("export", confirmed.Id, "--format", "media", "--output", all)).EnumerateArray());
+            var members = full.GetProperty("artifacts");
+            Assert.Equal(2, Directory.GetFiles(all).Length);
+            Assert.Equal(2, members.GetArrayLength());
+            Assert.Equal(new byte[] { 1, 2 }, File.ReadAllBytes(members[0].GetProperty("path").GetString()!));
+            Assert.Equal(artifact.GetProperty("offset").GetInt32(), members[1].GetProperty("offset").GetInt32());
+            Assert.Equal(File.ReadAllBytes(selectedPath), File.ReadAllBytes(members[1].GetProperty("path").GetString()!));
         }
         finally
         {

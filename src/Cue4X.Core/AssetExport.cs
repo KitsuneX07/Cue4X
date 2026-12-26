@@ -78,7 +78,7 @@ public static class AssetExport
     }
 
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null, bool morphs = false, string? streamingLevel = null, string? audioFormat = null, bool materials = false)
+        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null, bool morphs = false, string? streamingLevel = null, string? audioFormat = null, bool materials = false, int? mediaIndex = null)
     {
         if (morphs && (nanite != null || format is not ("glb" or "psk" or "uemodel" or "usda")))
             throw new SelectionError("invalid_argument");
@@ -91,7 +91,7 @@ public static class AssetExport
         {
             mount.Provider.ReadScriptData = format == "cpp";
             mount.Provider.ReadNaniteData = nanite is "only" or "first" or "last";
-            return Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs, streamingLevel, audioFormat, materials);
+            return Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs, streamingLevel, audioFormat, materials, mediaIndex);
         }
         finally
         {
@@ -102,7 +102,7 @@ public static class AssetExport
 
     private static Artifact[] Export(LocalProfile profile, GameMount mount, ResourceIndex index,
         string[] ids, string directory, bool overwrite, string format, int? quality, CancellationToken token,
-        HashSet<string>? destinations, string? lod, string? mip, bool sockets, string? nanite, bool morphs, string? streamingLevel, string? audioFormat, bool includeMaterials)
+        HashSet<string>? destinations, string? lod, string? mip, bool sockets, string? nanite, bool morphs, string? streamingLevel, string? audioFormat, bool includeMaterials, int? mediaIndex)
     {
         var textureFormat = format switch
         {
@@ -142,7 +142,7 @@ public static class AssetExport
             return new MaterialExport(mount, index, profile, directory, overwrite, paths, token, format == "material-png")
                 .Write(ids);
         if (format == "media")
-            return EmbeddedExport.Write(mount, index, ids, directory, profile.Root, overwrite, paths, token, true);
+            return EmbeddedExport.Write(mount, index, ids, directory, profile.Root, overwrite, paths, token, true, mediaIndex);
         if (format == "embedded")
             return EmbeddedExport.Write(mount, index, ids, directory, profile.Root, overwrite, paths, token);
         if (format == "raw")
