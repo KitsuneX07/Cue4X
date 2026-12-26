@@ -138,7 +138,19 @@ The [resource identity contract](cli.md#resource-identity) defines the visible p
 [run]: https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse-Conversion/ExportSession.cs#L153-L217
 [write]: https://github.com/FabianFG/CUE4Parse/blob/158f746974212528a4db518ffe7e2bbe10b30e83/CUE4Parse-Conversion/Exporters/ExporterBase.cs#L57-L105
 
-### Pipeline cache reader limits
+## Standalone sample coverage
+
+[DocumentTests](../tests/Cue4X.Tests/DocumentTests.cs) uses mounted file IDs from `search --kind file` for `inspect` and `export --format json`. Each row gives a method for `dotnet test tests/Cue4X.Tests --filter FullyQualifiedName~ModernRegistry` (substitute the method name).
+
+| Input and dispatch | Sample and test | Evidence boundary |
+| --- | --- | --- |
+| `.bin` with AssetRegistry in the name | Synthetic UE4.27 v6 in `MountedDocuments`. Public uncompressed CUE4Parse Pak fixtures in `ModernRegistry` (UE5.8 and UE6.0 v24, 306 and 321 assets respectively). | Modern coverage is limited to the filtered ANSI layout. |
+| `.ini` with BinaryConfig in the name | Synthetic ten-branch caches in `MountedDocuments` and `ModernRegistry` under the same three presets. | The public registry packages supply registry evidence only. Real BinaryConfig layouts remain unverified. |
+| `.ushaderprecache` | No matching sample or dedicated [dispatch](../src/Cue4X.Core/Standalone.cs) identified. | No structured read demonstrated. |
+| `.ushaderbytecode` and `.ushadercode` | Synthetic `Shaders.pak` in `ShaderDocuments`, archive v2 and IoStore v1 with 20-byte and 8-byte hash cases. | Metadata only. |
+| `.upipelinecache` | Same test and Pak, Compute v24 and Graphics v28. | See [pipeline cache reader limits](#pipeline-cache-reader-limits) for rejected layouts. |
+
+## Pipeline cache reader limits
 
 The pinned CUE4Parse `158f7469` `FPipelineCacheFile` reads format versions 20 through 28 Compute and Graphics entries with 20-byte FSHAHash values. Versions 24, 25 and 28 match UE 5.0.3, UE 5.1.1/5.3 and UE 5.5 source layouts, and synthetic fixtures cover every boundary from 20 through 28. Three upstream differences keep the remaining inputs unsupported until the pinned reader is updated:
 
