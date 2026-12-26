@@ -38,7 +38,7 @@ internal static class Jobs
                 {
                     items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property or document selector", source = "text origin", offset = "Unicode scalar position in plain text", index = "zero-based entry or row", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
                     exportFields = new { written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute output", bytes = "integer", artifacts = "member receipts", code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only", mountChange = ConversionError.VersionFields },
-                    failure = "Read stderr code and hint. Failed work can have no stdout. Export receipts can accompany all-failed or canceled results.",
+                    failure = "Exit 6 can include published files even when all page items succeeded. Check stderr unavailable and stdout receipts on every page. Read stderr code and hint. Failed work can have no stdout. Export receipts can accompany all-failed or canceled results.",
                     modes = new
                     {
                         search = new { required = new[] { "items", "scope", "coverage", "partial", "next", "resultNext" }, scope = "string|null", scan = "scan modes only", items = "See schema search result.modes for submitted rows and inspect selectors" },
@@ -47,7 +47,7 @@ internal static class Jobs
                             id = "string", written = "boolean", path = "string|null", bytes = "integer|null",
                             artifacts = "array|null", streamingLevel = "string|null", code = "string|null",
                             failureOnly = new { message = "string", hint = "string", stage = "string|null" }
-                        }, partial = "All receipts across pages. Canceled exports may retain attempted items." },
+                        }, unavailable = "Optional count of inaccessible sources at execution", partial = "Incomplete mount or failed receipts across all pages. Canceled exports may retain attempted items." },
                         snapshot = Versions.SnapshotShape, diff = Versions.DiffShape
                     },
                     paging = "Search and export use --limit and --cursor here. Snapshot and diff require offset zero and ignore page size. Finish resultNext on this ID before using next on the original search or diff. Null ends each sequence.",
@@ -99,12 +99,12 @@ internal static class Jobs
             if (start > 0 && start >= items.Length) return Paging.InvalidCursor();
             var format = response.ExportFormat ?? "unknown";
             var page = items.Skip(start).Take(count).Select(item => ConversionError.Receipt(item, format)).ToArray();
-            var partial = response.Error == "job_canceled" || items.Any(i => !i.Written);
-            Output.Json(new { partial, items = page, resultNext = snapshot?.Next(start + count < items.Length, start + count) });
+            var partial = response.Unavailable != null || response.Error == "job_canceled" || items.Any(i => !i.Written);
+            Output.Json(new { partial, response.Unavailable, items = page, resultNext = snapshot?.Next(start + count < items.Length, start + count) });
             if (!partial) return 0;
             var failure = response.Error ?? (items.All(i => !i.Written) ? items[0].Code! : "partial");
             var change = failure == "stale_id" ? items[0].MountChange : null;
-            return ConversionError.Describe(failure, format, change: change)
+            return ConversionError.Describe(failure, format, response.Unavailable, change: change)
                 .Write(failure == "job_canceled" ? Exit.Conflict : Export.Class(failure));
         }
         if (response.Data is { Snapshot: not null } or { Diff: not null })

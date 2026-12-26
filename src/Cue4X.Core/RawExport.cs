@@ -27,7 +27,7 @@ internal static class RawExport
         return files;
     }
 
-    internal static Artifact[] Write(IFileProvider provider, ResourceIndex index, string[] ids,
+    internal static Func<Artifact>[] Plan(IFileProvider provider, ResourceIndex index, string[] ids,
         string directory, string root, bool overwrite, HashSet<string> paths, CancellationToken token)
     {
         var plans = new List<(string Id, Output[] Members)>();
@@ -50,7 +50,7 @@ internal static class RawExport
             }
             plans.Add((id, members.ToArray()));
         }
-        return plans.Select(plan => Publish(plan.Id, plan.Members, directory, root, overwrite, token)).ToArray();
+        return plans.Select(plan => (Func<Artifact>)(() => Publish(plan.Id, plan.Members, directory, root, overwrite, token))).ToArray();
     }
 
     internal sealed record Output(string Path, Func<byte[]> Read, string Role = "companion", int? Mip = null, int? Slice = null, int? Index = null, string? Source = null);

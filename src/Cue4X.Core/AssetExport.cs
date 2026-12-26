@@ -79,7 +79,7 @@ public static class AssetExport
         };
     }
 
-    public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
+    public static Func<Artifact>[] Plan(LocalProfile profile, GameMount mount, ResourceIndex index,
         string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null, bool morphs = false, string? streamingLevel = null, string? audioFormat = null, bool materials = false, int? mediaIndex = null)
     {
         if (morphs && (nanite != null || format is not ("glb" or "psk" or "uemodel" or "usda")))
@@ -87,22 +87,28 @@ public static class AssetExport
         if (nanite != null && (format is not ("glb" or "pskx" or "uemodel" or "usda") ||
             nanite is not ("none" or "only" or "first" or "last") || nanite == "only" && lod != null))
             throw new SelectionError("invalid_argument");
-        var previous = mount.Provider.ReadNaniteData;
-        var scripts = mount.Provider.ReadScriptData;
-        try
+        var plans = WithOptions(() => Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs, streamingLevel, audioFormat, materials, mediaIndex));
+        return plans.Select(plan => (Func<Artifact>)(() => WithOptions(plan))).ToArray();
+
+        T WithOptions<T>(Func<T> action)
         {
-            mount.Provider.ReadScriptData = format == "cpp";
-            mount.Provider.ReadNaniteData = nanite is "only" or "first" or "last";
-            return Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs, streamingLevel, audioFormat, materials, mediaIndex);
-        }
-        finally
-        {
-            mount.Provider.ReadScriptData = scripts;
-            mount.Provider.ReadNaniteData = previous;
+            var previous = mount.Provider.ReadNaniteData;
+            var scripts = mount.Provider.ReadScriptData;
+            try
+            {
+                mount.Provider.ReadScriptData = format == "cpp";
+                mount.Provider.ReadNaniteData = nanite is "only" or "first" or "last";
+                return action();
+            }
+            finally
+            {
+                mount.Provider.ReadScriptData = scripts;
+                mount.Provider.ReadNaniteData = previous;
+            }
         }
     }
 
-    private static Artifact[] Export(LocalProfile profile, GameMount mount, ResourceIndex index,
+    private static Func<Artifact>[] Export(LocalProfile profile, GameMount mount, ResourceIndex index,
         string[] ids, string directory, bool overwrite, string format, int? quality, CancellationToken token,
         HashSet<string>? destinations, string? lod, string? mip, bool sockets, string? nanite, bool morphs, string? streamingLevel, string? audioFormat, bool includeMaterials, int? mediaIndex)
     {
@@ -132,7 +138,6 @@ public static class AssetExport
             "metadata" => "metadata.json",
             _ => format
         };
-        if (mount.Info.Partial) throw new SelectionError("mount_failed");
         if (ids.Length is < 1 or > 20 || !Path.IsPathFullyQualified(directory) ||
             LocalProfile.Resolve(directory, Environment.CurrentDirectory, "output") != directory)
             throw new SelectionError("invalid_argument");
@@ -143,13 +148,13 @@ public static class AssetExport
         var paths = destinations ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (format is "material" or "material-png")
             return new MaterialExport(mount, index, profile, directory, overwrite, paths, token, format == "material-png")
-                .Write(ids);
+                .Plan(ids);
         if (format == "media")
-            return EmbeddedExport.Write(mount, index, ids, directory, profile.Root, overwrite, paths, token, true, mediaIndex);
+            return EmbeddedExport.Plan(mount, index, ids, directory, profile.Root, overwrite, paths, token, true, mediaIndex);
         if (format == "embedded")
-            return EmbeddedExport.Write(mount, index, ids, directory, profile.Root, overwrite, paths, token);
+            return EmbeddedExport.Plan(mount, index, ids, directory, profile.Root, overwrite, paths, token);
         if (format == "raw")
-            return RawExport.Write(mount.Provider, index, ids, directory, profile.Root, overwrite, paths, token);
+            return RawExport.Plan(mount.Provider, index, ids, directory, profile.Root, overwrite, paths, token);
         var plans = new List<(string Id, IPackage? Package, int Slot, GameFile File, string Path)>();
         foreach (var id in ids)
         {
@@ -200,10 +205,10 @@ public static class AssetExport
                     directory, profile.Root, overwrite, token)
                 : TextureExport.Plan(plan.Id, plan.Package, plan.Slot, plan.Path,
                 mip, paths, options, extension, directory, profile.Root, overwrite, token)).ToArray();
-            return images.Select(write => write()).ToArray();
+            return images;
         }
         var materials = new MaterialExport(mount, index, profile, directory, overwrite, paths, token, true);
-        return plans.Select(WriteOne).ToArray();
+        return plans.Select(plan => (Func<Artifact>)(() => WriteOne(plan))).ToArray();
 
         Artifact WriteOne((string Id, IPackage? Package, int Slot, GameFile File, string Path) plan)
         {

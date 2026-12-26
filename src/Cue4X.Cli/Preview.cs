@@ -9,21 +9,24 @@ internal static class Preview
 {
     internal sealed record Result(PreviewPage? Page = null, string? Error = null, AudioClip? Audio = null, int? Unavailable = null, MountChange? MountChange = null);
 
-    internal sealed record Query(string[] Ids, int? Size, int? DurationMs, string? AudioFormat = null)
+    internal sealed record Query(string[] Ids, int? Size, int? DurationMs, string? AudioFormat = null, bool Strict = false)
     {
         public Result Run(LocalProfile profile, GameMount mount, Func<ResourceIndex> index)
         {
             try
             {
                 var cache = Path.Combine(Path.GetDirectoryName(Profiles.DirectoryPath)!, "previews");
+                if (mount.Info.Partial && (Strict || mount.Info.Mounted + mount.Info.LooseFiles == 0))
+                    return new(Error: "mount_failed", Unavailable: mount.Info.Unavailable);
+                int? unavailable = mount.Info.Partial ? mount.Info.Unavailable : null;
                 var resources = index();
                 if (Ids.Length == 1 && Size == null && !ResourceId.Parse(Ids[0]).IsImageFile)
                 {
                     var clip = AudioPreview.Create(mount, resources, Ids[0], DurationMs ?? 5000, cache, profile.Roots, AudioFormat);
-                    if (clip != null) return new(Audio: clip);
+                    if (clip != null) return new(Audio: clip, Unavailable: unavailable);
                 }
                 if (DurationMs != null || AudioFormat != null) return new(Error: "unsupported");
-                return new(TexturePreview.Create(profile, mount, resources, Ids, Size, cache));
+                return new(TexturePreview.Create(profile, mount, resources, Ids, Size, cache, Strict), Unavailable: unavailable);
             }
             catch (SelectionError error) { return new(Error: error.Code, MountChange: error.MountChange, Unavailable: error.Code == "mount_failed" && mount.Info.Partial ? mount.Info.Unavailable : null); }
             catch (Exception) { return new(Error: "io_error"); }
@@ -53,6 +56,7 @@ internal static class Preview
                         inputs = "One audio file or SoundWave. --audio-format requires a SoundWave key from inspect.", durationMs = "number" }
                 },
                 failure = ConversionError.BatchFailure,
+                unavailable = "Optional count of inaccessible sources. Newer versions may be missing.",
                 id = "audio input ID", sampleRateHz = "audio integer", channels = "audio integer",
                 frames = "audio clip frames", durationMs = "actual audio clip milliseconds",
                 partial = "image boolean", path = "absolute WAV or PNG path", width = "pixels", height = "pixels", bytes = "integer",
@@ -68,6 +72,8 @@ internal static class Preview
         command.Add(duration);
         command.Add(audioFormat);
         command.Add(profile);
+        var strict = new Option<bool>("--strict") { Arity = ArgumentArity.Zero, Description = "Require complete mounts and valid selections before preview." };
+        command.Add(strict);
         command.Add(independent);
         command.SetAction((p, cancellation) => Task.FromResult(Profiles.Execute(() =>
         {
@@ -98,10 +104,14 @@ internal static class Preview
             var settings = Profiles.Read(selection);
             try
             {
-                var query = new Query(values, edge, ms, p.GetValue(audioFormat));
+                var query = new Query(values, edge, ms, p.GetValue(audioFormat), p.GetValue(strict));
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, preview: query).Preview!;
                 if (result.Error != null) return Failure(result.Error, result.Unavailable, result.MountChange);
-                if (result.Audio != null) return Output.Json(result.Audio);
+                if (result.Audio != null)
+                {
+                    Output.Json(result.Audio);
+                    return result.Unavailable == null ? 0 : Failure("partial", result.Unavailable);
+                }
                 var page = result.Page!;
                 var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
                 if (page.Path == null)
@@ -110,8 +120,8 @@ internal static class Preview
                         Console.Error.WriteLine(JsonSerializer.Serialize(ConversionError.Cell(item), options));
                     return (int)Export.Class(page.Items[0].Code!);
                 }
-                Console.WriteLine(JsonSerializer.Serialize(new { page.Partial, items = page.Items.Select(ConversionError.Cell), page.Path, page.Width, page.Height, page.Bytes }, options));
-                return page.Partial ? Failure("partial") : 0;
+                Console.WriteLine(JsonSerializer.Serialize(new { partial = page.Partial || result.Unavailable != null, result.Unavailable, items = page.Items.Select(ConversionError.Cell), page.Path, page.Width, page.Height, page.Bytes }, options));
+                return page.Partial || result.Unavailable != null ? Failure("partial", result.Unavailable) : 0;
             }
             catch (Daemon.Unavailable) { return Daemon.Error(); }
             catch (Exception) { return Failure("mount_failed"); }

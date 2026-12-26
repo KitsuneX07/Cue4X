@@ -17,7 +17,7 @@ internal static class Export
     internal sealed record Result(Artifact[]? Items = null, string? Error = null, int? Unavailable = null, MountChange? MountChange = null);
 
     internal sealed record Query(string[] Ids, string Directory, bool Overwrite, string Format, int? Quality,
-        string? Folder = null, bool Batch = false, bool Flat = false, string? Lod = null, string? Mip = null, bool Sockets = false, string? Nanite = null, bool Morphs = false, string? StreamingLevel = null, string? AudioFormat = null, bool Materials = false, int? MediaIndex = null)
+        string? Folder = null, bool Batch = false, bool Flat = false, string? Lod = null, string? Mip = null, bool Sockets = false, string? Nanite = null, bool Morphs = false, string? StreamingLevel = null, string? AudioFormat = null, bool Materials = false, int? MediaIndex = null, bool Strict = false)
     {
         public Result Run(LocalProfile profile, GameMount mount, Func<ResourceIndex> index,
             CancellationToken token = default, Action<int>? progress = null)
@@ -26,11 +26,12 @@ internal static class Export
             {
                 if (MediaIndex != null && (MediaIndex < 0 || Format != "media" || Ids.Length != 1 || Folder != null || !Flat && Batch))
                     return new(Error: "invalid_argument");
-                if (mount.Info.Partial) return new(Error: "mount_failed", Unavailable: mount.Info.Unavailable);
-                if (!Path.IsPathFullyQualified(Directory)) return new(Error: "invalid_argument");
+                if (mount.Info.Partial && (Strict || mount.Info.Mounted + mount.Info.LooseFiles == 0)) return new(Error: "mount_failed", Unavailable: mount.Info.Unavailable);
+                if (!Path.IsPathFullyQualified(Directory) || LocalProfile.Resolve(Directory, Environment.CurrentDirectory, "output") != Directory) return new(Error: "invalid_argument");
+                profile.CheckDestination(Directory);
                 var resources = index();
-                if (!Batch) return new(AssetExport.Write(profile, mount, resources, Ids, Directory, Overwrite, Format, Quality, token, lod: Lod, mip: Mip, sockets: Sockets, nanite: Nanite, morphs: Morphs, streamingLevel: StreamingLevel, audioFormat: AudioFormat, materials: Materials, mediaIndex: MediaIndex));
                 var values = Ids;
+                var scanFailures = new Dictionary<string, SelectionError>();
                 if (Folder != null)
                 {
                     if (Folder.Length < 66 || Folder[64] != ':' || !ResourceId.ValidVersion(Folder[..64]))
@@ -43,34 +44,112 @@ internal static class Export
                         return new(Error: "ambiguous_source");
                     var inputs = Bounded(resources.Entries.Where(e => e.Id.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                         && (Format == "raw" || e.Id.IsPackage)).Select(e => e.Id));
-                    values = Format is "embedded" or "raw" or "json" or "metadata"
-                        ? inputs.Select(id => id.ToString()).ToArray()
-                        : Bounded(AssetExport.MatchingObjects(mount, resources, inputs, Format, Mip, Lod, Nanite, Morphs, Materials, token));
+                    var selected = new List<string>();
+                    foreach (var input in inputs)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (Format is "embedded" or "raw" or "json" or "metadata")
+                        {
+                            selected.Add(input.ToString());
+                            continue;
+                        }
+                        try
+                        {
+                            selected.AddRange(Bounded(AssetExport.MatchingObjects(mount, resources, [input], Format,
+                                Mip, Lod, Nanite, Morphs, Materials, token)));
+                        }
+                        catch (SelectionError error) when (!Strict && error.Code != "invalid_argument")
+                        {
+                            var package = input.ToString();
+                            scanFailures.Add(package, error);
+                            selected.Add(package);
+                        }
+                        if (selected.Count > 100) return new(Error: "invalid_argument");
+                    }
+                    values = selected.ToArray();
                 }
                 if (values.Length == 0) return new(Error: "not_found");
                 if (values.Length > 100) return new(Error: "invalid_argument");
-                var receipts = new List<Artifact>();
+                var destinations = new Dictionary<string, string>(StringComparer.Ordinal);
+                var isolated = Batch && !Flat && !Strict;
+                if (Batch && !Flat)
+                {
+                    foreach (var value in values.Distinct(StringComparer.Ordinal))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var resource = ResourceId.Parse(value);
+                        if (resource.Path.Contains(':')) return new(Error: "invalid_argument");
+                        var destination = Path.Combine(Directory, resource.Path.Replace('/', Path.DirectorySeparatorChar));
+                        if (resource.Slot is int slot)
+                            destination = Path.Combine(destination, slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        profile.CheckDestination(destination);
+                        if (destinations.Values.Any(other => other.Equals(destination, StringComparison.OrdinalIgnoreCase) ||
+                            other.StartsWith(destination + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                            destination.StartsWith(other + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+                            return new(Error: "invalid_argument");
+                        destinations.Add(value, destination);
+                        // Existing descendants may contain links or alias a generated companion.
+                        if (System.IO.Directory.Exists(destination) && System.IO.Directory.EnumerateFileSystemEntries(destination)
+                            .Any(entry => (File.GetAttributes(entry) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0))
+                            isolated = false;
+                    }
+                }
+                var plans = new List<Func<Artifact>>();
+                var seen = new HashSet<string>(StringComparer.Ordinal);
                 var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var value in values)
                 {
-                    if (token.IsCancellationRequested) break;
+                    token.ThrowIfCancellationRequested();
                     try
                     {
-                        var resource = ResourceId.Parse(value);
-                        var path = resource.Path;
-                        if (path.Contains(':')) throw new SelectionError("invalid_argument");
-                        var destination = Flat ? Directory : Path.Combine(Directory, path).Replace('/', Path.DirectorySeparatorChar);
-                        if (!Flat && resource.Slot is int slot)
-                            destination = Path.Combine(destination, slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                        receipts.Add(AssetExport.Write(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, paths, Lod, Mip, Sockets, Nanite, Morphs, StreamingLevel, AudioFormat, Materials, MediaIndex).Single());
+                        if (scanFailures.TryGetValue(value, out var failure)) throw failure;
+                        if (!seen.Add(value))
+                        {
+                            if (Strict || Flat || !Batch) return new(Error: "invalid_argument");
+                            plans.Add(() => new(value, false, Code: "invalid_argument"));
+                            continue;
+                        }
+                        var destination = destinations.GetValueOrDefault(value, Directory);
+                        Func<Artifact> Plan() => AssetExport.Plan(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, paths, Lod, Mip, Sockets, Nanite, Morphs, StreamingLevel, AudioFormat, Materials, MediaIndex).Single();
+                        if (isolated)
+                        {
+                            resources.Resolve(value);
+                            plans.Add(() =>
+                            {
+                                try
+                                {
+                                    var publish = Plan();
+                                    return publish();
+                                }
+                                catch (SelectionError error) { return new(value, false, Code: error.Code, MountChange: error.MountChange); }
+                                catch (OperationCanceledException) { return new(value, false, Code: "canceled"); }
+                                catch (Exception) { return new(value, false, Code: "decode_failed"); }
+                            });
+                        }
+                        else plans.Add(Plan());
                     }
-                    catch (SelectionError error) { receipts.Add(new(value, false, Code: error.Code, MountChange: error.MountChange)); }
-                    catch (Exception) { receipts.Add(new(value, false, Code: "io_error")); }
+                    catch (SelectionError error)
+                    {
+                        if (error.Code == "invalid_argument" || Strict) throw;
+                        plans.Add(() => new(value, false, Code: error.Code, MountChange: error.MountChange));
+                    }
+                    catch (InvalidSetting) { throw; }
+                    catch (Exception) when (!token.IsCancellationRequested)
+                    {
+                        if (Strict) return new(Error: "decode_failed");
+                        plans.Add(() => new(value, false, Code: "decode_failed"));
+                    }
+                }
+                var receipts = new List<Artifact>();
+                foreach (var publish in plans)
+                {
+                    if (token.IsCancellationRequested) break;
+                    receipts.Add(publish());
                     progress?.Invoke(receipts.Count);
                 }
                 if (receipts.Count == 0 && token.IsCancellationRequested && progress == null)
                     return new(Error: "canceled");
-                return new(receipts.ToArray());
+                return new(receipts.ToArray(), Unavailable: mount.Info.Partial ? mount.Info.Unavailable : null);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return new(Error: "canceled"); }
             catch (SelectionError error) { return new(Error: error.Code, MountChange: error.MountChange); }
@@ -136,6 +215,7 @@ internal static class Export
                     ["--sockets"] = "StaticMesh or SkeletalMesh psk pskx uemodel usda, Skeleton pskx uemodel", ["--materials"] = "usda scenes and meshes"
                 },
                 failure = ConversionError.BatchFailure,
+                unavailable = "Optional count of inaccessible sources. Newer versions may be missing.",
                 partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { mediaId = "decimal string", source = "allocated Landscape layer object path or bank or package table or fsb/pcm8 or fsb/pcm16 or fsb/pcm32 or fsb/gcadpcm or fsb/imaadpcm or fsb/fadpcm or fsb/mpeg or fsb/vorbis or awb/adx or acb/adx", offset = "absolute byte offset", folder = "package folder ID", mip = "stored mip index", slice = "array layer index", owner = "embedded object or media file ID", index = "zero-based segment, embedded file or bank row", role = "primary with source layer path then weightmap with source layer paths for weightmap, primary then sequence (_SEQ1 onward) for segmented PSA and UEANIM, primary then media for banks, primary then mip, slice or panorama for images, primary then embedded for embedded, primary then GeometryCollection (glb, usda, pskx, uemodel, LOD 0) or Landscape proxy or LandscapeComponent geometry (glb, usda, pskx, uemodel), mesh for World or BlueprintGeneratedClass USDA, lod or nanite for meshes, companion for raw or material and texture for --materials, or texture for material-png or USDA materials", path = "absolute path", bytes = "integer" } }, code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only", mountChange = ConversionError.VersionFields } } }))
         {
             Conversions = Formats,
@@ -145,6 +225,8 @@ internal static class Export
             Recovery = "Check code and hint on stderr and failed items. Check info for mount_failed. Retry failed IDs only."
         };
         var folder = new Option<string>("--folder") { Description = "VERSION:mounted/path, recursive raw, embedded, json, metadata or matching package objects except media. Narrow to 100 packages and 100 results. Use a fresh output directory." };
+        var strict = new Option<bool>("--strict") { Arity = ArgumentArity.Zero, Description = "Require complete mounts and valid selections before writing. Runtime failures may leave published files." };
+        command.Add(strict);
         var manifest = new Option<string>("--ids-file") { Description = "UTF-8 file with 1–100 exact IDs, one per line. Batch output uses one directory per mounted path." };
         var background = new Option<bool>("--async") { Arity = ArgumentArity.Zero, Description = "Queue export and page receipts with jobs result." };
         command.Add(folder);
@@ -258,7 +340,7 @@ internal static class Export
             var settings = Profiles.Read(selection);
             try
             {
-                var query = new Query(values, directory, p.GetValue(overwrite), target, level, scope, file != null || scope != null || p.GetValue(background), file == null && scope == null, meshLod, mipSelection, includeSockets, geometry, p.GetValue(morphs), p.GetValue(streaming), p.GetValue(audioFormat), p.GetValue(materials), row);
+                var query = new Query(values, directory, p.GetValue(overwrite), target, level, scope, file != null || scope != null || p.GetValue(background), file == null && scope == null, meshLod, mipSelection, includeSockets, geometry, p.GetValue(morphs), p.GetValue(streaming), p.GetValue(audioFormat), p.GetValue(materials), row, p.GetValue(strict));
                 if (p.GetValue(background))
                     return Jobs.Call(() => Daemon.Jobs("submit", cancellation, selection: selection, export: query));
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, export: query).Export!;
@@ -272,8 +354,8 @@ internal static class Export
                         Console.Error.WriteLine(JsonSerializer.Serialize(ConversionError.Receipt(item, target!), options));
                     return (int)Class(items[0].Code!);
                 }
-                Console.WriteLine(JsonSerializer.Serialize(new { partial = failures.Length > 0, items = items.Select(item => ConversionError.Receipt(item, target!)) }, options));
-                return failures.Length == 0 ? 0 : Failure("partial");
+                Console.WriteLine(JsonSerializer.Serialize(new { partial = failures.Length > 0 || result.Unavailable != null, result.Unavailable, items = items.Select(item => ConversionError.Receipt(item, target!)) }, options));
+                return failures.Length == 0 && result.Unavailable == null ? 0 : Failure("partial", result.Unavailable);
             }
             catch (Daemon.Unavailable) { return Daemon.Error(); }
             catch (Exception) { return Failure("mount_failed"); }
