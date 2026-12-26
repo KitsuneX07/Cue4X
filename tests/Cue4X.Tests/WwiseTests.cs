@@ -64,6 +64,66 @@ public sealed class WwiseTests
     }
 
     [Fact]
+    public void CrossBankEvidence()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var provider = new DefaultFileProvider(root, SearchOption.AllDirectories, pathComparer: StringComparer.OrdinalIgnoreCase);
+            GameFile Add(string name, byte[] bytes)
+            {
+                var file = new FileInfo(Path.Combine(root.FullName, name));
+                File.WriteAllBytes(file.FullName, bytes);
+                var row = new OsGameFile(root, file, "", provider.Versions);
+                provider.Files.AddFiles(new Dictionary<string, GameFile> { [row.Path] = row });
+                return row;
+            }
+            var source = Add("Event.bnk", Bank([8,0,0,0], Play(8, 10, 2), Sound(10, 42)));
+            JsonElement Resolve()
+            {
+                var index = new ResourceIndex(new string('A', 64), provider);
+                var item = new WwiseBank(source, index, crossBank: true).Page().Children![0];
+                return JsonSerializer.SerializeToElement(item.Value).GetProperty("association");
+            }
+            Assert.Equal("missingBank", Resolve().GetProperty("links")[0].GetProperty("status").GetString());
+            var bank = Bank([], Sound(10, 42));
+            bank[12] = 2;
+            Add("English.bnk", bank);
+            var unique = Resolve();
+            Assert.True(unique.GetProperty("complete").GetBoolean());
+            Assert.Equal("candidate", unique.GetProperty("status").GetString());
+            byte[] package = [
+                .. "AKPK"u8, 48,0,0,0, 1,0,0,0, 4,0,0,0, 24,0,0,0, 0,0,0,0, 0,0,0,0,
+                0,0,0,0, 1,0,0,0, 9,0,0,0, 1,0,0,0, (byte)bank.Length,0,0,0, 56,0,0,0, 3,0,0,0,
+                .. bank
+            ];
+            Add("French.pck", package);
+            var multiple = Resolve();
+            Assert.Equal("ambiguous", multiple.GetProperty("status").GetString());
+            var links = multiple.GetProperty("links");
+            Assert.Equal(2, links.GetArrayLength());
+            Assert.Equal(3, links[1].GetProperty("bankFolder").GetInt32());
+            Assert.Equal(56, links[1].GetProperty("bankOffset").GetInt32());
+            Assert.EndsWith("French.pck", links[1].GetProperty("targetFileId").GetString());
+            Assert.True(links[1].GetProperty("candidate").GetBoolean());
+            var missing = Bank([], Sound(11, 42));
+            missing[12] = 2;
+            Add("Absent.bnk", missing);
+            var empty = Bank([], Sound(10, 41));
+            empty[12] = 2;
+            Add("Empty.bnk", empty);
+            Assert.Equal("missingSound", Resolve().GetProperty("links")[0].GetProperty("status").GetString());
+            Assert.Equal("missingMedia", Resolve().GetProperty("links")[1].GetProperty("status").GetString());
+            Add("Broken.bnk", []);
+            Assert.False(Resolve().GetProperty("complete").GetBoolean());
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
     public void WwiseStreams()
     {
         var root = Directory.CreateTempSubdirectory();

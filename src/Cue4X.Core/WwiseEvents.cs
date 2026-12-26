@@ -29,14 +29,21 @@ internal sealed class WwiseEvents(uint version, uint bankId)
 
     internal sealed record Link(string status, uint? actionId = null, uint? soundId = null,
         uint? mediaId = null, string? scope = null, int? index = null, string? fileId = null,
-        uint? targetBankId = null, int? actionOffset = null, int? soundOffset = null, string? path = null);
+        uint? targetBankId = null, int? actionOffset = null, int? soundOffset = null, string? path = null,
+        string? targetFileId = null, int? bankOffset = null, uint? folder = null, uint? bankFolder = null, bool? candidate = null);
 
-    internal object Resolve(Node root, byte[] data, Func<uint, IEnumerable<Link>> streams)
+    internal object Resolve(Node root, byte[] data, Func<uint, IEnumerable<Link>> streams,
+        WwiseLookup? lookup = null)
     {
         var links = new List<Link>();
         var complete = !limited && version == 140;
         var remaining = 256;
-        object Result(string status) => new { version, bankId, eventId = root.Id, status, complete, links };
+        object Result(string status)
+        {
+            if (links.Any(link => link.targetFileId != null || link.status == "incompleteScan") && lookup?.Incomplete == true)
+                complete = false;
+            return new { version, bankId, eventId = root.Id, status, complete, links };
+        }
         if (version != 140) return Result("unsupportedVersion");
         if (limited) return Result("limit");
         var body = data.AsSpan(root.Start, root.Length);
@@ -62,7 +69,7 @@ internal sealed class WwiseEvents(uint version, uint bankId)
         for (var i = 0; i < count; i++)
         {
             var id = BinaryPrimitives.ReadUInt32LittleEndian(body[(4 * i)..]);
-            foreach (var link in Actions(root.Id, id, data, streams))
+            foreach (var link in Actions(root.Id, id, data, streams, lookup))
             {
                 if (--remaining < 0)
                 {
@@ -73,11 +80,12 @@ internal sealed class WwiseEvents(uint version, uint bankId)
             }
         }
         return Result(nodes[root.Id].Count > 1 || links.Any(link => link.status == "ambiguous") ? "ambiguous" :
+            links.Any(link => link.status == "candidate") ? (links.All(link => link.status is "matched" or "candidate") ? "candidate" : "partial") :
             links.All(link => link.status == "matched") ? "matched" :
             links.Any(link => link.status == "matched") ? "partial" : "unresolved");
     }
 
-    private IEnumerable<Link> Actions(uint eventId, uint id, byte[] data, Func<uint, IEnumerable<Link>> streams)
+    private IEnumerable<Link> Actions(uint eventId, uint id, byte[] data, Func<uint, IEnumerable<Link>> streams, WwiseLookup? lookup)
     {
         var edge = new Link("missingAction", id);
         if (!nodes.TryGetValue(id, out var actions))
@@ -115,7 +123,13 @@ internal sealed class WwiseEvents(uint version, uint bankId)
                 }
                 var bank = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(end - 4));
                 link = link with { targetBankId = bank };
-                if (bank != bankId) yield return link with { status = "crossBank" };
+                if (bank != bankId && lookup == null) yield return link with { status = "crossBank" };
+                else if (bank == 0 && lookup != null) yield return link with { status = "invalidBank" };
+                else if (bank != bankId)
+                {
+                    foreach (var result in lookup!.Find(bank, target, link, actions.Count > 1))
+                        yield return result;
+                }
                 else if (target == eventId || target == id) yield return link with { status = "cycle" };
                 else if (!nodes.TryGetValue(target, out var sounds)) yield return link with { status = "missingSound" };
                 else
@@ -125,6 +139,18 @@ internal sealed class WwiseEvents(uint version, uint bankId)
                             ? candidate with { status = "ambiguous" } : candidate;
             }
         }
+    }
+
+    internal IEnumerable<Link> Candidates(uint target, Link edge, byte[] data, Func<uint, IEnumerable<Link>> streams)
+    {
+        if (version != 140) yield return edge with { status = "unsupportedVersion" };
+        else if (limited) yield return edge with { status = "limit" };
+        else if (!nodes.TryGetValue(target, out var sounds)) yield return edge with { status = "missingSound" };
+        else
+            foreach (var sound in sounds)
+            foreach (var link in Sources(sound, edge, data, streams))
+                yield return link with { candidate = link.index.HasValue || link.fileId != null,
+                    status = sounds.Count > 1 && link.status == "matched" ? "ambiguous" : link.status };
     }
 
     private IEnumerable<Link> Sources(Node sound, Link edge, byte[] data, Func<uint, IEnumerable<Link>> streams)
@@ -153,7 +179,7 @@ internal sealed class WwiseEvents(uint version, uint bankId)
             if (type != EAKBKSourceType.Data)
                 foreach (var file in streams(id))
                     yield return link with { scope = "stream", status = file.status, fileId = file.fileId,
-                        index = file.index, path = file.path };
+                        index = file.index, path = file.path, folder = file.folder };
         }
     }
 }

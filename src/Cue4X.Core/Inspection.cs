@@ -14,11 +14,13 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
 {
     public string[]? AudioFormats { get; init; }
 
-    public static Inspection Open(GameMount mount, ResourceIndex index, ResourceId id, Func<byte[], string>? decodeLua = null)
+    public static Inspection Open(GameMount mount, ResourceIndex index, ResourceId id, Func<byte[], string>? decodeLua = null, bool crossBank = false)
     {
         if (!id.IsPackage)
         {
             var file = index.Resolve(id.ToString()).File;
+            if (crossBank && file.Extension.ToLowerInvariant() is "bnk" or "pck")
+                return new WwiseBank(file, index, crossBank: true).Page();
             if (file.Extension.ToLowerInvariant() is "bnk" or "pck" or "bank" or "fsb" or "awb" or "acb") return MediaBank.Open(file, index, inspect: true).Page();
             return Standalone.Open(file, decodeLua);
         }
