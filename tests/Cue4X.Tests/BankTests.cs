@@ -287,6 +287,90 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
         4,0, .. new byte[44], 0,0x48, .. new byte[6]
     ];
 
+    private static byte[] Pulses(int channels, bool planar)
+    {
+        var mode = Array.IndexOf(new[] { 1, 2, 6, 8 }, channels);
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write("FSB5"u8);
+        writer.Write(1);
+        writer.Write(1);
+        writer.Write(12 + 46 * channels);
+        writer.Write(0);
+        writer.Write(16 * channels);
+        writer.Write(6);
+        writer.Write(0);
+        writer.Write(planar ? 2 : 0);
+        writer.Write(new byte[24]);
+        writer.Write(28UL << 34 | (uint)mode << 5 | 19u);
+        writer.Write(7 << 25 | 46 * channels << 1);
+        var planes = new List<byte[]>();
+        for (var channel = 0; channel < channels; channel++)
+        {
+            writer.Write((byte)(8 - channel));
+            writer.Write(new byte[45]);
+            planes.Add([0, .. new byte[6], (byte)(7 - channel), 0, (byte)((channel + 1) << 4), .. new byte[6]]);
+        }
+        if (planar)
+            foreach (var plane in planes) writer.Write(plane);
+        else
+            for (var at = 0; at < 16; at += 2)
+                foreach (var plane in planes) writer.Write(plane, at, 2);
+        return stream.ToArray();
+    }
+
+    private static void CheckPulses(byte[] wav, int channels)
+    {
+        Assert.Equal(46 + 56 * channels, wav.Length);
+        Assert.Equal(wav.Length - 8, BitConverter.ToInt32(wav, 4));
+        using var wave = new WaveFileReader(new MemoryStream(wav));
+        Assert.Equal(48000, wave.WaveFormat.SampleRate);
+        Assert.Equal(channels, wave.WaveFormat.Channels);
+        Assert.Equal(16, wave.WaveFormat.BitsPerSample);
+        Assert.Equal(28, wave.SampleCount);
+        var previous = new int[channels];
+        for (var frame = 0; frame < 28; frame++)
+        {
+            var actual = wave.ReadNextSampleFrame()!;
+            for (var channel = 0; channel < channels; channel++)
+            {
+                // The last channel's second impulse is the signed nibble 0x8.
+                var pulse = frame switch { 13 => 7 - channel, 14 => channel == 7 ? -8 : channel + 1, _ => 0 };
+                previous[channel] = pulse + ((previous[channel] * (8 - channel) + 4) >> 3);
+                Assert.Equal(previous[channel], (int)(actual[channel] * 32768));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(6)]
+    [InlineData(8)]
+    public void DspChannels(int channels)
+    {
+        foreach (var planar in new[] { false, true })
+        {
+            var bytes = Pulses(channels, planar);
+            var bank = new FmodBank(bytes);
+            var track = Assert.Single(bank.Entries);
+            Assert.Equal(channels, track.Channels);
+            Assert.Equal(16 * channels, track.Bytes);
+            CheckPulses(bank.Read(track), channels);
+            var truncated = bytes[..^1];
+            truncated[20]--;
+            Assert.Throws<SelectionError>(() => new FmodBank(truncated));
+            foreach (var at in new[] { 68, 108 + 46 * (channels - 1), bytes.Length - (planar ? 8 : 6 * channels + 2) })
+            {
+                var invalid = bytes.ToArray();
+                invalid[at] = 128;
+                Assert.Throws<SelectionError>(() => new FmodBank(invalid));
+            }
+        }
+        var ambiguous = Pulses(channels, true);
+        ambiguous[20] += 16;
+        Assert.Throws<SelectionError>(() => new FmodBank([.. ambiguous, .. new byte[16]]));
+    }
+
     [Fact]
     public void DspCoefficients()
     {
@@ -406,6 +490,8 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             narrow[69] = 128;
             narrow[70] = 255;
             Save("Narrow.fsb", narrow);
+            Save("PulsePair.fsb", Pulses(2, false));
+            Save("CutPair.fsb", Pulses(2, true)[..^1]);
             Save("Blocks.fsb", Blocks(true));
             Save("Cut.fsb", Blocks(false)[..^1]);
             Save("Pair.bank", studio);
@@ -511,6 +597,17 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             await Check(5, "decode_failed", ["export", missing, .. options]);
             await Check(4, "stale_id", ["export", toolbox[..5] + new string('0', 64) + toolbox[69..], .. options]);
             Assert.False(Directory.Exists(output));
+            var pulseId = Track("PulsePair.fsb");
+            var info = (await Check(0, null, "inspect", pulseId))[0].GetProperty("value");
+            Assert.Equal(2, info.GetProperty("channels").GetInt32());
+            Assert.Equal(32, info.GetProperty("bytes").GetInt32());
+            Assert.Equal(164, info.GetProperty("offset").GetInt32());
+            var receipt = (await Check(0, null, "export", pulseId, "--format", "media", "--output", "pulses"))[0].GetProperty("artifacts")[0];
+            Assert.Equal("fsb/gcadpcm", receipt.GetProperty("source").GetString());
+            Assert.Equal(164, receipt.GetProperty("offset").GetInt32());
+            Assert.Equal(158, receipt.GetProperty("bytes").GetInt32());
+            CheckPulses(File.ReadAllBytes(receipt.GetProperty("path").GetString()!), 2);
+            await Check(5, "decode_failed", ["export", Track("CutPair.fsb"), .. options]);
             var compressedTracks = (await Check(0, null, "export", Track("Blocks.fsb"), "--format", "media", "--output", "compressedTracks"))[0].GetProperty("artifacts");
             Assert.Equal(2, compressedTracks.GetArrayLength());
             for (var i = 0; i < 2; i++)
