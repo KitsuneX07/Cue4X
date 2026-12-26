@@ -88,6 +88,13 @@ public sealed class AuthorizedTests(CliHost host) : CliTestBase(host)
 
             Assert.Equal(["mappings", "keysFile"], await Refresh(first));
             Assert.Empty(await Refresh(first));
+            Assert.Equal(Path.Combine(config, "Cue4X", "secrets"), Path.GetDirectoryName(profile.KeyCache));
+            var clean = await Run(["cache", "clean", "--type", "mappings"], config: config);
+            Assert.Equal(0, clean.Exit);
+            Assert.Equal(1, JsonLine(clean.Stdout).GetProperty("files").GetInt32());
+            Assert.Equal(first, profile.Keys()[Guid.Empty]);
+            await Invoke(5, "profile", "check", "demo");
+            Assert.Equal(["mappings"], await Refresh(first));
             await Invoke(0, "profile", "check", "demo");
             await Invoke(0, "info", "--profile", "demo");
             var valid = mappings.Data;

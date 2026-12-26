@@ -68,6 +68,7 @@ public sealed class MappingTests(CliHost host) : CliTestBase(host)
             using var client = new HttpClient(server);
             var endpoint = Assert.IsType<MappingEndpoint>(profile.MappingsEndpoint);
             Assert.True(endpoint.Refresh(profile, client, client));
+            Assert.Equal(Path.Combine(config, "Cue4X", "cache", "mappings"), Path.GetDirectoryName(profile.Mappings));
             Assert.False(endpoint.Refresh(profile, client, client));
             server.Data = [1, 2, 3];
             Assert.Throws<InvalidDataException>(() => endpoint.Refresh(profile, client, client));

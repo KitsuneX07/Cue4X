@@ -154,7 +154,7 @@ public sealed class RefsTests(CliHost host, Xunit.Abstractions.ITestOutputHelper
             Assert.Equal("live", (await Query("B.uasset", 0)).GetProperty("source").GetString());
             Assert.False(Directory.Exists(config));
             config = Path.Combine(directory.FullName, "private");
-            var indexes = Path.Combine(config, "Cue4X", "indexes");
+            var indexes = Path.Combine(config, "Cue4X", "cache", "indexes");
             var legacy = profile + ".refs";
             File.WriteAllText(legacy, "keep");
             async Task Build(int exit)

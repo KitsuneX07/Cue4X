@@ -32,11 +32,8 @@ public sealed record MappingEndpoint(Uri Url, string Path)
 
     public string Cache(string file, string root, string game)
     {
-        var identity = JsonSerializer.SerializeToUtf8Bytes(new { root, game, Url, Path });
-        var cache = file + "." + Convert.ToHexString(SHA256.HashData(identity)) + ".usmap";
-        if (new FileInfo(cache).LinkTarget != null)
-            throw new InvalidSetting("mappingsEndpoint");
-        return cache;
+        var identity = JsonSerializer.SerializeToUtf8Bytes(new { file, root, game, Url, Path });
+        return UserStorage.Sibling(file, "cache/mappings", Convert.ToHexString(SHA256.HashData(identity)) + ".usmap");
     }
 
     public static string[] RefreshInputs(LocalProfile profile)
@@ -60,6 +57,8 @@ public sealed record MappingEndpoint(Uri Url, string Path)
     {
         var bytes = Download(client, download);
         var target = profile.Mappings!;
+        profile.CheckDestination(System.IO.Path.GetDirectoryName(target)!);
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target)!);
         var temp = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(target)!, System.IO.Path.GetRandomFileName());
         return Install(profile, bytes, target, temp);
     }

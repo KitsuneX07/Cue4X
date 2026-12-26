@@ -18,6 +18,7 @@ static int Run(string[] args)
     if (args is ["--decode-lua"]) return LuaDecoder.Worker();
     if (args is ["--serve-local"] && Daemon.Supported)
         return Daemon.Serve();
+    Cue4X.Core.UserStorage.CleanExpiredWork();
 
     var help = new Option<bool>("--help", "-h") { Recursive = true, Arity = ArgumentArity.Zero };
     var version = new Option<bool>("--version") { Arity = ArgumentArity.Zero };
@@ -32,6 +33,8 @@ static int Run(string[] args)
         new { contractMajor = "integer", commands = "string[] (index)", command = "string (detail)" }) { target };
     root.Add(helpCommand);
     root.Add(schema);
+    root.Add(Storage.Paths());
+    root.Add(Storage.Cache());
     root.Add(Cue4X.Cli.Decoder.Create());
     root.Add(Games.Create());
     root.Add(Profiles.Create());

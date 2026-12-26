@@ -135,6 +135,7 @@ public sealed class PreviewTests(CliHost host) : CliTestBase(host)
             Assert.Equal(800, shortOgg.GetProperty("frames").GetInt32());
             Assert.Equal(100, full.GetProperty("durationMs").GetDouble());
             var path = full.GetProperty("path").GetString()!;
+            Assert.Equal(Path.Combine(config, "Cue4X", "cache", "previews"), Path.GetDirectoryName(path));
             Assert.Equal(1644, new FileInfo(path).Length);
             File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-2));
             var keep = Path.Combine(Path.GetDirectoryName(path)!, "user.wav");

@@ -15,6 +15,7 @@ public sealed class InvalidSetting(string field, string? hint = null) : Exceptio
 public sealed record LocalProfile(string Root, string Game, VersionContainer Versions, string? Mappings, string? KeysFile)
 {
     public IReadOnlyList<string> Roots { get; private init; } = [Root];
+    public string IndexHome { get; init; } = UserStorage.ConfigHome;
 
     public void CheckDestination(string directory)
     {
@@ -61,7 +62,12 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
             return File.ReadAllBytes(Mappings);
         if (MappingsEndpoint == null)
             return null;
-        return (Cached ?? AuthorizedCache.Load(KeyCache!)).Mapping ?? throw new InvalidDataException();
+        return (Cached ?? AuthorizedCache.Load(KeyCache!)).ReadMapping(KeyCache!);
+    }
+
+    public void RemoveAuthorizedCache()
+    {
+        if (KeyCache != null) AuthorizedCache.Remove(KeyCache);
     }
 
     public LocalProfile LocalInputs() => this with
@@ -93,7 +99,7 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
         ["mappingsEndpoint"] = "mappings"
     }.AsReadOnly();
 
-    public static LocalProfile Parse(string file, string json, bool named = false)
+    public static LocalProfile Parse(string file, string json, bool named = false, string? savedFile = null)
     {
         var directory = Path.GetDirectoryName(file)!;
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions
@@ -170,14 +176,15 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
             roots = [Input("root")];
         var root = roots[0];
         var identity = roots.Length == 1 ? root : JsonSerializer.Serialize(roots);
+        savedFile ??= file;
         return new LocalProfile(root, game, versions,
-            data.TryGetProperty("mappings", out _) ? Input("mappings") : keys != null ? null : endpoint?.Cache(file, identity, game),
+            data.TryGetProperty("mappings", out _) ? Input("mappings") : keys != null ? null : endpoint?.Cache(savedFile, identity, game),
             data.TryGetProperty("keysFile", out _) ? Input("keysFile") : null)
         {
             Roots = roots,
             MappingsEndpoint = endpoint,
             KeysEndpoint = keys,
-            KeyCache = keys == null ? null : AuthorizedCache.Location(file, identity, game, keys, endpoint)
+            KeyCache = keys == null ? null : AuthorizedCache.Location(savedFile, identity, game, keys, endpoint)
         };
     }
 

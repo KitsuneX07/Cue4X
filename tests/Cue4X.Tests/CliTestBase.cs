@@ -51,6 +51,7 @@ public sealed class CliHost : IAsyncLifetime
             CreateNoWindow = true
         };
         start.WorkingDirectory = directory ?? Environment.CurrentDirectory;
+        if (this.directory != null) start.Environment["LOCALAPPDATA"] = this.directory.FullName;
         if (radaDecoder != null) start.Environment["CUE4X_RADADEC"] = radaDecoder;
         if (decoder != null) start.Environment["CUE4X_VGMSTREAM"] = decoder;
         start.Environment["CUE4X_PROFILE"] = profile;

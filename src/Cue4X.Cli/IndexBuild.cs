@@ -12,7 +12,7 @@ internal static class IndexBuild
         try
         {
             if (config == null || !Path.IsPathFullyQualified(config)) return null;
-            var directory = Path.Combine(LocalProfile.Resolve(config, Environment.CurrentDirectory, "config"), "Cue4X", "indexes");
+            var directory = Path.Combine(UserStorage.Data(config), "cache", "indexes");
             settings.CheckDestination(directory);
             for (var current = new DirectoryInfo(directory); current != null; current = current.Parent)
                 if (File.Exists(current.FullName)) return null;
