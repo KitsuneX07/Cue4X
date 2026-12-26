@@ -5,7 +5,7 @@ using CUE4Parse.MappingsProvider.Usmap;
 
 namespace Cue4X.Core;
 
-internal sealed record AuthorizedCache(Dictionary<Guid, string> Keys, byte[]? Mapping)
+internal sealed record AuthorizedCache(Dictionary<Guid, string> Keys, string? MappingId)
 {
     internal static MappingEndpoint Endpoint(string url, string path)
     {
@@ -19,11 +19,38 @@ internal sealed record AuthorizedCache(Dictionary<Guid, string> Keys, byte[]? Ma
 
     internal static string Location(string file, string root, string game, MappingEndpoint keys, MappingEndpoint? mappings)
     {
-        var identity = JsonSerializer.SerializeToUtf8Bytes(new { root, game, keys, mappings });
-        var target = file + "." + Convert.ToHexString(SHA256.HashData(identity)) + ".dpapi";
-        if (new FileInfo(target).LinkTarget != null)
-            throw new InvalidSetting("keysEndpoint");
-        return target;
+        var identity = JsonSerializer.SerializeToUtf8Bytes(new { file, root, game, keys, mappings });
+        return UserStorage.Sibling(file, "secrets", Convert.ToHexString(SHA256.HashData(identity)) + ".dpapi");
+    }
+
+    private static string MappingFile(string file, string id) =>
+        id.Length == 64 && id.All(char.IsAsciiHexDigit)
+            ? UserStorage.Sibling(file, "cache/mappings", id + ".usmap")
+            : throw new InvalidDataException();
+
+    internal byte[] ReadMapping(string file) =>
+        File.ReadAllBytes(MappingFile(file, MappingId ?? throw new InvalidDataException()));
+
+    private static void DeleteMapping(string file, string id)
+    {
+        var path = MappingFile(file, id);
+        if (File.Exists(path)) File.Delete(path);
+    }
+
+    internal static void Remove(string file)
+    {
+        var stored = TryLoad(file);
+        File.Delete(file);
+        if (stored?.MappingId is { } id) DeleteMapping(file, id);
+    }
+
+    private static AuthorizedCache? TryLoad(string file)
+    {
+        try { return Load(file); }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or CryptographicException or JsonException)
+        {
+            return null;
+        }
     }
 
     internal static AuthorizedCache Load(string file)
@@ -62,24 +89,33 @@ internal sealed record AuthorizedCache(Dictionary<Guid, string> Keys, byte[]? Ma
                 throw new InvalidDataException();
         }
 
-        AuthorizedCache? old = null;
-        try
-        {
-            old = Load(target);
-        }
-        catch (Exception error) when (error is FileNotFoundException or CryptographicException or JsonException)
-        {
-            // A verified refresh can repair a missing or corrupt cache.
-        }
+        var old = TryLoad(target);
+        var directory = Path.GetDirectoryName(target)!;
+        profile.CheckDestination(directory);
+        Directory.CreateDirectory(directory);
         var changed = new List<string>();
-        if (mapping != null && !mapping.AsSpan().SequenceEqual(old?.Mapping))
-            changed.Add("mappings");
+        // Publishing a different mapping first keeps the old pair usable until the record switches.
+        string? mappingId = null;
+        if (mapping != null)
+        {
+            mappingId = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+                new { target, hash = SHA256.HashData(mapping) })));
+            var path = MappingFile(target, mappingId);
+            if (mappingId != old?.MappingId || !File.Exists(path) || !mapping.AsSpan().SequenceEqual(File.ReadAllBytes(path)))
+            {
+                var cache = Path.GetDirectoryName(path)!;
+                profile.CheckDestination(cache);
+                Directory.CreateDirectory(cache);
+                AssetExport.Publish(cache, path, mapping, true);
+                changed.Add("mappings");
+            }
+        }
         if (old == null || !keys.OrderBy(x => x.Key).SequenceEqual(old.Keys.OrderBy(x => x.Key)))
             changed.Add("keysFile");
         if (changed.Count == 0)
             return [];
 
-        var payload = JsonSerializer.SerializeToUtf8Bytes(new AuthorizedCache(keys, mapping));
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new AuthorizedCache(keys, mappingId));
         var encrypted = ProtectedData.Protect(payload, Entropy(target), DataProtectionScope.CurrentUser);
         var temp = Path.Combine(Path.GetDirectoryName(target)!, Path.GetRandomFileName());
         try
@@ -92,6 +128,7 @@ internal sealed record AuthorizedCache(Dictionary<Guid, string> Keys, byte[]? Ma
         {
             File.Delete(temp);
         }
+        if (old?.MappingId is { } prior && prior != mappingId) DeleteMapping(target, prior);
         return changed.ToArray();
     }
 }

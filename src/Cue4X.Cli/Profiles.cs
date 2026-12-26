@@ -92,15 +92,13 @@ internal static class Profiles
         return command;
     }
 
-    internal static string ConfigHome => Environment.GetEnvironmentVariable("CUE4X_CONFIG_HOME") ??
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+    internal static string ConfigHome => UserStorage.ConfigHome;
 
     internal static string DirectoryPath => ProfileDirectory(ConfigHome);
 
     private static string ProfileDirectory(string config)
     {
-        if (!Path.IsPathFullyQualified(config)) throw new IOException();
-        var directory = Path.Combine(LocalProfile.Resolve(config, Environment.CurrentDirectory, "config"), "Cue4X", "profiles");
+        var directory = Path.Combine(UserStorage.Data(config), "profiles");
         for (var current = new DirectoryInfo(directory); current != null; current = current.Parent)
         {
             if (current.LinkTarget != null)
@@ -168,6 +166,9 @@ internal static class Profiles
 
     private static void CheckStore(LocalProfile profile)
     {
+        if (profile.KeyCache != null) profile.CheckDestination(Path.GetDirectoryName(profile.KeyCache)!);
+        if (profile.MappingsEndpoint != null)
+            profile.CheckDestination(Path.Combine(UserStorage.Data(ConfigHome), "cache", "mappings"));
         foreach (var root in profile.Roots)
         {
             var relative = Path.GetRelativePath(root, DirectoryPath);
@@ -207,7 +208,7 @@ internal static class Profiles
         var target = Saved(name);
         var file = LocalProfile.Resolve(source, Environment.CurrentDirectory, "--from");
         var json = File.ReadAllText(file);
-        var profile = LocalProfile.Parse(file, json, true);
+        var profile = LocalProfile.Parse(file, json, true, target);
         var local = profile.LocalInputs();
         if (Validate(ProfileCheck.Check(local)) is int failure)
             return failure;
@@ -248,9 +249,9 @@ internal static class Profiles
         {
             File.Delete(temp);
         }
-        if (previous?.KeyCache != null && previous.KeyCache != next.KeyCache)
-            File.Delete(previous.KeyCache);
-        if (previous?.Mappings != null && previous.MappingsEndpoint != null && previous.Mappings != next.Mappings)
+        if (previous?.KeyCache != null && previous.KeyCache != next.KeyCache && File.Exists(previous.KeyCache))
+            previous.RemoveAuthorizedCache();
+        if (previous?.Mappings != null && previous.MappingsEndpoint != null && previous.Mappings != next.Mappings && File.Exists(previous.Mappings))
             File.Delete(previous.Mappings);
         return Output.Json(new { name, profile.Game });
     }
@@ -280,6 +281,10 @@ internal static class Profiles
         try
         {
             return action();
+        }
+        catch (SelectionError error) when (error.Code == "invalid_argument")
+        {
+            return Output.Invalid("Keep storage outside game directories and links.");
         }
         catch (InvalidSetting error)
         {

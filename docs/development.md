@@ -20,7 +20,7 @@ $exe = (Resolve-Path .\src\Cue4X.Cli\bin\Debug\net10.0\cue4x.exe).Path
 
 In a new linked Windows worktree, you can replace the submodule command with [`init-submodules.ps1`](../init-submodules.ps1) if the main worktree already has the submodules. Git contacts the upstream repositories and copies cached objects into independent repositories with `--reference --dissociate`. Missing caches use the standard Git update.
 
-For agent use, continue with [Install the skill](../INSTALL.md#2-install-the-skill). To run the [README example](../README.md#try-it-without-a-game) directly, add the build directory to the current PowerShell session.
+For agent use, continue with [copy the skill from the build checkout](../INSTALL.md#build-before-the-first-release). To run the [README example](../README.md#try-it-without-a-game) directly, add the build directory to the current PowerShell session.
 
 ```powershell
 $env:Path = "$(Split-Path -Parent $exe);$env:Path"
@@ -46,6 +46,6 @@ Use a fresh checkout with recursive submodules initialized. Each package needs a
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\install.ps1
 ```
 
-For clean-machine acceptance, copy both artifact pairs, `install.ps1`, `tests\install.ps1`, and `tests\Cue4X.Tests\Fixtures\raw` to a fresh Windows x64 VM without .NET or build tools. Preserve the directory structure. Run the last command as a standard user and check all PASS lines.
+For clean-machine acceptance, copy both artifact pairs, `install.ps1`, `uninstall.ps1`, the entire `skills\cue4x` directory, `tests\install.ps1`, and `tests\Cue4X.Tests\Fixtures\raw` to a fresh Windows x64 VM without .NET or build tools. Preserve the directory structure. Run the last command as a standard user and check all PASS lines.
 
-Repeat the [portable installation](../INSTALL.md#install-a-release) there. Use the sandbox path printed by the test to run `.\portable\cue4x.exe info --profile <sandbox>\demo.json --no-daemon`. Expect two mounted archives.
+The test exercises installation, upgrade, rollback, skill protection, and both uninstall modes in the sandbox. It leaves the independent skill and sample inputs there for inspection.

@@ -1,7 +1,12 @@
 namespace Cue4X.Core;
 
-internal static class PreviewCache
+public static class PreviewCache
 {
+    public static bool IsPreview(FileInfo file) =>
+        file.Extension is ".png" or ".wav" && file.Name.Length == 44 &&
+        file.Name.StartsWith("preview-", StringComparison.Ordinal) &&
+        Guid.TryParseExact(file.Name.AsSpan(8, 32), "N", out _);
+
     internal static string Store(string cache, IReadOnlyList<string> roots, byte[] bytes, string extension)
     {
         foreach (var root in roots) AssetExport.CheckDirectory(cache, root);
@@ -19,8 +24,7 @@ internal static class PreviewCache
                          .Where(f => f.Extension is ".png" or ".wav")
                          .OrderByDescending(f => f.LastWriteTimeUtc))
             {
-                if (file.Attributes.HasFlag(FileAttributes.ReparsePoint) || file.Name.Length != 44 ||
-                    !Guid.TryParseExact(file.Name.AsSpan(8, 32), "N", out _)) continue;
+                if (file.Attributes.HasFlag(FileAttributes.ReparsePoint) || !IsPreview(file)) continue;
                 if (file.LastWriteTimeUtc < cutoff || file.Length > remaining) file.Delete();
                 else remaining -= file.Length;
             }

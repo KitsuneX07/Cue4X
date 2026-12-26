@@ -73,7 +73,7 @@ internal static class Daemon
     {
         if (!Supported) throw new Unavailable();
         var request = new Request(Build, action, selection == null ? null : Profiles.Location(selection),
-            selection != null && !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), filter, Fields: fields, Id: id, Inventory: inventory, Export: export);
+            selection != null && !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), filter, Fields: fields, Id: id, Inventory: inventory, Export: export, IndexHome: Profiles.ConfigHome);
         Reply reply;
         try { reply = Exchange(request, action is "submit" or "inventory", token); }
         catch (Exception) { throw new Unavailable(); }
@@ -86,9 +86,15 @@ internal static class Daemon
         bool independent, Search.Filter? filter, CancellationToken cancellation, Inspect.Query? inspection = null, Export.Query? export = null, Preview.Query? preview = null, bool probeMappings = false)
     {
         var file = Profiles.Location(selection);
-        var indexHome = inspection?.Incoming == true ? Profiles.ConfigHome : null;
+        var indexHome = inspection?.Incoming == true || settings.Game == "GAME_CrystalOfAtlan" ? Profiles.ConfigHome : null;
         if (independent || !Supported)
         {
+            // Upstream texture decoders can unpack native DLLs relative to the process directory.
+            // All caller paths have been resolved. Mirror the daemon's working directory.
+            if (preview != null || export != null)
+            {
+                Environment.CurrentDirectory = AppContext.BaseDirectory;
+            }
             using var session = new MountSession();
             return session.Use(settings, (mount, index) => (probeMappings ? MappingProbe.Run(settings, mount.Info, cancellation) : mount.Info, filter?.Find(mount, index, cancellation), inspection?.Read(mount, index, cancellation, indexHome == null ? null : IndexBuild.Location(file, settings, indexHome)), export?.Run(settings, mount, index, cancellation), preview?.Run(settings, mount, index)), cancellation);
         }
@@ -300,7 +306,8 @@ internal static class Daemon
         if (!Path.IsPathFullyQualified(file) || !file.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
             file.AsSpan(2).Contains(':') || LocalProfile.Resolve(file, AppContext.BaseDirectory, "file") != file)
             throw new InvalidDataException();
-        return request.Saved ? Profiles.ReadSavedLocation(file) : LocalProfile.Read(file);
+        var profile = request.Saved ? Profiles.ReadSavedLocation(file) : LocalProfile.Read(file);
+        return profile with { IndexHome = request.IndexHome ?? Profiles.ConfigHome };
     }
 
     private static Reply Handle(Request request, MountSession mounts, JobQueue jobs, MountSession background, CancellationToken cancellation)

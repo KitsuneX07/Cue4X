@@ -9,19 +9,21 @@ internal static class Preview
 {
     internal sealed record Result(PreviewPage? Page = null, string? Error = null, AudioClip? Audio = null, int? Unavailable = null, MountChange? MountChange = null);
 
-    internal sealed record Query(string[] Ids, int? Size, int? DurationMs, string? AudioFormat = null, bool Strict = false)
+    internal sealed record Query(string[] Ids, int? Size, int? DurationMs, string? AudioFormat, bool Strict, string ConfigHome)
     {
         public Result Run(LocalProfile profile, GameMount mount, Func<ResourceIndex> index)
         {
             try
             {
-                var cache = Path.Combine(Path.GetDirectoryName(Profiles.DirectoryPath)!, "previews");
+                profile.CheckDestination(AppContext.BaseDirectory);
+                var cache = Path.Combine(UserStorage.Data(ConfigHome), "cache", "previews");
                 if (mount.Info.Partial && (Strict || mount.Info.Mounted + mount.Info.LooseFiles == 0))
                     return new(Error: "mount_failed", Unavailable: mount.Info.Unavailable);
                 int? unavailable = mount.Info.Partial ? mount.Info.Unavailable : null;
                 var resources = index();
                 if (Ids.Length == 1 && Size == null && !ResourceId.Parse(Ids[0]).IsImageFile)
                 {
+                    profile.CheckDestination(Path.Combine(UserStorage.Temp, "decode"));
                     var clip = AudioPreview.Create(mount, resources, Ids[0], DurationMs ?? 5000, cache, profile.Roots, AudioFormat);
                     if (clip != null) return new(Audio: clip, Unavailable: unavailable);
                 }
@@ -104,7 +106,7 @@ internal static class Preview
             var settings = Profiles.Read(selection);
             try
             {
-                var query = new Query(values, edge, ms, p.GetValue(audioFormat), p.GetValue(strict));
+                var query = new Query(values, edge, ms, p.GetValue(audioFormat), p.GetValue(strict), Profiles.ConfigHome);
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, preview: query).Preview!;
                 if (result.Error != null) return Failure(result.Error, result.Unavailable, result.MountChange);
                 if (result.Audio != null)

@@ -150,6 +150,7 @@ public sealed class DecoderTests(CliHost host) : CliTestBase(host)
             }
             Assert.Equal(1, downloads);
             Assert.Equal(new byte[] { 42 }, File.ReadAllBytes(path));
+            Assert.Contains("vgmstream-cli.exe", File.ReadAllLines(Path.Combine(target, ".cue4x-files")));
         }
         finally { root.Delete(true); }
     }
@@ -181,6 +182,8 @@ public sealed class DecoderTests(CliHost host) : CliTestBase(host)
         };
         var copy = Fake("[IO.File]::Copy($args[0], $o)");
         var result = AudioTools.Run(copy, wave, "wem", 10000);
+        Assert.Equal(Path.Combine(UserStorage.Install, "temp", "decode"), Path.GetDirectoryName(copy.WorkingDirectory));
+        Assert.False(Directory.Exists(copy.WorkingDirectory));
         Assert.Equal(wave, AudioExport.Convert(result, "wav"));
         Assert.Throws<InvalidDataException>(() => AudioTools.Run(Fake("exit 7"), wave, "wem", 10000));
         Assert.Equal("decoder_timeout", Assert.Throws<SelectionError>(() =>

@@ -50,7 +50,7 @@ internal static class Decoder
         var bytes = download();
         if (!Convert.ToHexStringLower(SHA256.HashData(bytes)).Equals(digest, StringComparison.Ordinal))
             throw new InvalidDataException();
-        var parent = Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        var parent = Directory.CreateDirectory(UserStorage.DirectoryPath(Path.GetDirectoryName(destination)!));
         var staging = parent.CreateSubdirectory(Guid.NewGuid().ToString("N"));
         try
         {
@@ -67,6 +67,7 @@ internal static class Decoder
                 entry.ExtractToFile(Path.Combine(staging.FullName, entry.Name));
             }
             if (!File.Exists(Path.Combine(staging.FullName, "vgmstream-cli.exe"))) throw new InvalidDataException();
+            File.WriteAllLines(Path.Combine(staging.FullName, ".cue4x-files"), staging.GetFiles().Select(f => f.Name));
             Directory.Move(staging.FullName, destination);
             return new(executable, "installed");
         }

@@ -29,6 +29,8 @@ internal static class Export
                 if (mount.Info.Partial && (Strict || mount.Info.Mounted + mount.Info.LooseFiles == 0)) return new(Error: "mount_failed", Unavailable: mount.Info.Unavailable);
                 if (!Path.IsPathFullyQualified(Directory) || LocalProfile.Resolve(Directory, Environment.CurrentDirectory, "output") != Directory) return new(Error: "invalid_argument");
                 profile.CheckDestination(Directory);
+                profile.CheckDestination(AppContext.BaseDirectory);
+                if (Format == "wav") profile.CheckDestination(Path.Combine(UserStorage.Temp, "decode"));
                 var resources = index();
                 var values = Ids;
                 var scanFailures = new Dictionary<string, SelectionError>();

@@ -1,9 +1,10 @@
 # Run in a fresh powershell.exe process after packaging 0.1.0 and 0.2.0.
 $ErrorActionPreference = 'Stop'
 $checkout = Split-Path $PSScriptRoot
-$sandbox = Join-Path $env:TEMP "Cue4X test $([guid]::NewGuid())"
+$sandbox = Join-Path ([IO.Path]::GetFullPath($env:TEMP)) "Cue4X test $([guid]::NewGuid())"
 New-Item -ItemType Directory $sandbox | Out-Null
 $env:LOCALAPPDATA = $sandbox
+$env:USERPROFILE = $sandbox
 $env:CUE4X_CONFIG_HOME = "$sandbox\config"
 $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
 $env:DOTNET_ROOT = "$sandbox\absent"
@@ -27,7 +28,18 @@ function Check($condition, $label) {
 }
 
 Write-Host $sandbox
-& "$checkout\install.ps1" -Version 0.1.0
+& "$checkout\install.ps1" -Version 0.1.0 -WithSkill
+$homeDir = "$sandbox\Cue4X"
+$uninstall = "$homeDir\uninstall.ps1"
+$skill = "$sandbox\.agents\skills\cue4x"
+Check ((Test-Path -LiteralPath $uninstall) -and (Test-Path -LiteralPath "$skill\SKILL.md")) 'offline uninstall and user skill'
+Check ((Get-Content -LiteralPath "$skill\.cue4x-version") -eq '0.1.0') 'skill revision'
+Check ((Test-Path "$skill\references\maintenance.md") -and (Test-Path "$skill\references\filesystem.md")) 'installed references'
+'user content' | Set-Content -LiteralPath "$skill\local.txt"
+try { & "$checkout\install.ps1" -Version 0.2.0 -WithSkill; throw 'Accepted modified skill' }
+catch { if ($_ -notmatch 'locally modified skill') { throw } }
+Check ((Get-Content -LiteralPath "$skill\local.txt") -eq 'user content') 'skill changes preserved'
+Remove-Item -LiteralPath "$skill\local.txt"
 $env:PATH = "$bin;$env:PATH"
 Check ((cue4x --version) -eq 'cue4x 0.1.0') 'PATH'
 $profileFile = "$sandbox\demo.json"
@@ -53,17 +65,58 @@ try { & "$checkout\install.ps1" } catch { if ($_ -notmatch 'Wait for active jobs
 Check ((cue4x daemon status | ConvertFrom-Json).running) 'active job guard'
 $busy = $false
 $failSwitch = $true
-try { & "$checkout\install.ps1" } catch { if ($_ -notmatch 'Switch failed') { throw } }
+try { & "$checkout\install.ps1" -Version 0.2.0 -WithSkill } catch { if ($_ -notmatch 'Switch failed') { throw } }
 $failSwitch = $false
 Check ((cue4x --version) -eq 'cue4x 0.1.0') 'rollback'
+Check ((Get-Content -LiteralPath "$skill\.cue4x-version") -eq '0.1.0') 'rollback keeps matching skill'
 cue4x info --profile $profileFile | Out-Null
 Check ((cue4x daemon status | ConvertFrom-Json).running) 'old daemon restarted by info'
 'keep' | Set-Content "$bin\user.txt"
 'keep' | Set-Content "$sandbox\Cue4X\cache.txt"
-& "$checkout\install.ps1"
+$older = "$homeDir\backups\backup-0.0.1-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path $older | Out-Null
+'old' | Set-Content -LiteralPath "$older\old.txt"
+'old.txt' | Set-Content -LiteralPath "$older\.cue4x-files"
+& "$checkout\install.ps1" -Version 0.2.0 -WithSkill
+Check (!(Test-Path -LiteralPath $older) -and @(Get-ChildItem "$homeDir\backups" -Directory).Count -eq 1) 'one prior version'
 Check ((cue4x --version) -eq 'cue4x 0.2.0') 'latest'
 Check (!(cue4x daemon status | ConvertFrom-Json).running) 'daemon released'
-Check ((Get-Content "$sandbox\Cue4X\backup-*\user.txt") -eq 'keep' -and
+Check ((Get-Content "$sandbox\Cue4X\backups\backup-*\user.txt") -eq 'keep' -and
     (Get-Content "$sandbox\Cue4X\cache.txt") -eq 'keep' -and
     (Test-Path $profileFile)) 'preserved files'
 Check ((cue4x info --profile $profileFile --no-daemon | ConvertFrom-Json).mounted -eq 2) 'independent mount'
+Check ((Get-Content -LiteralPath "$skill\.cue4x-version") -eq '0.2.0') 'skill updated with binary'
+Check (!(Test-Path "$homeDir\install.lock") -and !(Get-ChildItem "$homeDir\temp\install" -Force)) 'installation temp cleaned'
+$override = $env:CUE4X_CONFIG_HOME
+$env:CUE4X_CONFIG_HOME = $null
+$paths = cue4x paths | ConvertFrom-Json
+Check ($paths.bin -eq $bin -and $paths.profiles -eq "$homeDir\profiles" -and
+    $paths.secrets -eq "$homeDir\secrets" -and $paths.cache -eq "$homeDir\cache") 'default local paths'
+Check (!(Test-Path "$homeDir\profiles") -and !(Test-Path "$homeDir\cache")) 'paths is read-only'
+$env:CUE4X_CONFIG_HOME = $override
+cue4x profile create demo --from $profileFile | Out-Null
+# Raw fixtures have no import tables. PowerShell 5 treats redirected native stderr as an error.
+try {
+    $ErrorActionPreference = 'Continue'
+    $result = cue4x index build --profile demo 2> "$sandbox\index.stderr"
+    $indexExit = $LASTEXITCODE
+} finally { $ErrorActionPreference = 'Stop' }
+Check ($indexExit -eq 6 -and ($result | ConvertFrom-Json).partial -and
+    (Select-String -LiteralPath "$sandbox\index.stderr" -Pattern 'partial' -Quiet)) 'index result usable'
+$data = "$env:CUE4X_CONFIG_HOME\Cue4X"
+Check ((Get-ChildItem "$data\cache\indexes\*.refs").Length -gt 0) 'generated index'
+$secret = "$data\secrets\$('A' * 64).dpapi"
+New-Item -ItemType Directory "$data\secrets" | Out-Null
+'secret sentinel' | Set-Content -LiteralPath $secret
+'keep' | Set-Content -LiteralPath "$bin\personal.txt"
+& $uninstall
+Check (!(Test-Path $exe) -and !(Test-Path $uninstall) -and !(Test-Path "$data\cache\indexes\*.refs")) 'uninstall managed files'
+Check ((Test-Path "$data\profiles\demo.json") -and (Test-Path $secret) -and (Test-Path "$skill\SKILL.md")) 'default retains data and independent skill'
+Check ((Test-Path "$bin\personal.txt") -and (Test-Path "$homeDir\cache.txt") -and (Test-Path $profileFile)) 'preserve user files'
+Move-Item -LiteralPath "$bin\personal.txt" -Destination "$sandbox\personal.txt"
+[IO.Directory]::Delete($bin)
+& "$checkout\install.ps1" -Version 0.2.0 -SkillsDirectory "$sandbox\another host\skills"
+Check ((Test-Path "$sandbox\another host\skills\cue4x\SKILL.md") -and (Test-Path "$skill\SKILL.md")) 'explicit skill directory'
+& $uninstall -Purge
+Check (!(Test-Path "$data\profiles\demo.json") -and !(Test-Path $secret) -and (Test-Path $profileFile) -and
+    (Test-Path "$sandbox\data\Raw.pak") -and (Test-Path "$skill\SKILL.md")) 'purge preserves external files'

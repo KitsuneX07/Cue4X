@@ -86,6 +86,7 @@ public sealed class GameMount : IDisposable
         if (profile.Roots.Count > 1) Include(profile.Roots);
         var scope = Convert.ToHexString(hash.GetCurrentHash());
         Include(Path.TrimEndingDirectorySeparator(profile.Root));
+        if (profile.Game == "GAME_CrystalOfAtlan") Include(profile.IndexHome);
         Include(typeof(DefaultFileProvider).Assembly.ManifestModule.ModuleVersionId);
         if (profile.KeyCache != null)
             profile = profile with { Cached = AuthorizedCache.Load(profile.KeyCache) };
@@ -183,7 +184,9 @@ public sealed class GameMount : IDisposable
                 // Registration can fail before the provider takes ownership of the archive.
                 try
                 {
-                    Provider.RegisterRandomAccessVfs(OpenStream(file.FullName), (FArchive?)null, OpenStream);
+                    var stream = profile.Game == "GAME_CrystalOfAtlan" && ext == "PAK"
+                        ? OpenIndexedPak(profile, file) : OpenStream(file.FullName);
+                    Provider.RegisterRandomAccessVfs(stream, (FArchive?)null, OpenStream);
                 }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
@@ -306,6 +309,28 @@ public sealed class GameMount : IDisposable
             .ToDictionary(group => group.Key, group => (GameFile)group.MaxBy(ResourceIndex.Order)!);
         Provider.Files.Clear();
         Provider.Files.AddFiles(files, 0, main, optional);
+    }
+
+    // This upstream reader writes ../GeneratedIndex/<stem>.txt relative to the archive name.
+    // Give it a cache-relative name while retaining a read-only handle to the real archive.
+    private FArchive OpenIndexedPak(LocalProfile profile, FileInfo file)
+    {
+        var id = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(file.FullName)));
+        var root = Path.Combine(UserStorage.Data(profile.IndexHome), "cache", "indexes", id);
+        var generated = Path.Combine(root, "GeneratedIndex");
+        profile.CheckDestination(generated);
+        if (AssetExport.Linked(Path.Combine(generated, Path.ChangeExtension(file.Name, ".txt"))))
+            throw new IOException();
+        var stream = new IndexedPak(file.FullName, Path.Combine(root, "Paks", file.Name), profile);
+        streams.Add(stream);
+        return stream;
+    }
+
+    private sealed class IndexedPak(string source, string name, LocalProfile profile)
+        : FRandomAccessFileStreamArchive(name, File.OpenHandle(source, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous), profile.Versions)
+    {
+        public override object Clone() => new IndexedPak(source, Name, profile) { Position = Position };
     }
 
     private FArchive OpenStream(string path)
