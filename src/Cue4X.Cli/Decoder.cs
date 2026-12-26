@@ -21,8 +21,8 @@ internal static class Decoder
     internal static CliCommand CreateCommand(string destination, Func<byte[]> download, string digest)
     {
         var consent = new Option<bool>("--consent") { Description = "Only after explicit user approval for this download.", Arity = ArgumentArity.Zero };
-        var command = new CliCommand("install-vgmstream", "Install optional Windows x64 WAV decoder from " + Source,
-            "cue4x install-vgmstream --consent", new { path = "absolute decoder path" }) { Errors = ["invalid_argument", "unsupported", "install_failed"] };
+        var command = new CliCommand("install-vgmstream", "Install optional Windows x64 WAV decoder from " + Source + ". Returns status installed or reused.",
+            "cue4x install-vgmstream --consent", new { path = "absolute decoder path", status = "installed | reused" }) { Errors = ["invalid_argument", "unsupported", "install_failed"] };
         command.Add(consent);
         command.SetAction(p =>
         {
@@ -31,7 +31,7 @@ internal static class Decoder
                 return Output.Error(Exit.Unavailable, "unsupported", "Requires Windows x64.", "Use a supported host.");
             try
             {
-                return Output.Json(new { path = Install(destination, download, digest) });
+                return Output.Json(Install(destination, download, digest));
             }
             catch (Exception)
             {
@@ -41,10 +41,12 @@ internal static class Decoder
         return command;
     }
 
-    internal static string Install(string destination, Func<byte[]> download, string digest)
+    internal sealed record Result(string Path, string Status);
+
+    internal static Result Install(string destination, Func<byte[]> download, string digest)
     {
         var executable = Path.Combine(destination, "vgmstream-cli.exe");
-        if (File.Exists(executable)) return executable;
+        if (File.Exists(executable)) return new(executable, "reused");
         var bytes = download();
         if (!Convert.ToHexStringLower(SHA256.HashData(bytes)).Equals(digest, StringComparison.Ordinal))
             throw new InvalidDataException();
@@ -66,7 +68,7 @@ internal static class Decoder
             }
             if (!File.Exists(Path.Combine(staging.FullName, "vgmstream-cli.exe"))) throw new InvalidDataException();
             Directory.Move(staging.FullName, destination);
-            return executable;
+            return new(executable, "installed");
         }
         finally { if (staging.Exists) staging.Delete(true); }
     }

@@ -102,14 +102,54 @@ public sealed class DecoderTests(CliHost host) : CliTestBase(host)
             Assert.Throws<InvalidDataException>(() => Installer.Install(target, () => bytes, "bad"));
             Assert.False(Directory.Exists(target));
             var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
-            if (OperatingSystem.IsWindows())
+            var downloads = 0;
+            byte[] Download()
             {
-                var command = Installer.CreateCommand(target, () => bytes, digest);
-                Assert.Equal(0, command.Parse(["--consent"]).Invoke());
+                downloads++;
+                return bytes;
             }
-            var path = Installer.Install(target, () => bytes, digest);
+
+            var path = Path.Combine(target, "vgmstream-cli.exe");
+            if (OperatingSystem.IsWindows() && System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.X64)
+            {
+                var stdout = Console.Out;
+                var stderr = Console.Error;
+                using var output = new StringWriter();
+                using var errors = new StringWriter();
+                try
+                {
+                    Console.SetOut(output);
+                    Console.SetError(errors);
+                    var failed = Installer.CreateCommand(target, () => bytes, "bad");
+                    Assert.Equal(5, failed.Parse(["--consent"]).Invoke());
+                    Assert.Empty(output.ToString());
+                    Assert.Contains("install_failed", errors.ToString());
+                    errors.GetStringBuilder().Clear();
+
+                    var command = Installer.CreateCommand(target, Download, digest);
+                    foreach (var status in new[] { "installed", "reused" })
+                    {
+                        Assert.Equal(0, command.Parse(["--consent"]).Invoke());
+                        Assert.Empty(errors.ToString());
+                        var result = JsonLine(output.ToString());
+                        Assert.Equal(path, result.GetProperty("path").GetString());
+                        Assert.Equal(status, result.GetProperty("status").GetString());
+                        output.GetStringBuilder().Clear();
+                    }
+                }
+                finally
+                {
+                    Console.SetOut(stdout);
+                    Console.SetError(stderr);
+                }
+            }
+            else
+            {
+                Assert.Equal(new Installer.Result(path, "installed"), Installer.Install(target, Download, digest));
+                Assert.Equal(new Installer.Result(path, "reused"), Installer.Install(target, Download, digest));
+            }
+            Assert.Equal(1, downloads);
             Assert.Equal(new byte[] { 42 }, File.ReadAllBytes(path));
-            Assert.Equal(path, Installer.Install(target, () => throw new Exception(), "unused"));
         }
         finally { root.Delete(true); }
     }
