@@ -4,7 +4,7 @@ Cue4X helps AI agents find, inspect, and export Unreal Engine assets through a C
 
 ## Development workflow
 
-- Follow GitHub Flow for all changes, including documentation. Start each independent change from the latest `main` on a short-lived branch such as `feat/search`, `fix/export`, or `docs/agent-workflow`.
+- Start each independent change, including documentation, from the latest `origin/develop` on a short-lived branch such as `feat/search`, `fix/export`, or `docs/agent-workflow`. Target `develop` explicitly when opening a PR. GitHub's default branch `main` holds stable integrations.
 - Work serially in the current worktree by default. Complete shared prerequisites before splitting work.
 - The lead agent decides when independent tasks justify parallel work. Give each worker a separate Git worktree and branch. Initialize recursive submodules before building in a new worktree.
 - When Orca is available, use its `orchestration` skill to dispatch and monitor workers automatically. Otherwise, use available local tools or continue serially.
@@ -14,9 +14,9 @@ Cue4X helps AI agents find, inspect, and export Unreal Engine assets through a C
 Unless the user requests a review or a stopping point, the lead agent is authorized and expected to complete the entire delivery workflow without further prompts.
 
 1. Review the diff and verify the change. Use one Conventional Commit per logical step.
-2. Push the branch and open or update one pull request per independent change, even when it spans multiple commits.
-3. Monitor required checks, resolve failures, and merge into `main` once repository requirements are met. Report any blocker that requires human action, with the PR link if available.
-4. Verify the merge on the remote, sync local `main`, and remove merged task branches and worktrees only when all work is preserved. Report the PR link and verification results.
+2. Push the branch and open or update one pull request per independent change with `gh pr create --base develop`. These PRs rely on local verification. Reuse relevant results from development.
+3. Merge into `develop`, verify the remote merge and sync local `develop`. Remove only merged task branches and worktrees once all work is preserved. Report PR links, verification results and any blockers.
+4. At an integration milestone, the lead opens one PR from `develop` to `main`. Monitor required checks, resolve failures through `develop`, then merge with a merge commit and verify remote and local `main`. [Sync develop](docs/development.md#branch-and-tag-rules) afterwards. Preserve both long-lived branches. Publishing a version requires a separate maintainer request.
 
 ## Implementation
 

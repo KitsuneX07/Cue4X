@@ -1,0 +1,129 @@
+name: Release
+run-name: "${{ inputs.publish && 'Publish' || 'Rehearse' }} ${{ inputs.tag }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: New stable version (vX.Y.Z)
+        required: true
+        type: string
+      publish:
+        description: Publish this release after verification
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cue4x-release
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - name: Require main
+        if: github.ref != 'refs/heads/main'
+        run: throw 'Select the main branch'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify version and integration evidence
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          . ./scripts/release.ps1
+          Assert-ReleaseSource $env:TAG
+          $verified = Test-IntegrationRegression
+          "verified=$verified" >> $env:GITHUB_OUTPUT
+          "version=$($env:TAG.Substring(1))" >> $env:GITHUB_OUTPUT
+          ./tests/release.ps1
+
+      - uses: ./.github/actions/windows
+
+      - name: Review dependency warnings
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          . ./scripts/release.ps1
+          $audit = dotnet package list --project src/Cue4X.Cli/Cue4X.Cli.csproj --vulnerable --include-transitive --no-restore --format json --output-version 1 | ConvertFrom-Json
+          $warnings = Get-DependencyWarnings $audit
+          $notes = @(
+              "Install the matching CLI and skill using the [Windows guide](https://github.com/$env:GITHUB_REPOSITORY/blob/$env:TAG/INSTALL.md)."
+              'Start with cue4x-installer.zip and its SHA-256 file. Use only trusted inputs.'
+              ''
+              $warnings
+          )
+          $notes | Set-Content "$env:RUNNER_TEMP/notes.md"
+          $notes >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Run regression when no matching report is available
+        if: steps.source.outputs.verified != 'true'
+        run: dotnet test tests/Cue4X.Tests -c Release --no-restore
+
+      - name: Package and verify candidate upgrade, rollback and uninstall
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          . ./scripts/release.ps1
+          if (Test-Path external/CUE4Parse/CUE4Parse-Natives/bin/Release/CUE4Parse-Natives.dll) {
+              $env:CUE4PARSE_SKIP_NATIVE = 'true'
+          }
+          pwsh -NoProfile -File package.ps1 0.1.0
+          $env:CUE4PARSE_SKIP_NATIVE = 'true'
+          pwsh -NoProfile -File package.ps1 $env:VERSION
+          $dir = "artifacts/$env:VERSION"
+          Get-ReleaseDigests $dir
+          powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tests/install.ps1 -Candidate $env:VERSION
+          Copy-Item "$env:RUNNER_TEMP/notes.md" $dir
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate
+          path: |
+            artifacts/${{ steps.source.outputs.version }}/*.zip*
+            artifacts/${{ steps.source.outputs.version }}/notes.md
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    needs: build
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate
+          path: candidate
+      - name: Upload and verify the draft before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          . ./scripts/release.ps1
+          Publish-Cue4X $env:TAG candidate
+      - name: Verify public downloads without credentials
+        run: |
+          . ./scripts/release.ps1
+          Test-PublicRelease $env:TAG candidate
