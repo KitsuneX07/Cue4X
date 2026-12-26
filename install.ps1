@@ -25,8 +25,14 @@ function Test-Package($directory) {
 
 $repo = 'KitsuneX07/Cue4X'
 if ($SkillsDirectory) { $WithSkill = $true }
-if ($WithSkill -and !$Version) { throw 'Use -Version with the matching release checkout for skill installation' }
-if (!$PSBoundParameters.ContainsKey('Version')) {
+$versionFile = Join-Path $PSScriptRoot 'version.txt'
+if (Test-Path -LiteralPath $versionFile -PathType Leaf) {
+    $bundled = (Get-Content -LiteralPath $versionFile -Raw).Trim()
+    if ($Version -and $Version -cne $bundled) { throw 'Installer version mismatch' }
+    $Version = $bundled
+} elseif ($WithSkill) {
+    throw 'Download cue4x-installer.zip from a GitHub Release to install the skill'
+} elseif (!$PSBoundParameters.ContainsKey('Version')) {
     $release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest"
     $Version = $release.tag_name -creplace '^v',''
 }

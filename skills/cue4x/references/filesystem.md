@@ -16,8 +16,8 @@ The per-user installation root is `%LOCALAPPDATA%\Cue4X`. The installer leaves t
 
 | Location | What writes it and what remains |
 | --- | --- |
-| `bin\` | CLI, .NET runtime, libraries, version/checksum marker `.cue4x-install` and file inventory `.cue4x-files`. Certain texture decoders can unpack `crunch.dll` or `tegra_swizzle_x64.dll` here. A source build reports its own binary directory. |
-| `uninstall.ps1` | Offline removal script from the matching installation checkout. |
+| `bin\` | CLI, .NET runtime, libraries, version/checksum marker `.cue4x-install` and file inventory `.cue4x-files`. Certain texture decoders can unpack `crunch.dll` or `tegra_swizzle_x64.dll` here. The `licenses` subdirectory contains bundled third-party notices. |
+| `uninstall.ps1` | Offline removal script from the matching release bundle. |
 | `tools\vgmstream\<version>\` | Optional decoder executable, libraries and inventory. Installed only after explicit approval. User-provided decoders and Lua libraries stay where the user put them. |
 | `backups\backup-<version>-<id>\` | After an upgrade the previous binary installation remains available. Older managed payloads are pruned after success. Unrecognized files are retained. |
 | `install.lock`, `temp\install\<id>\` | Exclusive installer lock, downloaded ZIP, checksum and staging files. Normal completion releases the lock and removes staging. |
@@ -25,7 +25,7 @@ The per-user installation root is `%LOCALAPPDATA%\Cue4X`. The installer leaves t
 
 The CLI checks for abandoned installation and decoding directories on startup. Only marked, inactive directories older than 24 hours qualify. Locked or inaccessible files can remain. Atomic writes can briefly place a temporary file next to its destination.
 
-The default skill lives at `%USERPROFILE%\.agents\skills\cue4x`. An explicitly selected skills directory takes precedence. The installed folder contains `SKILL.md`, `references\`, and for a managed release, `.cue4x-version` and `.cue4x-hashes`. During a switch the installer stages a sibling directory in the same skills directory. A Git checkout and any source build products are separate from the installed files.
+The default skill lives at `%USERPROFILE%\.agents\skills\cue4x`. An explicitly selected skills directory takes precedence. The installed folder contains `SKILL.md`, `references\`, and for a managed release, `.cue4x-version` and `.cue4x-hashes`. During a switch the installer stages a sibling directory in the same skills directory. The [installation guide](https://github.com/KitsuneX07/Cue4X/blob/main/INSTALL.md) stages the release installer ZIP, checksum and extracted scripts and skill in `%TEMP%\cue4x-<guid>` until verification completes.
 
 ## Configuration and cache
 

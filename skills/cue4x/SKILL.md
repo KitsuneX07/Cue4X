@@ -7,13 +7,13 @@ description: Use Cue4X to find, inspect, preview and export Unreal Engine assets
 
 - For file locations, disk usage, privacy, or retention, read [Files on Windows](references/filesystem.md).
 - For release checks, release notes, updates, cache cleanup, or uninstalling Cue4X, follow [Maintenance](references/maintenance.md). Only check for updates on request.
-- For a new installation, follow [INSTALL.md](https://github.com/KitsuneX07/Cue4X/blob/main/INSTALL.md). No game profile is needed for installation or maintenance.
+- For a new installation, follow [INSTALL.md](https://github.com/KitsuneX07/Cue4X/blob/main/INSTALL.md). Use the verified installer and matching CLI from one stable GitHub Release. Never install from a checkout or build from source. No game profile is needed for installation or maintenance.
 
 ## Explore assets
 
 Start with the user's authorized data directory, build information, target and allowed output location. Ask for missing inputs. Never scan for installations, import FModel settings or fetch data automatically. Keep game data read-only. Keep configuration, caches and output outside that tree. Use private local files for authorized keys. Keep private paths and sensitive data out of shared reports. Inspect only the presence, field names or counts of secret inputs. Avoid printing their contents or passing through raw exception messages. Keep previews and exports local unless sharing is explicitly authorized.
 
-Use the user's CLI executable. For a standard installation, resolve `$env:LOCALAPPDATA\Cue4X\bin\cue4x.exe` directly. The installer leaves PATH unchanged. In a source checkout follow the README build steps and substitute `dotnet run --no-build --project src/Cue4X.Cli --` for `cue4x` from the repository root. Use absolute paths when changing working directories. Check `cue4x --help` for available operations and query the live contract (for example, `cue4x schema search`) before choosing arguments, projections or conversions. Parse JSON stdout even on failure, read stderr diagnostics separately and check the exit code.
+Use the user's CLI executable. For a standard installation, resolve `$env:LOCALAPPDATA\Cue4X\bin\cue4x.exe` directly. The installer leaves PATH unchanged. If the CLI is missing, ask before installing it. Use absolute paths when changing working directories. Check `cue4x --help` for available operations and query the live contract (for example, `cue4x schema search`) before choosing arguments, projections or conversions. Parse JSON stdout even on failure, read stderr diagnostics separately and check the exit code.
 
 Use `cue4x schema inspect` to distinguish package rows, children and selected leaves. Copy the package row's object ID and look up its type in `cue4x schema export` under `result.modes.object.formats`. Check the format description and constraints before writing. For a multi-format SoundWave, copy an exact audioFormats key. Use `cue4x schema preview` to choose image or audio fields and `cue4x schema refs` to check import scope. Check coverage before interpreting empty results.
 
