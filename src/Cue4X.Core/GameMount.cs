@@ -4,6 +4,7 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.MappingsProvider.Usmap;
+using CUE4Parse.UE4.VirtualFileSystem;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Objects.Core.Misc;
@@ -13,6 +14,9 @@ namespace Cue4X.Core;
 
 public sealed record MountInfo(string Version, int Mounted, int Unavailable, int LooseFiles, bool Mappings)
 {
+    public string[] UnavailableRoots { get; init; } = [];
+    public bool GlobalConflict => GlobalSources.Length > 1;
+    public string[] GlobalSources { get; init; } = [];
     public MappingProbe? MappingProbe { get; init; }
     public bool Partial => Unavailable > 0;
 }
@@ -28,6 +32,7 @@ public sealed class GameMount : IDisposable
     private readonly List<FArchive> streams = [];
     public MountInfo Info { get; private set; } = null!;
 
+    internal List<SourceConflict> Conflicts { get; } = [];
     internal string[] ArchiveNames { get; private set; } = [];
     internal string Scope { get; private set; } = "";
 
@@ -43,7 +48,7 @@ public sealed class GameMount : IDisposable
     }
 
     internal sealed record Snapshot(LocalProfile Profile, string Scope, byte[]? Mapping, IncrementalHash Hash,
-        string Prefix, List<(FileInfo File, string Extension, bool Archive)> Sources) : IDisposable
+        string[] Missing, List<(FileInfo File, string Extension, bool Archive, DirectoryInfo Root, string Prefix, int Number)> Sources) : IDisposable
     {
         public string Token => Convert.ToHexString(Hash.GetCurrentHash());
         public void Dispose() => Hash.Dispose();
@@ -66,7 +71,7 @@ public sealed class GameMount : IDisposable
 
     internal static Snapshot Scan(LocalProfile profile, CancellationToken cancellation)
     {
-        var root = new DirectoryInfo(profile.Root);
+
         var versions = profile.Versions;
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Include(object value) => hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(value));
@@ -78,8 +83,9 @@ public sealed class GameMount : IDisposable
             maps = versions.MapStructTypes.OrderBy(x => x.Key, StringComparer.Ordinal),
             custom = versions.CustomVersions?.Versions.Select(x => new { key = x.Key.ToString(), x.Version })
         });
+        if (profile.Roots.Count > 1) Include(profile.Roots);
         var scope = Convert.ToHexString(hash.GetCurrentHash());
-        Include(Path.TrimEndingDirectorySeparator(root.FullName));
+        Include(Path.TrimEndingDirectorySeparator(profile.Root));
         Include(typeof(DefaultFileProvider).Assembly.ManifestModule.ModuleVersionId);
         if (profile.KeyCache != null)
             profile = profile with { Cached = AuthorizedCache.Load(profile.KeyCache) };
@@ -87,36 +93,55 @@ public sealed class GameMount : IDisposable
         if (mapping != null)
             Include(SHA256.HashData(mapping));
 
-        var sources = new List<(FileInfo, string, bool)>();
+        var sources = new List<(FileInfo, string, bool, DirectoryInfo, string, int)>();
         var options = new EnumerationOptions
         {
             RecurseSubdirectories = true,
             IgnoreInaccessible = false,
             AttributesToSkip = FileAttributes.ReparsePoint
         };
-        var files = root.EnumerateFiles("*", options).Select(file =>
+        var missing = new List<string>();
+        var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var (number, path) in profile.Roots.Index())
         {
-            cancellation.ThrowIfCancellationRequested();
-            return file;
-        }).OrderBy(f => f.FullName, StringComparer.Ordinal);
-        var project = root.EnumerateFiles("*.uproject", new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint })
-            .OrderBy(f => f.Name, StringComparer.Ordinal).FirstOrDefault();
-        var prefix = (project == null ? root.Name : Path.GetFileNameWithoutExtension(project.Name)) + "/";
-        foreach (var file in files)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            if (file.FullName == profile.KeysFile || file.FullName == profile.Mappings)
-                continue;
-            var ext = file.Extension.TrimStart('.').ToUpperInvariant();
-            var archive = ext is "PAK" or "UTOC" ||
-                (ext == "UPAK" && versions.Game == CUE4Parse.UE4.Versions.EGame.GAME_LordOfMysteries);
-            if (!archive && ext is not ("FSB" or "PNG" or "JPG" or "JPEG" or "BMP" or "SVG" or "UCAS" or "TFC" or "UPROJECT") && !GameFile.UeKnownExtensionsSet.Contains(ext))
-                continue;
+            var root = new DirectoryInfo(path);
+            var start = sources.Count;
+            if (profile.Roots.Count > 1) Include(number);
+            try
+            {
+                var files = root.EnumerateFiles("*", options).Select(file =>
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    return file;
+                }).OrderBy(f => f.FullName, StringComparer.Ordinal);
+                var project = root.EnumerateFiles("*.uproject", new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint })
+                    .OrderBy(f => f.Name, StringComparer.Ordinal).FirstOrDefault();
+                var prefix = (project == null ? root.Name : Path.GetFileNameWithoutExtension(project.Name)) + "/";
+                var ordered = files.ToArray();
+                foreach (var file in ordered)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    if (!seen.Add(file.FullName) || file.FullName == profile.KeysFile || file.FullName == profile.Mappings)
+                        continue;
+                    var ext = file.Extension.TrimStart('.').ToUpperInvariant();
+                    var archive = ext is "PAK" or "UTOC" ||
+                        (ext == "UPAK" && versions.Game == CUE4Parse.UE4.Versions.EGame.GAME_LordOfMysteries);
+                    if (!archive && ext is not ("FSB" or "PNG" or "JPG" or "JPEG" or "BMP" or "SVG" or "UCAS" or "TFC" or "UPROJECT") && !GameFile.UeKnownExtensionsSet.Contains(ext))
+                        continue;
 
-            Include(new { path = Path.GetRelativePath(root.FullName, file.FullName), file.Length, file.LastWriteTimeUtc });
-            sources.Add((file, ext, archive));
+                    Include(new { path = Path.GetRelativePath(root.FullName, file.FullName), file.Length, file.LastWriteTimeUtc });
+                    sources.Add((file, ext, archive, root, prefix, number));
+                }
+            }
+            catch (Exception error) when (profile.Roots.Count > 1 && error is IOException or UnauthorizedAccessException)
+            {
+                foreach (var source in sources.Skip(start)) seen.Remove(source.Item1.FullName);
+                sources.RemoveRange(start, sources.Count - start);
+                missing.Add($"root{number + 1}");
+                Include("unavailable");
+            }
         }
-        return new Snapshot(profile, scope, mapping, hash.Clone(), prefix, sources);
+        return new Snapshot(profile, scope, mapping, hash.Clone(), missing.ToArray(), sources);
     }
 
     private MountInfo Initialize(Snapshot snapshot, CancellationToken cancellation)
@@ -125,7 +150,7 @@ public sealed class GameMount : IDisposable
         ArchiveNames = snapshot.Sources.Where(source => source.Archive || source.Extension == "UCAS")
             .Select(source => source.File.Name).ToArray();
         var profile = snapshot.Profile;
-        var root = new DirectoryInfo(profile.Root);
+
         var hash = snapshot.Hash;
         if (snapshot.Mapping != null)
         {
@@ -136,14 +161,25 @@ public sealed class GameMount : IDisposable
             Provider.MappingsContainer = mappings;
         }
 
-        var loose = new Dictionary<string, GameFile>(Provider.PathComparer);
+        var loose = new List<GameFile>();
+        var multi = profile.Roots.Count > 1;
+        var candidates = snapshot.Sources.Where(source => source.Archive &&
+            (source.File.Name.Equals("global.utoc", StringComparison.OrdinalIgnoreCase) ||
+             source.File.Name.Equals("global_console_win.utoc", StringComparison.OrdinalIgnoreCase))).ToArray();
+        var globalConflict = multi && candidates.Length > 1;
+        var textureCaches = snapshot.Sources.Where(source => source.Extension == "TFC")
+            .GroupBy(source => Path.GetFileNameWithoutExtension(source.File.Name), Provider.PathComparer)
+            .ToDictionary(group => group.Key, group => group.Count(), Provider.PathComparer);
         var archives = 0;
-        foreach (var (file, ext, archive) in snapshot.Sources)
+        foreach (var (file, ext, archive, root, prefix, _) in snapshot.Sources)
         {
             cancellation.ThrowIfCancellationRequested();
             if (archive)
             {
                 archives++;
+                // The upstream provider retains the first global reader. Do not register
+                // dependent containers against an arbitrary script table.
+                if (globalConflict && ext == "UTOC") continue;
                 // Registration can fail before the provider takes ownership of the archive.
                 try
                 {
@@ -153,14 +189,25 @@ public sealed class GameMount : IDisposable
                 catch (UnauthorizedAccessException) { }
             }
             else if (ext == "TFC")
-                Provider.RegisterTextureCache(file);
+            {
+                if (multi && textureCaches[Path.GetFileNameWithoutExtension(file.Name)] > 1)
+                    archives++;
+                else
+                    Provider.RegisterTextureCache(file);
+            }
             else if (ext is "FSB" or "PNG" or "JPG" or "JPEG" or "BMP" or "SVG" || GameFile.UeKnownExtensionsSet.Contains(ext))
             {
-                var entry = new OsGameFile(root, file, snapshot.Prefix, profile.Versions);
-                loose[entry.Path] = entry;
+                var entry = new OsGameFile(root, file, prefix, profile.Versions);
+                loose.Add(entry);
             }
         }
-        Provider.Files.AddFiles(loose);
+        if (!multi)
+        {
+            var files = new Dictionary<string, GameFile>(Provider.PathComparer);
+            foreach (var entry in loose) files[entry.Path] = entry;
+            Provider.Files.AddFiles(files);
+            loose = files.Values.ToList();
+        }
         cancellation.ThrowIfCancellationRequested();
         Provider.Mount();
         if (profile.HasKeys)
@@ -170,9 +217,10 @@ public sealed class GameMount : IDisposable
                 new FGuid(pair.Key.ToString("N")), new FAesKey(Convert.FromHexString(pair.Value)))));
         }
         cancellation.ThrowIfCancellationRequested();
-        if (Provider.MountedVfs.Count == 0 && !loose.Values.Any(file => file.IsUePackage))
+        if (Provider.MountedVfs.Count == 0 && !loose.Any(file => file.IsUePackage))
             throw new InvalidDataException();
 
+        if (multi) ResolveSources(snapshot, loose);
         foreach (var reader in Provider.MountedVfs.OrderBy(r => r.Path, StringComparer.Ordinal))
             hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { reader.Path, reader.MountPoint, reader.ReadOrder, reader.FileCount }));
         var mounted = Provider.MountedVfs.Count;
@@ -187,8 +235,77 @@ public sealed class GameMount : IDisposable
             if (globals is [{ HasDirectoryIndex: false, TocResource.ChunkIds: [{ ChunkType: (byte)EIoChunkType5.ScriptObjects }] }])
                 mounted++;
         }
-        return new MountInfo(Convert.ToHexString(hash.GetHashAndReset()), mounted, archives - mounted,
-            loose.Count, Provider.MappingsContainer?.MappingsForGame != null);
+        return new MountInfo(Convert.ToHexString(hash.GetHashAndReset()), mounted, archives - mounted + snapshot.Missing.Length,
+            loose.Count, Provider.MappingsContainer?.MappingsForGame != null)
+        {
+            UnavailableRoots = snapshot.Missing,
+            GlobalSources = globalConflict ? candidates.Select(source => $"root{source.Number + 1}/{source.File.Name}").ToArray() : []
+        };
+    }
+
+    private void ResolveSources(Snapshot snapshot, List<GameFile> loose)
+    {
+        var labels = snapshot.Sources.ToDictionary(source => source.File.FullName,
+            source => $"root{source.Number + 1}/{Path.GetRelativePath(source.Root.FullName, source.File.FullName).Replace('\\', '/')}",
+            StringComparer.Ordinal);
+        string Label(GameFile file) => file switch
+        {
+            VfsEntry entry => labels.GetValueOrDefault(entry.Vfs.Path, entry.Vfs.Name),
+            OsGameFile entry => labels[entry.ActualFile.FullName],
+            _ => file.Path
+        };
+
+        var files = new Dictionary<string, GameFile>(Provider.PathComparer);
+        var ties = new Dictionary<string, string[]>(Provider.PathComparer);
+        var all = Provider.MountedVfs.SelectMany(reader => reader.Files.Values).Concat(loose).Distinct().ToArray();
+        foreach (var group in all.GroupBy(file => file.Path, Provider.PathComparer))
+        {
+            var order = group.Max(ResourceIndex.Order);
+            var top = group.Where(file => ResourceIndex.Order(file) == order).ToArray();
+            if (top.Length == 1)
+                files.Add(top[0].Path, top[0]);
+            else
+                ties.Add(top.Select(file => file.Path).Min(StringComparer.Ordinal)!, top.Select(Label).Order(StringComparer.Ordinal).ToArray());
+        }
+
+        string[] extensions = [".uexp", ".ubulk", ".uptnl"];
+        foreach (var file in files.Values.Where(file => file.IsUePackage))
+        {
+            foreach (var extension in extensions)
+            {
+                var path = file.PathWithoutExtension + extension;
+                if (!ties.TryGetValue(path, out var sources)) continue;
+                if (extension != ".uptnl" && file is VfsEntry entry && entry.Vfs.Files.ContainsKey(path)) continue;
+                ties[file.Path] = sources;
+                break;
+            }
+        }
+        // Reject all aliases of a disputed package ID, including older paths.
+        var packages = all.OfType<FIoStoreEntry>().Where(file => file.IsPackageData)
+            .GroupBy(file => (Id: file.ChunkId.AsPackageId(), file.IsOptionalPackage));
+        foreach (var group in packages)
+        {
+            var highest = group.Max(ResourceIndex.Order);
+            var winners = group.Where(file => ResourceIndex.Order(file) == highest).ToArray();
+            if (winners.Length == 1 && !ties.ContainsKey(winners[0].Path)) continue;
+            var sources = ties.GetValueOrDefault(winners[0].Path) ?? winners.Select(Label).Order(StringComparer.Ordinal).ToArray();
+            foreach (var file in group)
+                ties[file.Path] = sources;
+        }
+        foreach (var (path, sources) in ties)
+        {
+            files.Remove(path);
+            if (!GameFile.UePackagePayloadExtensionsSet.Contains(Path.GetExtension(path).TrimStart('.')))
+                Conflicts.Add(new SourceConflict(path, sources));
+        }
+        var optional = files.Values.OfType<FIoStoreEntry>().Where(file => file.IsPackageData && file.IsOptionalPackage)
+            .GroupBy(file => file.ChunkId.AsPackageId())
+            .ToDictionary(group => group.Key, group => (GameFile)group.MaxBy(ResourceIndex.Order)!);
+        var main = files.Values.OfType<FIoStoreEntry>().Where(file => file.IsPackageData && !file.IsOptionalPackage)
+            .GroupBy(file => file.ChunkId.AsPackageId())
+            .ToDictionary(group => group.Key, group => (GameFile)group.MaxBy(ResourceIndex.Order)!);
+        Provider.Files.Clear();
+        Provider.Files.AddFiles(files, 0, main, optional);
     }
 
     private FArchive OpenStream(string path)

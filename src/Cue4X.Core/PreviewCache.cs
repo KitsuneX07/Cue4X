@@ -2,11 +2,11 @@ namespace Cue4X.Core;
 
 internal static class PreviewCache
 {
-    internal static string Store(string cache, string root, byte[] bytes, string extension)
+    internal static string Store(string cache, IReadOnlyList<string> roots, byte[] bytes, string extension)
     {
-        AssetExport.CheckDirectory(cache, root);
+        foreach (var root in roots) AssetExport.CheckDirectory(cache, root);
         Directory.CreateDirectory(cache);
-        AssetExport.CheckDirectory(cache, root);
+        foreach (var root in roots) AssetExport.CheckDirectory(cache, root);
         using var gate = new Mutex(false, "Cue4X.Preview." + Convert.ToHexString(
             System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(cache.ToUpperInvariant()))));
         try { gate.WaitOne(); }

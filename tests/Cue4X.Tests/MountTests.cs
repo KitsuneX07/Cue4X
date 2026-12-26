@@ -6,6 +6,132 @@ namespace Cue4X.Tests;
 public sealed class MountTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
+    public async Task MultiRootPatchAndCoverage()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var file = Path.Combine(directory.FullName, "multi.json");
+            var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+            var primary = directory.CreateSubdirectory("primary");
+            var extra = directory.CreateSubdirectory("extra");
+            var other = directory.CreateSubdirectory("other");
+            File.Copy(Path.Combine(fixtures, "Base.pak"), Path.Combine(primary.FullName, "Base.pak"));
+            File.Copy(Path.Combine(fixtures, "Base_1_P.pak"), Path.Combine(extra.FullName, "Base_1_P.pak"));
+            File.WriteAllText(file, """{"game":"GAME_UE4_27","roots":["primary","extra","other"]}""");
+            var config = directory.CreateSubdirectory("config").FullName;
+            var created = await Run(["profile", "create", "multi", "--from", file], config: config);
+            Assert.Equal(0, created.Exit);
+            Assert.Empty(created.Stderr);
+            Assert.Equal("multi", JsonLine(created.Stdout).GetProperty("name").GetString());
+            var saved = await Run(["profile", "check", "multi"], config: config);
+            Assert.Equal(0, saved.Exit);
+            Assert.Empty(saved.Stderr);
+            Assert.True(JsonLine(saved.Stdout).GetProperty("root").GetBoolean());
+            var illegal = await Run(["profile", "create", "bad", "--from", file], config: extra.FullName);
+            Assert.Equal(2, illegal.Exit);
+            Assert.Empty(illegal.Stdout);
+            Assert.Contains("roots", illegal.Stderr);
+            Assert.False(Directory.Exists(Path.Combine(extra.FullName, "profiles")));
+            using (var patched = GameMount.Open(LocalProfile.Read(file)))
+            {
+                var entry = new ResourceIndex(patched).Entries.Single(item => item.File.Name == "Shield.uasset");
+                Assert.Same(entry.File, patched.Provider.Files[entry.File.Path]);
+                Assert.Equal("Shield", patched.Provider.LoadPackage(entry.File).GetExport(1)!.Name);
+            }
+            File.Copy(Path.Combine(fixtures, "Base_1_P.pak"), Path.Combine(other.FullName, "Base_1_P.pak"));
+            foreach (var roots in new[] { """["primary","extra","other"]""", """["other","extra","primary"]""" })
+            {
+                File.WriteAllText(file, $$"""{"game":"GAME_UE4_27","roots":{{roots}}}""");
+                using var mount = GameMount.Open(LocalProfile.Read(file));
+                var view = new ResourceIndex(mount);
+                var conflict = Assert.Single(view.Conflicts);
+                Assert.Equal(2, conflict.Sources.Distinct().Count());
+                Assert.False(mount.Provider.Files.ContainsKey(conflict.Path));
+                Assert.NotEmpty(mount.Provider.Files[Assert.Single(view.Entries).File.Path].Read());
+            }
+            File.WriteAllText(file, """{"game":"GAME_UE4_27","roots":["primary","missing"]}""");
+            foreach (var args in new[] { new[] { "info" }, new[] { "info", "--no-daemon" } })
+            {
+                var partial = await Run(args, profile: file);
+                Assert.Equal(6, partial.Exit);
+                Assert.Contains("partial", partial.Stderr);
+                Assert.Equal("root2", JsonLine(partial.Stdout).GetProperty("coverage").GetProperty("unavailableRoots")[0].GetString());
+            }
+            foreach (var args in new[] { new[] { "search", "Shield" }, new[] { "search", "Shield", "--no-daemon" } })
+            {
+                var page = await Run(args, profile: file);
+                Assert.Equal(6, page.Exit);
+                Assert.Contains("partial", page.Stderr);
+                Assert.Single(JsonLine(page.Stdout).GetProperty("items").EnumerateArray());
+            }
+            File.WriteAllText(file, """{"game":"GAME_UE4_27","roots":["gone","missing"]}""");
+            var failed = await Run(["info", "--no-daemon"], profile: file);
+            Assert.Equal(5, failed.Exit);
+            Assert.Empty(failed.Stdout);
+            Assert.Contains("mount_failed", failed.Stderr);
+            foreach (var folder in new[] { extra, other })
+                foreach (var name in new[] { "global.utoc", "global.ucas" })
+                    File.Copy(Path.Combine(fixtures, "IoStore", name), Path.Combine(folder.FullName, name));
+            foreach (var roots in new[] { """["primary","extra","other"]""", """["other","extra","primary"]""" })
+            {
+                File.WriteAllText(file, $$"""{"game":"GAME_UE5_8","roots":{{roots}}}""");
+                using var mount = GameMount.Open(LocalProfile.Read(file));
+                Assert.True(mount.Info.GlobalConflict);
+                Assert.Equal(2, mount.Info.GlobalSources.Length);
+                Assert.True(mount.Info.Partial);
+                Assert.Null(mount.Provider.GlobalData);
+                Assert.NotEmpty(Assert.Single(new ResourceIndex(mount).Entries).File.Read());
+            }
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public void OrderedRootsShareOneView()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var file = Path.Combine(directory.FullName, "multi.json");
+            LocalProfile Parse(string roots) => LocalProfile.Parse(file,
+                $$"""{"game":"GAME_UE4_27","roots":{{roots}}}""");
+            Assert.Throws<InvalidSetting>(() => Parse("[]"));
+            Assert.Throws<InvalidSetting>(() => Parse("[null]"));
+            Assert.Throws<InvalidSetting>(() => Parse("""["a"],"root":"b" """));
+            var left = directory.CreateSubdirectory("a/Game");
+            var right = directory.CreateSubdirectory("b/Game");
+            File.WriteAllText(Path.Combine(left.FullName, "One.uasset"), "one");
+            File.WriteAllText(Path.Combine(right.FullName, "Two.uasset"), "two");
+            var profile = Parse("""["a/Game","b/Game"]""");
+            Assert.Throws<SelectionError>(() => profile.CheckDestination(Path.Combine(right.FullName, "out")));
+            using var mount = GameMount.Open(profile);
+            var index = new ResourceIndex(mount);
+            Assert.Equal(2, index.Entries.Count);
+            Assert.Empty(index.Conflicts);
+            using var reverse = GameMount.Open(Parse("""["b/Game","a/Game"]"""));
+            Assert.NotEqual(mount.Info.Version, reverse.Info.Version);
+            using var nested = GameMount.Open(Parse("""["a","a/Game","a"]"""));
+            Assert.Equal(1, nested.Info.LooseFiles);
+            using var partial = GameMount.Open(Parse("""["absent","b/Game"]"""));
+            Assert.True(partial.Info.Partial);
+            Assert.Equal(["root1"], partial.Info.UnavailableRoots);
+            File.WriteAllText(Path.Combine(right.FullName, "One.uexp"), "right");
+            File.WriteAllText(Path.Combine(left.FullName, "One.uexp"), "left");
+            foreach (var settings in new[] { profile, Parse("""["b/Game","a/Game"]""") })
+            {
+                using var conflict = GameMount.Open(settings);
+                var view = new ResourceIndex(conflict);
+                Assert.Equal("Game/One.uasset", Assert.Single(view.Conflicts).Path);
+                Assert.Equal("Game/Two.uasset", Assert.Single(view.Entries).Id.Path);
+                Assert.False(conflict.Provider.Files.ContainsKey("Game/One.uasset"));
+                Assert.Equal("two"u8.ToArray(), conflict.Provider.Files["Game/Two.uasset"].Read());
+            }
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
     public void MappingProbeBoundsAndMissingTypes()
     {
         var directory = Directory.CreateTempSubdirectory();
@@ -27,6 +153,11 @@ public sealed class MountTests(CliHost host) : CliTestBase(host)
 
             File.Copy(Path.Combine(fixtures, "Base.pak"), Path.Combine(data.FullName, "Base.pak"));
             var tagged = Read();
+            directory.CreateSubdirectory("extra");
+            var several = LocalProfile.Parse(Path.Combine(directory.FullName, "several.json"),
+                """{"game":"GAME_UE4_27","roots":["data","extra"],"mappings":"Probe.usmap"}""");
+            using (var isolated = GameMount.Open(several))
+                Assert.Equal(tagged.Status, MappingProbe.Run(several, isolated.Info, default).MappingProbe!.Status);
             Assert.Equal("sampled", tagged.Status);
             Assert.Equal(0, tagged.Succeeded);
             Assert.Contains(tagged.Samples, sample => sample.Reason == "tagged");

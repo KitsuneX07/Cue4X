@@ -33,7 +33,7 @@ public sealed record MappingProbe(string Status, int Scanned, bool Truncated, Ma
         {
             using var real = Isolated();
             using var control = Isolated();
-            if (real.Info != info || control.Info != info)
+            if (real.Info.Version != info.Version || control.Info.Version != info.Version)
                 return info with { MappingProbe = new("sourceChanged", 0, false, []) };
 
             // A null provider rejects the package before the property reader runs.

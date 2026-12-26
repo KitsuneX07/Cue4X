@@ -48,7 +48,7 @@ public static class TexturePreview
             {
                 var info = Image.Identify(png);
                 items.Add(new(1, ids[i], info.Width, info.Height));
-                return new(false, items.ToArray(), PreviewCache.Store(cache, profile.Root, png, ".png"), info.Width, info.Height, png.LongLength);
+                return new(false, items.ToArray(), PreviewCache.Store(cache, profile.Roots, png, ".png"), info.Width, info.Height, png.LongLength);
             }
             using var image = Image.Load<Rgba32>(png);
             items.Add(new(i + 1, ids[i], image.Width, image.Height));
@@ -67,7 +67,7 @@ public static class TexturePreview
             using var stream = new MemoryStream();
             image.SaveAsPng(stream);
             var bytes = stream.ToArray();
-            var path = PreviewCache.Store(cache, profile.Root, bytes, ".png");
+            var path = PreviewCache.Store(cache, profile.Roots, bytes, ".png");
             return new(items.Any(item => item.Code != null), items.ToArray(), path, image.Width, image.Height, bytes.LongLength);
         }
     }

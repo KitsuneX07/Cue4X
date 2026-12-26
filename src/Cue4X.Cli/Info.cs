@@ -11,9 +11,9 @@ internal static class Info
         var profile = new Option<string>("--profile")
         {
             HelpName = "name-or-file",
-            Description = "Saved name or local .json file. Defaults to CUE4X_PROFILE."
+            Description = "Saved name or local .json file with root or roots. Defaults to CUE4X_PROFILE."
         };
-        var command = new CliCommand("info", "Report sources under the profile root and mapping availability. Whole-game coverage is unknown.",
+        var command = new CliCommand("info", "Report sources under all profile directories and mapping availability. Whole-game coverage is unknown.",
             "cue4x info --profile ./demo.json", new
             {
                 version = "string", mounted = "integer", unavailable = "integer", looseFiles = "integer",
@@ -23,7 +23,7 @@ internal static class Info
                     scope = "effective-packages", buildCompatibility = "unknown", status = "notLoaded|sampled|sourceChanged|probeFailed",
                     limit = "integer", scanned = "integer", truncated = "boolean", attempted = "integer", succeeded = "integer",
                     samples = new[] { new { id = "string", reason = "string", properties = "integer" } }
-                }, coverage = new { sourceScope = "profile-root", gameCoverage = "unknown", mounted = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer" }
+                }, coverage = new { sourceScope = "profile-root", unavailableRoots = "string[]", globalConflict = "boolean", globalSources = "string[]", gameCoverage = "unknown", mounted = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer" }
             })
         {
             Cost = "Scan local files and mount archive indexes offline. Only --probe-mappings adds mappingProbe and up to two extra mounts.",
@@ -72,7 +72,7 @@ internal static class Info
         var summary = new
         {
             result.Version, result.Mounted, result.Unavailable, result.LooseFiles, result.Mappings, result.Partial,
-            coverage = new { sourceScope = "profile-root", gameCoverage = "unknown", result.Mounted, result.LooseFiles, scanned = result.Mounted + result.LooseFiles, skipped = result.Unavailable }
+            coverage = new { sourceScope = "profile-root", result.UnavailableRoots, result.GlobalConflict, result.GlobalSources, gameCoverage = "unknown", result.Mounted, result.LooseFiles, scanned = result.Mounted + result.LooseFiles, skipped = result.Unavailable }
         };
         if (result.MappingProbe == null)
             Output.Json(summary);
@@ -83,7 +83,7 @@ internal static class Info
             Output.Json(output);
         }
         return result.Partial
-            ? Output.Error(Exit.Partial, "partial", "Some archives are unavailable.",
+            ? Output.Error(Exit.Partial, "partial", result.GlobalConflict ? "Conflicting global metadata prevents IoStore package decoding. Narrow the profile roots." : "Some sources are unavailable.",
                 "Verify archive access, companion data and authorized keys.")
             : 0;
     }

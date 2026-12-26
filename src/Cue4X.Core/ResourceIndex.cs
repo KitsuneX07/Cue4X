@@ -16,15 +16,18 @@ public sealed class ResourceIndex
     public IReadOnlyList<ResourceEntry> Entries { get; }
     public IReadOnlyList<SourceConflict> Conflicts { get; }
 
-    public ResourceIndex(GameMount mount) : this(mount.Info.Version, mount.Provider) { }
+    public ResourceIndex(GameMount mount) : this(mount.Info.Version, mount.Provider, mount.Conflicts) { }
 
-    public ResourceIndex(string version, IFileProvider provider)
+    public ResourceIndex(string version, IFileProvider provider) : this(version, provider, []) { }
+
+    private ResourceIndex(string version, IFileProvider provider, IEnumerable<SourceConflict> rejected)
     {
         if (!ResourceId.ValidVersion(version))
             throw new SelectionError("invalid_argument");
         Version = version;
         entries = new(provider.PathComparer);
         conflicts = new(provider.PathComparer);
+        foreach (var conflict in rejected) conflicts.Add(conflict.Path, conflict);
         var visible = provider.Files.Values.Where(file => !file.IsUePackagePayload);
         foreach (var group in visible.GroupBy(file => file.Path, provider.PathComparer))
         {

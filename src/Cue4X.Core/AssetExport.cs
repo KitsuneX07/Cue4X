@@ -134,9 +134,10 @@ public static class AssetExport
         if (ids.Length is < 1 or > 20 || !Path.IsPathFullyQualified(directory) ||
             LocalProfile.Resolve(directory, Environment.CurrentDirectory, "output") != directory)
             throw new SelectionError("invalid_argument");
-        CheckDirectory(directory, profile.Root);
-        for (var source = new DirectoryInfo(profile.Root); source != null; source = source.Parent)
-            if (Linked(source.FullName) || source.Name.Contains('~')) throw new SelectionError("invalid_argument");
+        profile.CheckDestination(directory);
+        foreach (var root in profile.Roots)
+            for (var source = new DirectoryInfo(root); source != null; source = source.Parent)
+                if (Linked(source.FullName) || source.Name.Contains('~')) throw new SelectionError("invalid_argument");
         var paths = destinations ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (format is "material" or "material-png")
             return new MaterialExport(mount, index, profile, directory, overwrite, paths, token, format == "material-png")
@@ -287,7 +288,7 @@ public static class AssetExport
             try
             {
                 Directory.CreateDirectory(directory);
-                CheckDirectory(directory, profile.Root);
+                profile.CheckDestination(directory);
                 if (Linked(plan.Path)) return new Artifact(plan.Id, false, Code: "io_error");
                 Publish(directory, plan.Path, bytes, overwrite, token);
                 return new Artifact(plan.Id, true, plan.Path, bytes.LongLength);

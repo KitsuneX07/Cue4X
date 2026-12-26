@@ -19,7 +19,7 @@ internal static class Preview
                 var resources = index();
                 if (Ids.Length == 1 && Size == null && !ResourceId.Parse(Ids[0]).IsImageFile)
                 {
-                    var clip = AudioPreview.Create(mount, resources, Ids[0], DurationMs ?? 5000, cache, profile.Root, AudioFormat);
+                    var clip = AudioPreview.Create(mount, resources, Ids[0], DurationMs ?? 5000, cache, profile.Roots, AudioFormat);
                     if (clip != null) return new(Audio: clip);
                 }
                 if (DurationMs != null || AudioFormat != null) return new(Error: "unsupported");

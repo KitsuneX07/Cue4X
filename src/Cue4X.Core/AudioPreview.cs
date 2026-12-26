@@ -7,7 +7,7 @@ public sealed record AudioClip(string Id, string Path, int Bytes, int SampleRate
 
 public static class AudioPreview
 {
-    public static AudioClip? Create(GameMount mount, ResourceIndex index, string id, int durationMs, string cache, string root, string? audioFormat = null)
+    public static AudioClip? Create(GameMount mount, ResourceIndex index, string id, int durationMs, string cache, IReadOnlyList<string> roots, string? audioFormat = null)
     {
         if (mount.Info.Partial) throw new SelectionError("mount_failed");
         var bytes = TryDecode(mount, index.Resolve(id), durationMs, audioFormat);
@@ -15,7 +15,7 @@ public static class AudioPreview
         var rate = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(24));
         var channels = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(22));
         var frames = (bytes.Length - 44) / (channels * 2);
-        var path = PreviewCache.Store(cache, root, bytes, ".wav");
+        var path = PreviewCache.Store(cache, roots, bytes, ".wav");
         return new(id, path, bytes.Length, rate, channels, frames, frames * 1000d / rate);
     }
 

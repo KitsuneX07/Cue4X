@@ -188,7 +188,7 @@ internal sealed class MaterialExport(GameMount mount, ResourceIndex index, Local
             Directory.CreateDirectory(directory);
             void Check(string destination)
             {
-                AssetExport.CheckDirectory(directory, profile.Root);
+                profile.CheckDestination(directory);
                 if (AssetExport.Linked(destination) || Directory.Exists(destination)) throw new IOException();
                 if (!overwrite && File.Exists(destination)) throw new SelectionError("output_exists");
             }

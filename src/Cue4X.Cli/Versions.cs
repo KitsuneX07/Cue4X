@@ -23,7 +23,8 @@ internal static class Versions
         {
             if (!Path.IsPathFullyQualified(File) || Limit is < 1 or > 100)
                 throw new SelectionError("invalid_argument");
-            if (Save) Inventory.CheckOutput(File, profile.Root);
+            if (Save)
+                foreach (var root in profile.Roots) Inventory.CheckOutput(File, root);
             var before = Save ? null : Inventory.Load(File);
             // Open fresh handles even for same-size replacements with preserved timestamps.
             session.Dispose();
