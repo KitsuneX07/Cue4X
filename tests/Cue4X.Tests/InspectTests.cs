@@ -51,6 +51,8 @@ public sealed class InspectTests(CliHost host) : CliTestBase(host)
             var matches = await Check(0, null, [..scan, "--limit", "1"]);
             var continuation = matches.GetProperty("next").GetString()!;
             await Check(2, "invalid_cursor", [..scan, "--cursor", continuation, "--value", "41"]);
+            foreach (var unmatched in new[] { "\"41\"", "true" })
+                Assert.Empty((await Check(0, null, [..scan, "--value", unmatched])).GetProperty("items").EnumerateArray());
             var selected = await Check(0, null, [..scan, "--value", "41"]);
             var hit = Assert.Single(selected.GetProperty("items").EnumerateArray());
             Assert.Equal("/1", hit.GetProperty("at").GetString());

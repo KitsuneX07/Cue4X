@@ -18,7 +18,11 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
         if (kind != "package" || directory.Length + query.Length == 0 || Type == "" ||
             Group is not (null or "type")) return false;
         if (Mode == "exports") return Property == null && Value == null;
-        if (Mode != "properties" || string.IsNullOrEmpty(Property) || Group != null) return false;
+        return Mode == "properties" && !string.IsNullOrEmpty(Property) && Group == null;
+    }
+
+    public bool ValidValue()
+    {
         if (Value == null) return true;
         try
         {
