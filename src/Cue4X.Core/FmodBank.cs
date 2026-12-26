@@ -24,6 +24,7 @@ internal sealed class FmodBank : MediaBank
 
     internal FmodBank(byte[] bytes) : base(bytes) => Samples(0, bytes.Length);
 
+    private readonly Dictionary<int, (uint Setup, int Samples)> vorbisHeaders = new();
     private readonly Dictionary<int, int> dspHeaders = new();
     // Fmod5Sharp shares CurrentSample while reading coefficient chunks.
     private static readonly object LoaderLock = new();
@@ -45,6 +46,9 @@ internal sealed class FmodBank : MediaBank
             BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(4), result.Length - 8);
             return result;
         }
+
+        if (vorbisHeaders.TryGetValue(entry.Offset, out var vorbis))
+            return RebuildVorbis(entry, vorbis.Setup, vorbis.Samples);
 
         var gc = dspHeaders.TryGetValue(entry.Offset, out var header);
         // Give the plaintext loader one validated sample without names or padding.
@@ -141,7 +145,7 @@ internal sealed class FmodBank : MediaBank
         Require(length >= 60);
         var codec = (FmodAudioType)Word(start + 24);
         if (Word(start + 4) != 1 || codec is not (FmodAudioType.PCM8 or FmodAudioType.PCM16 or FmodAudioType.PCM32 or
-            FmodAudioType.GCADPCM or FmodAudioType.IMAADPCM or FmodAudioType.FADPCM)) throw new SelectionError("unsupported");
+            FmodAudioType.GCADPCM or FmodAudioType.IMAADPCM or FmodAudioType.FADPCM or FmodAudioType.VORBIS)) throw new SelectionError("unsupported");
         var count = Word(start + 8);
         var headers = Word(start + 12);
         var names = Word(start + 16);
@@ -149,11 +153,13 @@ internal sealed class FmodBank : MediaBank
         Require(60L + headers + names + size == length && headers >= count * 8L);
         var gc = codec == FmodAudioType.GCADPCM;
         var stride = gc ? 58 : 8;
-        if (headers != count * (long)stride) throw new SelectionError("unsupported");
+        var vorbis = codec == FmodAudioType.VORBIS;
+        if (!vorbis && headers != count * (long)stride) throw new SelectionError("unsupported");
         var nameTable = start + 60 + (int)headers;
         Require(names == 0 || names >= count * 4L && data[nameTable + (int)names - 1] == 0);
         var payload = start + length - (int)size;
         var previousEnd = payload;
+        var header = start + 60;
         for (var i = 0; i < count; i++)
         {
             if (names != 0)
@@ -161,16 +167,37 @@ internal sealed class FmodBank : MediaBank
                 var name = Word(nameTable + i * 4);
                 Require(name >= count * 4L && name < names);
             }
-            var header = start + 60 + i * stride;
+            Require(header <= nameTable - 8);
             var bits = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(header));
             var rate = (int)(bits >> 1 & 15);
             var channels = 1 + (int)(bits >> 5 & 3);
-            if (((bits & 1) != 0) != gc || rate >= Rates.Length || channels > 2) throw new SelectionError("unsupported");
+            if (((bits & 1) != 0) != (gc || vorbis) || rate >= Rates.Length || channels > 2) throw new SelectionError("unsupported");
             var offset = payload + (long)(bits >> 7 & 0x7ffffff) * 32;
             var samples = (long)(bits >> 34);
             var source = "fsb/" + codec.ToString().ToLowerInvariant();
             var bytes = samples * channels;
-            if (gc)
+            if (vorbis)
+            {
+                Require(header <= nameTable - 16 && samples > 0 && offset >= previousEnd && offset < start + length);
+                var chunk = Word(header + 8);
+                var lengthBytes = (int)(chunk >> 1 & 0xffffff);
+                if (chunk >> 25 != 11 || (chunk & 1) != 0) throw new SelectionError("unsupported");
+                Require(lengthBytes >= 4 && lengthBytes <= nameTable - header - 12);
+                var setup = Word(header + 12);
+                header += 12 + lengthBytes;
+                var end = start + length;
+                if (i + 1 < count)
+                {
+                    Require(header <= nameTable - 8);
+                    var next = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(header));
+                    var limit = payload + (long)(next >> 7 & 0x7ffffff) * 32;
+                    Require(limit > offset && limit < end);
+                    end = (int)limit;
+                }
+                bytes = VorbisBytes((int)offset, end);
+                vorbisHeaders.Add((int)offset, (setup, (int)samples));
+            }
+            else if (gc)
             {
                 // One terminal DSPCOEFF chunk with 16 big-endian coefficients and 14 state bytes.
                 if (channels != 1 || Word(header + 8) != (7u << 25 | 46u << 1) ||
@@ -200,8 +227,70 @@ internal sealed class FmodBank : MediaBank
                     for (var channel = 0; channel < channels; channel++)
                         Require(data[frame + channel * 4 + 2] <= 88);
             }
+            if (!vorbis) header += stride;
             previousEnd = (int)(offset + bytes);
             Add(new(source, Entries.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), (int)offset, (int)bytes, Rate: Rates[rate], Channels: channels));
         }
+        Require(header == nameTable);
+    }
+
+    private int VorbisBytes(int start, int end)
+    {
+        var at = start;
+        var packets = 0;
+        while (true)
+        {
+            Require(end - at >= 2);
+            var length = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(at));
+            at += 2;
+            if (length is 0 or ushort.MaxValue) break;
+            Require(length <= end - at && (data[at] & 1) == 0);
+            at += length;
+            if (++packets > 100000) throw new SelectionError("unsupported");
+        }
+        Require(packets >= 2 && end - at < 32 && !data.AsSpan(at, end - at).ContainsAnyExcept((byte)0));
+        return at - start;
+    }
+
+    private byte[] RebuildVorbis(Entry entry, uint setup, int samples)
+    {
+        // Normalize to one VORBISDATA CRC, excluding seek data and alignment.
+        using var stream = new MemoryStream(76 + entry.Bytes);
+        using var writer = new BinaryWriter(stream);
+        writer.Write("FSB5"u8);
+        writer.Write(1);
+        writer.Write(1);
+        writer.Write(16);
+        writer.Write(0);
+        writer.Write(entry.Bytes);
+        writer.Write((int)FmodAudioType.VORBIS);
+        writer.Write(new byte[32]);
+        writer.Write((ulong)samples << 34 | (uint)(entry.Channels!.Value - 1) << 5 |
+            (uint)Array.IndexOf(Rates, entry.Rate!.Value) << 1 | 1u);
+        writer.Write(11u << 25 | 4u << 1);
+        writer.Write(setup);
+        writer.Write(data, entry.Offset, entry.Bytes);
+        stream.Position = 0;
+        byte[] ogg;
+        lock (LoaderLock)
+        {
+            var sample = FsbLoader.LoadFsbFromStream(stream).Samples.Single();
+            ogg = FmodVorbisRebuilder.RebuildOggFile(sample);
+        }
+
+        // The rebuilder stops when it reaches the declared frame count, even
+        // before the final packet. Require a complete stream at that granule.
+        var page = 0;
+        var next = 0;
+        while (next < ogg.Length)
+        {
+            page = next;
+            next += 27 + ogg[page + 26];
+            foreach (var segment in ogg.AsSpan(page + 27, ogg[page + 26]))
+                next += segment;
+        }
+        Require(next == ogg.Length && (ogg[page + 5] & 4) != 0 &&
+            BinaryPrimitives.ReadInt64LittleEndian(ogg.AsSpan(page + 6)) == samples);
+        return ogg;
     }
 }

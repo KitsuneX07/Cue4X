@@ -18,6 +18,7 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
         Assert.Contains("fsb/pcm32", exportSchema);
         Assert.Contains("fsb/gcadpcm", exportSchema);
         Assert.Contains("fsb/pcm16", exportSchema);
+        Assert.Contains("fsb/vorbis", exportSchema);
         Assert.Contains("fsb/fadpcm", exportSchema);
         Assert.Contains("awb/adx", exportSchema);
         var exportHelp = await Success("help", "export");
@@ -155,6 +156,74 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
         Assert.Throws<SelectionError>(() => new FmodBank(bytes[..20]));
     }
 
+    // Three short-mode packets with absent floors synthesize silence.
+    private static byte[] Silence() => [
+        .. "FSB5"u8, 1,0,0,0, 1,0,0,0, 16,0,0,0, 0,0,0,0, 11,0,0,0, 15,0,0,0,
+        .. new byte[32], 19,0,0,0,0,4,0,0, 8,0,0,22, 182,163,11,7,
+        1,0,0, 1,0,0, 1,0,0, 0,0
+    ];
+
+    [Fact]
+    public void VorbisSilence()
+    {
+        var bank = new FmodBank(Silence());
+        var ogg = bank.Read(Assert.Single(bank.Entries));
+        var packets = new List<byte[]>();
+        var packet = new List<byte>();
+        for (var page = 0; page < ogg.Length;)
+        {
+            Assert.Equal("OggS"u8.ToArray(), ogg[page..(page + 4)]);
+            var body = page + 27 + ogg[page + 26];
+            foreach (var length in ogg.AsSpan(page + 27, ogg[page + 26]))
+            {
+                packet.AddRange(ogg[body..(body + length)]);
+                body += length;
+                if (length == 255) continue;
+                packets.Add(packet.ToArray());
+                packet.Clear();
+            }
+            Assert.Equal(body == ogg.Length, (ogg[page + 5] & 4) != 0);
+            page = body;
+        }
+        Assert.Empty(packet);
+        Assert.Equal(6, packets.Count);
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(1 + 2 * i, packets[i][0]);
+            Assert.Equal("vorbis"u8.ToArray(), packets[i][1..7]);
+            Assert.Equal(new byte[] { 0 }, packets[i + 3]);
+        }
+
+        using var reader = new NVorbis.VorbisReader(new MemoryStream(ogg), true);
+        Assert.Equal(48000, reader.SampleRate);
+        Assert.Equal(1, reader.Channels);
+        var pcm = new float[512];
+        Assert.Equal(256, reader.ReadSamples(pcm, 0, pcm.Length));
+        Assert.All(pcm, value => Assert.Equal(0f, value));
+    }
+
+    [Fact]
+    public void VorbisBoundaries()
+    {
+        var one = Silence();
+        byte[] pair = [.. one[..76], .. one[60..76], .. one[76..], .. new byte[21], .. one[76..]];
+        pair[8] = 2;
+        pair[12] = 32;
+        pair[20] = 43;
+        pair[76] |= 128;
+        var bank = new FmodBank(pair);
+        Assert.Equal(124, bank.Entries[1].Offset);
+        Assert.Equal(11, bank.Entries[0].Bytes);
+        foreach (var at in new[] { 68, 92, 94, 101, 123 })
+        {
+            var invalid = pair.ToArray();
+            invalid[at] = 127;
+            Assert.Throws<SelectionError>(() => new FmodBank(invalid));
+        }
+        pair[92] = 32; // The packet would consume the next track's length.
+        Assert.Throws<SelectionError>(() => new FmodBank(pair));
+    }
+
     private static byte[] Dsp() => [
         .. "FSB5"u8, 1,0,0,0, 1,0,0,0, 58,0,0,0, 0,0,0,0, 8,0,0,0, 6,0,0,0,
         .. new byte[32], 19,0,0,0,56,0,0,0, 92,0,0,14,
@@ -248,6 +317,18 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             ];
             void Save(string name, byte[] content) => File.WriteAllBytes(Path.Combine(root.FullName, name), content);
             Save("Pulse.fsb", solo);
+            Save("Silence.fsb", Silence());
+            var unknownSetup = Silence();
+            unknownSetup[72] ^= 1;
+            Save("Unknown.fsb", unknownSetup);
+            var brokenPacket = Silence();
+            brokenPacket[82] = 4;
+            Save("Broken.fsb", brokenPacket);
+            byte[] quiet = [
+                .. "RIFF"u8, 120,0,0,0, .. "FEV SNDH"u8, 12,0,0,0, 2,0,8,0,
+                40,0,0,0, 87,0,0,0, .. "SND "u8, 87,0,0,0, .. Silence(), 0
+            ];
+            Save("Quiet.bank", quiet);
             var wide = solo.ToArray();
             wide[24] = 4;
             wide[60] = 50; // Stereo, one frame, signed min and max.
@@ -400,6 +481,22 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
                 var actual = new byte[expected.Length];
                 wave.ReadExactly(actual);
                 Assert.Equal(expected, actual);
+            }
+            var silence = Track("Silence.fsb");
+            rows = await Check(0, null, "inspect", silence);
+            Assert.Equal("fsb/vorbis", rows[0].GetProperty("type").GetString());
+            Assert.Equal(11, rows[0].GetProperty("value").GetProperty("bytes").GetInt32());
+            await Check(5, "decode_failed", ["export", Track("Broken.fsb"), .. options]);
+            await Check(5, "decode_failed", ["export", Track("Unknown.fsb"), .. options]);
+            var oggStreams = await Check(0, null, "export", silence, Track("Quiet.bank"), "--format", "media", "--output", "ogg");
+            for (var i = 0; i < 2; i++)
+            {
+                var artifact = oggStreams[i].GetProperty("artifacts")[0];
+                Assert.Equal("fsb/vorbis", artifact.GetProperty("source").GetString());
+                Assert.Equal(76 + 40 * i, artifact.GetProperty("offset").GetInt32());
+                var path = artifact.GetProperty("path").GetString()!;
+                Assert.EndsWith(".0.ogg", path);
+                Assert.Equal(new FileInfo(path).Length, artifact.GetProperty("bytes").GetInt64());
             }
             var single = Track("Pulse.fsb");
             var duo = Track("Pair.bank");
