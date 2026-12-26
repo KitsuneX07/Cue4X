@@ -91,6 +91,27 @@ public sealed class TextScanTests(CliHost host) : CliTestBase(host)
             Assert.Equal("Bye", value.GetProperty("context").GetString());
             Assert.Equal(key.GetProperty("id").GetString(), value.GetProperty("id").GetString());
             Assert.Equal(key.GetProperty("index").GetInt32(), value.GetProperty("index").GetInt32());
+            foreach (var hit in new[] { key, value })
+            {
+                var entry = await Check(0, "inspect", hit.GetProperty("id").GetString()!, "--entry", hit.GetProperty("index").ToString());
+                var pair = entry.GetProperty("items");
+                Assert.Equal("Farewell", pair[0].GetProperty("value").GetString());
+                Assert.Equal("Bye", pair[1].GetProperty("value").GetString());
+            }
+            var labels = key.GetProperty("id").GetString()!;
+            var index = key.GetProperty("index").ToString();
+            var entryFirst = await Check(0, "inspect", labels, "--entry", index, "--limit", "1", "--no-daemon");
+            var entryCursor = entryFirst.GetProperty("next").GetString()!;
+            var entrySecond = await Check(0, "inspect", labels, "--entry", index, "--cursor", entryCursor, "--limit", "1");
+            Assert.Equal("/1", Assert.Single(entrySecond.GetProperty("items").EnumerateArray()).GetProperty("at").GetString());
+            var slice = await Check(0, "inspect", labels, "--entry", "0", "--at", "/1", "--offset", "4999");
+            Assert.Equal("A", slice.GetProperty("selected").GetProperty("value").GetString());
+
+            await Failure(2, "invalid_argument", "inspect", labels, "--entry", "-1");
+            await Failure(2, "invalid_argument", "inspect", labels, "--entry", index, "--at", "/3", "--offset", "-1");
+            await Failure(2, "invalid_cursor", "inspect", labels, "--entry", "0", "--limit", "1", "--cursor", entryCursor);
+            await Failure(3, "not_found", "inspect", "--profile", profile, labels, "--entry", "999");
+            await Failure(3, "not_found", "inspect", "--profile", profile, labels, "--entry", index, "--at", "/2");
             var empty = await Check(0, ["search", "Labels", ..scan, "--under", "Fixture/Content", "--type", "Texture2D", "--no-daemon"]);
             Assert.False(empty.GetProperty("partial").GetBoolean());
             Assert.Equal(4, empty.GetProperty("scan").GetProperty("packages").GetInt32());
@@ -99,6 +120,8 @@ public sealed class TextScanTests(CliHost host) : CliTestBase(host)
             var row = Assert.Single((await Check(6, ["search", "Second", ..scan])).GetProperty("items").EnumerateArray());
             Assert.Equal("dataTable.name", row.GetProperty("source").GetString());
             Assert.Equal(1, row.GetProperty("index").GetInt32());
+            var rowPage = await Check(0, "inspect", row.GetProperty("id").GetString()!, "--entry", row.GetProperty("index").ToString());
+            Assert.Equal("Second", rowPage.GetProperty("rowName").GetString());
             var longValue = await Check(6, ["search", new string('A', 150), ..scan]);
             Assert.True(Assert.Single(longValue.GetProperty("items").EnumerateArray()).GetProperty("context").GetString()!.Length <= 98);
             var first = await Check(6, ["search", "e", ..scan, "--limit", "1"]);

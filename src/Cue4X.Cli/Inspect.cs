@@ -14,6 +14,7 @@ internal static class Inspect
     {
         var target = new Argument<string>("id") { Description = "Standalone file ID or package ID from search or object ID from a package page." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
+        var entry = new Option<int?>("--entry") { Description = "Copy index from a text hit on a table object. StringTable /0 key, /1 value. DataTable returns rowName and accepts row-relative --at." };
         var at = new Option<string>("--at") { Description = "Object or file child ordinals, e.g. /1/0. Copy at from a row." };
         var fields = new Option<string>("--fields") { Description = $"Comma-separated {string.Join(',', PackageFields)} for package rows or {string.Join(',', ItemFields)} for object/file rows. Retains id or at." };
         var offset = new Option<int?>("--offset") { Description = "Selected string start in Unicode scalars (default 0)." };
@@ -25,7 +26,7 @@ internal static class Inspect
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
-                constraints = new { package = "Excludes --at, --offset and --length", selector = "--at uses 1-256 slash-prefixed zero-based ordinals", projection = "--fields retains id on package rows or at on other rows. Missing name is omitted. Projected type may be null." },
+                constraints = new { entry = "Optional zero-based object table index. DataTable children include rowName (256 scalar preview) at the response root. Keep --entry for paging and selection.", package = "Excludes --at, --offset and --length", selector = "--at uses 1-256 slash-prefixed zero-based ordinals", projection = "--fields retains id on package rows or at on other rows. Missing name is omitted. Projected type may be null." },
                 required = new[] { "partial", "coverage" },
                 modes = new
                 {
@@ -66,6 +67,7 @@ internal static class Inspect
         command.Add(crossBank);
         command.Add(target);
         command.Add(profile);
+        command.Add(entry);
         command.Add(at);
         command.Add(fields);
         command.Add(offset);
@@ -75,6 +77,7 @@ internal static class Inspect
         command.SetAction((p, cancellation) => Task.FromResult(Profiles.Execute(() =>
         {
             var selection = p.GetValue(profile) ?? Environment.GetEnvironmentVariable("CUE4X_PROFILE");
+            var ordinal = p.GetValue(entry);
             var selector = p.GetValue(at);
             var start = p.GetValue(offset);
             var count = p.GetValue(length);
@@ -88,7 +91,7 @@ internal static class Inspect
                     throw new SelectionError("invalid_argument");
                 var package = id.IsPackage && id.Slot == null;
                 var slicing = start.HasValue || count.HasValue;
-                if (package && (selector != null || slicing) || start < 0 || count is < 1 or > 4096 ||
+                if (ordinal < 0 || ordinal != null && id.Slot == null || package && (selector != null || slicing) || start < 0 || count is < 1 or > 4096 ||
                     slicing && (id.IsPackage && selector == null || token != null || p.GetResult(limit) is { Implicit: false }))
                     throw new SelectionError("invalid_argument");
 
@@ -98,10 +101,10 @@ internal static class Inspect
                     if (selector.Length > 2816 || !selector.StartsWith('/')) throw new SelectionError("invalid_argument");
                     foreach (var segment in selector[1..].Split('/'))
                     {
-                        if (!int.TryParse(segment, out var ordinal) || ordinal < 0 || ordinal.ToString() != segment)
+                        if (!int.TryParse(segment, out var child) || child < 0 || child.ToString() != segment)
                             throw new SelectionError("invalid_argument");
                         if (path.Count >= 256) throw new SelectionError("invalid_argument");
-                        path.Add(ordinal);
+                        path.Add(child);
                     }
                 }
                 var allowed = package ? PackageFields : ItemFields;
@@ -111,6 +114,7 @@ internal static class Inspect
                         return Output.Error(Exit.InvalidRequest, "invalid_field", "Unknown inspect field.", string.Join(",", allowed), field);
 
                 var key = JsonSerializer.Serialize(new { target = id.ToString(), selector, projection });
+                if (ordinal != null) key += $"--entry={ordinal}";
                 if (scan) key += "--cross-bank";
                 if (token != null && !ResourceId.ValidVersion(token.Split('.')[0])) return Paging.InvalidCursor();
                 var paging = new Paging("inspect", id.Version, key);
@@ -118,7 +122,7 @@ internal static class Inspect
                 if (string.IsNullOrWhiteSpace(selection))
                     return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile or set CUE4X_PROFILE.");
                 var settings = Profiles.Read(selection);
-                var query = new Query(id.ToString(), path.ToArray(), position, size, projection, start, count, CrossBank: scan);
+                var query = new Query(id.ToString(), path.ToArray(), position, size, projection, start, count, CrossBank: scan, Entry: ordinal);
                 var (info, _, result, _, _) = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, query);
                 if (new Paging("inspect", info.Version, key).Validate(size, token, out _) is int invalid) return invalid;
                 if (result!.Error == "invalid_cursor") return Paging.InvalidCursor();
@@ -133,6 +137,8 @@ internal static class Inspect
                 var coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable };
                 if (result.Selected != null)
                     Output.Json(new { selected = result.Selected, partial = info.Partial, coverage });
+                else if (result.RowName != null)
+                    Output.Json(new { items = result.Items, result.RowName, next = paging.Next(result.More, position + size), partial = info.Partial, coverage });
                 else if (result.AudioFormats != null)
                     Output.Json(new { items = result.Items, result.AudioFormats, next = paging.Next(result.More, position + size), partial = info.Partial, coverage });
                 else
@@ -161,9 +167,9 @@ internal static class Inspect
     }
 
     internal sealed record Page(Dictionary<string, object?>[]? Items = null, bool More = false,
-        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null);
+        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null);
 
-    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false)
+    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null)
     {
         public Page Read(GameMount mount, Func<ResourceIndex> index, CancellationToken cancellation = default)
         {
@@ -172,7 +178,8 @@ internal static class Inspect
                 if (Position < 0 || Size is < 1 or > 100 || Start < 0 || Length is < 1 or > 4096)
                     return new(Error: "invalid_argument");
                 var id = ResourceId.Parse(Target);
-                if (Path.Length > 256 || Fields.Length > 16 || id.IsPackage && id.Slot == null && Path.Length != 0 ||
+                if (Entry < 0 || Entry != null && (id.Slot == null || Incoming || CrossBank) ||
+                    Path.Length > 256 || Fields.Length > 16 || id.IsPackage && id.Slot == null && Path.Length != 0 ||
                     (Start != null || Length != null) && (id.IsPackage && Path.Length == 0 || Position != 0))
                     return new(Error: "invalid_argument");
                 if (mount.Info.Version != id.Version) return new(Error: "stale_id");
@@ -191,7 +198,7 @@ internal static class Inspect
                     return new(rows, Position + rows.Length < imports.Matches.Count,
                         Scanned: imports.Scanned, Skipped: imports.Skipped);
                 }
-                var node = Inspection.Open(mount, index(), id, data => LuaDecoder.Decode(data, cancellation), CrossBank).Select(Path);
+                var node = Inspection.Open(mount, index(), id, data => LuaDecoder.Decode(data, cancellation), CrossBank, Entry).Select(Path);
                 if ((Start != null || Length != null) && node.Value is not string)
                     return new(Error: "invalid_argument");
                 if (node.Children == null)
@@ -202,7 +209,9 @@ internal static class Inspect
                 if (Position > 0 && Position >= node.Children.Count) return new(Error: "invalid_cursor");
                 var end = Position + Math.Min(Size, node.Children.Count - Position);
                 var items = Enumerable.Range(Position, end - Position).Select(i => Row(node.Children[i], Fields)).ToArray();
-                return new(items, end < node.Children.Count, AudioFormats: node.AudioFormats);
+                var rowName = Entry != null && Path.Length == 0 && node.Name != null
+                    ? Inspection.Slice(node.Name, 0, 256).Text : null;
+                return new(items, end < node.Children.Count, AudioFormats: node.AudioFormats, RowName: rowName);
             }
             catch (SelectionError error) { return new(Error: error.Code); }
             catch (CUE4Parse.UE4.Exceptions.MappingException) { return new(Error: "mapping_required"); }

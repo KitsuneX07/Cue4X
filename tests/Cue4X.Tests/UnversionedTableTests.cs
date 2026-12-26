@@ -203,10 +203,19 @@ public sealed class UnversionedTableTests(CliHost host) : CliTestBase(host)
             Assert.Equal("dataTable.field", field.GetProperty("source").GetString());
             Assert.Equal("NestedAlpha", field.GetProperty("context").GetString());
             Assert.StartsWith("/", field.GetProperty("at").GetString());
+            var tableId = field.GetProperty("id").GetString()!;
+            var ordinal = field.GetProperty("index").ToString();
+            var mappedProfile = Path.Combine(directory.FullName, "Unversioned.json");
+            var rowPage = await Check(mappedProfile, 0, null, "inspect", tableId, "--entry", ordinal);
+            Assert.Equal("Alpha", rowPage.GetProperty("rowName").GetString());
+            var selected = await Check(mappedProfile, 0, null,
+                "inspect", tableId, "--entry", ordinal, "--at", field.GetProperty("at").GetString()!);
+            Assert.Equal("NestedAlpha", selected.GetProperty("selected").GetProperty("value").GetString());
             await Check(noMapProfile, 5, "mapping_required", "inspect", package);
             await Check(noMapProfile, 5, "mapping_required",
                 "export", package, "--format", "json", "--output", "no-map-package");
             var objectId = $"obj:{package[4..]}#0";
+            await Check(noMapProfile, 5, "mapping_required", "inspect", objectId, "--entry", ordinal);
             await Check(noMapProfile, 5, "mapping_required",
                 "export", objectId, "--format", "json", "--output", "no-map-object");
             Assert.False(Directory.Exists(Path.Combine(directory.FullName, "no-map-package")));

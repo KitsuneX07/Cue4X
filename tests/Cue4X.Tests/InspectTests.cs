@@ -14,6 +14,8 @@ public sealed class InspectTests(CliHost host) : CliTestBase(host)
     {
         await Failure(2, "invalid_argument", "inspect", "pkg:old:Shield");
         var schema = JsonLine(await Success("schema", "inspect")).GetProperty("result");
+        Assert.Contains("--entry", await Success("inspect", "--help"));
+        Assert.Contains("rowName", schema.GetProperty("constraints").GetProperty("entry").GetString());
         var modes = schema.GetProperty("modes");
         var directory = Directory.CreateTempSubdirectory();
         try
@@ -82,6 +84,7 @@ public sealed class InspectTests(CliHost host) : CliTestBase(host)
             Assert.Equal(first.GetProperty("items")[0].GetProperty("name").GetString(), export.GetProperty("name").GetString());
             var id = export.GetProperty("id").GetString()!;
             Assert.EndsWith("#1", id);
+            await Check(5, "unsupported", "inspect", id, "--entry", "0");
             var example = await Check(0, null, "inspect", id, "--fields", "name,value", "--limit", "1");
             AssertRequired(schema, example);
             AssertRequired(modes.GetProperty("children"), example);

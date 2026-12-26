@@ -69,7 +69,7 @@ internal static class Search
             "cue4x search Shield --limit 5", new
             {
                 submission = Jobs.Shape, scan = ScanCoverage.Shape,
-                items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property or document selector", source = "property|stringTable.key|stringTable.value|dataTable.name|dataTable.field|text|json.string|locres.namespace|locres.key|locres.translation|locmeta.nativeCulture|locmeta.nativeLocRes|locmeta.compiledCultures", offset = "Unicode scalar position in plain text", index = "zero-based table entry or row", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
+                items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property or document selector", source = "property|stringTable.key|stringTable.value|dataTable.name|dataTable.field|text|json.string|locres.namespace|locres.key|locres.translation|locmeta.nativeCulture|locmeta.nativeLocRes|locmeta.compiledCultures", offset = "Unicode scalar position in plain text", index = "zero-based table entry or row for inspect --entry with id and optional row-relative --at", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
                 scope = "present|missing|unknown", next = "string|null", partial = "boolean", coverage = new { sourceScope = "profile-root", gameCoverage = "unknown", mounted = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer", conflicts = "integer" }
             })
         {

@@ -1,4 +1,6 @@
 using System.Text;
+using CUE4Parse.UE4.Assets.Exports.Engine;
+using CUE4Parse.UE4.Assets.Exports.Internationalization;
 using CUE4Parse.FileProvider;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Objects;
@@ -15,7 +17,7 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
     internal bool NumericDisplay { get; init; }
     public string[]? AudioFormats { get; init; }
 
-    public static Inspection Open(GameMount mount, ResourceIndex index, ResourceId id, Func<byte[], string>? decodeLua = null, bool crossBank = false)
+    public static Inspection Open(GameMount mount, ResourceIndex index, ResourceId id, Func<byte[], string>? decodeLua = null, bool crossBank = false, int? entry = null)
     {
         if (!id.IsPackage)
         {
@@ -30,10 +32,10 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
             ? index.ResolveObject(id.ToString(), file => (loaded = mount.Provider.LoadPackage(file)).ExportMapLength)
             : index.Resolve(id.ToString());
         var package = loaded ?? mount.Provider.LoadPackage(target.File);
-        return Describe(package, id, target.Slot);
+        return Describe(package, id, target.Slot, entry);
     }
 
-    public static Inspection Describe(IPackage package, ResourceId id, int? selected)
+    public static Inspection Describe(IPackage package, ResourceId id, int? selected, int? entry = null)
     {
         if (selected is not int slot)
             return new("", null, "package", null, new ChildrenList(package.ExportMapLength, i =>
@@ -55,6 +57,23 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
                 return new("", export?.Name.Text, export?.Class?.Name.Text, identity);
             }));
         var obj = Decode(package, slot);
+        if (entry is int ordinal)
+        {
+            if (obj is UStringTable strings && strings.StringTable?.KeysToEntries is { } entries)
+            {
+                if (ordinal >= entries.Count) throw new SelectionError("not_found");
+                var pair = entries.ElementAt(ordinal);
+                return new("", null, "entry", null,
+                    [new("/0", "key", "string", pair.Key), new("/1", "value", "string", pair.Value)]);
+            }
+            if (obj is UDataTable data && data.RowMap is { } rows)
+            {
+                if (ordinal >= rows.Count) throw new SelectionError("not_found");
+                var row = rows.ElementAt(ordinal);
+                return Properties("", row.Key.Text, "row", row.Value.Properties, id);
+            }
+            throw new SelectionError("unsupported");
+        }
         var description = Properties("", obj.Name, obj.ExportType, obj.Properties, id);
         if (obj is CUE4Parse.UE4.Assets.Exports.Sound.USoundWave { bStreaming: false } wave &&
             wave.CompressedFormatData?.Formats is { Count: > 1 } formats)
