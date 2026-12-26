@@ -1,5 +1,13 @@
 # Build, test, and package Cue4X
 
+## Daily changes and integration
+
+Branch from the latest `origin/develop` and target `develop` explicitly. Enable the [fast local checks](checks.md) once per clone. Run tests for the changed behavior while developing. A pull request into `develop` does not start GitHub Actions.
+
+At a milestone, open a PR from `develop` to `main`. The Windows job checks the proposed merge against the base commit. Documentation changes use the file checks. Product code triggers one Release regression for the batch. Skill and installer changes exercise both Windows bundles in a disposable profile. Dependency, workflow and unclassified changes run both. Each new push cancels the previous run for that PR.
+
+To check an integration early, run `gh workflow run integration.yml --ref develop` once the workflow is on `main`. This requests both suites. Only the PR run counts for merging.
+
 ## Build from source
 
 On Windows x64, use Git, the .NET 10 SDK, CMake, and the Visual Studio C++ build tools. Choose a short checkout path outside any game directory. If you already have the repository, start at its root and skip the clone.

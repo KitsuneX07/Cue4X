@@ -97,4 +97,7 @@ foreach ($path in $paths) {
     }
     if ($fence) { Report $number 'Close the fenced code block' }
 }
-exit [int]$failed
+if ($failed) {
+    [Console]::Error.WriteLine('Fix the reported lines, format the affected files and stage the intended changes. See docs/checks.md.')
+    exit 1
+}
