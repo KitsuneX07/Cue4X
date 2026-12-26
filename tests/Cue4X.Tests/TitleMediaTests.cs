@@ -8,7 +8,7 @@ namespace Cue4X.Tests;
 public sealed class TitleMediaTests(CliHost host) : CliTestBase(host)
 {
     // Same uncompressed v3 layout as Fixtures/generate.py. All names are ASCII.
-    private static void Pak(string path, string name, byte[] content)
+    internal static void Pak(string path, string name, byte[] content)
     {
         using var file = new BinaryWriter(File.Create(path));
         void Entry(BinaryWriter writer)
