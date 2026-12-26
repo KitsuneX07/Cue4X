@@ -203,6 +203,17 @@ public sealed class EmbeddedTests(CliHost host) : CliTestBase(host)
             var batch = await Check(0, null, "export", "--ids-file", "ids.txt", "--format", "embedded", "--output", "many");
             Assert.Equal(2, batch.GetArrayLength());
             Assert.Equal(second, batch[1].GetProperty("artifacts")[0].GetProperty("owner").GetString());
+            File.WriteAllLines(Path.Combine(directory.FullName, "ids.txt"), [second, package]);
+            var reverse = await Check(0, null, "export", "--ids-file", "ids.txt", "--format", "embedded", "--output", "reverse");
+            Assert.Equal(second, reverse[0].GetProperty("artifacts")[0].GetProperty("owner").GetString());
+            Assert.Equal(2, reverse[1].GetProperty("artifacts").GetArrayLength());
+            var occupied = Path.Combine(directory.FullName, "occupied", Path.GetRelativePath(
+                Path.Combine(directory.FullName, "many"), Path.GetDirectoryName(batch[1].GetProperty("path").GetString()!)!));
+            Directory.CreateDirectory(Path.GetDirectoryName(occupied)!);
+            File.WriteAllText(occupied, "keep");
+            await Check(2, "invalid_argument", "export", "--ids-file", "ids.txt", "--format", "embedded", "--output", "occupied", "--overwrite");
+            Assert.Equal("keep", File.ReadAllText(occupied));
+            Assert.Single(Directory.GetFileSystemEntries(Path.GetDirectoryName(occupied)!));
             var mixed = await Check(6, "partial", ["export", await Find("Movie"), await Find("Chunks"), await Find("Empty"), .. options]);
             Assert.Equal(Enumerable.Repeat((byte)7, 7), File.ReadAllBytes(mixed[0].GetProperty("path").GetString()!));
             Assert.Equal("abc\0xyz"u8.ToArray(), File.ReadAllBytes(mixed[1].GetProperty("path").GetString()!));

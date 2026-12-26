@@ -71,6 +71,7 @@ internal static class Export
                 if (values.Length == 0) return new(Error: "not_found");
                 if (values.Length > 100) return new(Error: "invalid_argument");
                 var destinations = new Dictionary<string, string>(StringComparer.Ordinal);
+                var sharedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var isolated = Batch && !Flat && !Strict;
                 if (Batch && !Flat)
                 {
@@ -83,10 +84,17 @@ internal static class Export
                         if (resource.Slot is int slot)
                             destination = Path.Combine(destination, slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
                         profile.CheckDestination(destination);
-                        if (destinations.Values.Any(other => other.Equals(destination, StringComparison.OrdinalIgnoreCase) ||
-                            other.StartsWith(destination + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-                            destination.StartsWith(other + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
-                            return new(Error: "invalid_argument");
+                        foreach (var (otherId, other) in destinations)
+                        {
+                            if (other.Equals(destination, StringComparison.OrdinalIgnoreCase)) return new(Error: "invalid_argument");
+                            if (!other.StartsWith(destination + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                                !destination.StartsWith(other + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
+                            var sibling = ResourceId.Parse(otherId);
+                            if (!resource.IsPackage || resource.Path != sibling.Path || resource.Version != sibling.Version ||
+                                resource.Slot.HasValue == sibling.Slot.HasValue || File.Exists(destination) || File.Exists(other))
+                                return new(Error: "invalid_argument");
+                            sharedRoots.Add(resource.Slot.HasValue ? other : destination);
+                        }
                         destinations.Add(value, destination);
                         // Existing descendants may contain links or alias a generated companion.
                         if (System.IO.Directory.Exists(destination) && System.IO.Directory.EnumerateFileSystemEntries(destination)
@@ -96,7 +104,10 @@ internal static class Export
                 }
                 var plans = new List<Func<Artifact>>();
                 var seen = new HashSet<string>(StringComparer.Ordinal);
-                var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var batch = new AssetExport.Batch();
+                foreach (var destination in destinations.Values)
+                    if (sharedRoots.Contains(Path.GetDirectoryName(destination)!))
+                        batch.ReserveDirectory(destination);
                 foreach (var value in values)
                 {
                     token.ThrowIfCancellationRequested();
@@ -110,8 +121,8 @@ internal static class Export
                             continue;
                         }
                         var destination = destinations.GetValueOrDefault(value, Directory);
-                        Func<Artifact> Plan() => AssetExport.Plan(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, paths, Lod, Mip, Sockets, Nanite, Morphs, StreamingLevel, AudioFormat, Materials, MediaIndex).Single();
-                        if (isolated)
+                        Func<Artifact> Plan() => AssetExport.Plan(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, batch, Lod, Mip, Sockets, Nanite, Morphs, StreamingLevel, AudioFormat, Materials, MediaIndex).Single();
+                        if (isolated && !sharedRoots.Contains(destination) && !sharedRoots.Contains(Path.GetDirectoryName(destination)!))
                         {
                             resources.Resolve(value);
                             plans.Add(() =>

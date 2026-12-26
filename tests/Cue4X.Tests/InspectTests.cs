@@ -71,7 +71,12 @@ public sealed class InspectTests(CliHost host) : CliTestBase(host)
             File.Delete(Path.Combine(root.FullName, "Broken.uasset"));
             var search = await Check(0, null, "search", "Shield");
             var package = search.GetProperty("items")[0].GetProperty("id").GetString()!;
-            await Check(5, "unsupported", "refs", package);
+            var refs = await Check(0, null, "refs", package);
+            Assert.Equal("live", refs.GetProperty("source").GetString());
+            Assert.Equal("pak-imports", refs.GetProperty("scope").GetString());
+            Assert.Empty(refs.GetProperty("items").EnumerateArray());
+            Assert.Equal(3, refs.GetProperty("coverage").GetProperty("scanned").GetInt32());
+            Assert.False(refs.GetProperty("partial").GetBoolean());
             var first = await Check(0, null, "inspect", package, "--limit", "1");
             AssertRequired(schema, first);
             AssertRequired(modes.GetProperty("package"), first);
