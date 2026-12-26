@@ -16,6 +16,8 @@ Install Cue4X and its skill from https://github.com/KitsuneX07/Cue4X
 
 [Installation instructions for AI agents](INSTALL.md) cover both the CLI and the skill. Before the first [GitHub release](https://github.com/KitsuneX07/Cue4X/releases), use the [source build](docs/development.md#build-from-source). Release packages include the .NET runtime.
 
+The default install uses `%LOCALAPPDATA%\Cue4X\bin` for the CLI and `%USERPROFILE%\.agents\skills\cue4x` for the skill. You can ask your agent to show [where files are stored](skills/cue4x/references/filesystem.md), check for updates, clear previews, or [uninstall Cue4X](skills/cue4x/references/maintenance.md). Update checks run only on request.
+
 ## What you can ask
 
 | Task | Example request |
