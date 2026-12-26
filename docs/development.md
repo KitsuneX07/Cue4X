@@ -6,6 +6,8 @@ Branch from the latest `origin/develop` and target `develop` explicitly. Enable 
 
 At a milestone, open a PR from `develop` to `main`. The Windows job checks the proposed merge against the base commit. Documentation changes use the file checks. Product code triggers one Release regression for the batch. Skill and installer changes exercise both Windows bundles in a disposable profile. Dependency, workflow and unclassified changes run both. Each new push cancels the previous run for that PR.
 
+If packaging fails after the regression passed, the next run can reuse that test result on the same PR when only delivery files changed. The run summary links to the earlier evidence. No executable is taken from a PR report.
+
 To check an integration early, run `gh workflow run integration.yml --ref develop` once the workflow is on `main`. This requests both suites. Only the PR run counts for merging.
 
 ## Build from source
