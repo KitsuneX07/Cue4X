@@ -65,3 +65,17 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\install.ps
 For clean-machine acceptance, copy the four assets for each test version, `tests\install.ps1`, and `tests\Cue4X.Tests\Fixtures\raw` to a fresh Windows x64 VM without .NET or build tools. Preserve the directory structure. Run the last command as a standard user and check all PASS lines.
 
 The test exercises installation, upgrade, rollback, skill protection, and both uninstall modes in the sandbox. It leaves the independent skill and sample inputs there for inspection.
+
+## Rehearse and publish a stable version
+
+Use the **Release** workflow on `main`. Pick a new `vX.Y.Z` above the latest stable version. A normal merge never publishes a release. Leave **Publish** unchecked for a read-only rehearsal. Replace the example version before running this command.
+
+```powershell
+gh workflow run release.yml --ref main -f tag=v1.2.3
+```
+
+The workflow requires a successful integration PR for the current commit. It reuses a passing regression result only for the same Git tree while the report is available. Otherwise it runs the full suite. It always builds the candidate on Windows, checks native support and SHA-256, and tests an upgrade from a synthetic baseline in an isolated profile. Review the dependency warnings and candidate notes. Investigate any new advisory before updating the reviewed list in `scripts/release.ps1`.
+
+For an authorized release, select **Publish** or add `-f publish=true`. Only the publication job can write. It verifies the four assets on the draft before making it Latest. After publication it checks the tag and downloads all four files anonymously.
+
+If an upload stops, inspect the draft and rerun **only the failed job** with the same candidate. Existing files must match their SHA-256 digests. Stop on a mismatch. If publication succeeded but a download failed, verify the existing release and URLs before taking action. Never move a published tag.
