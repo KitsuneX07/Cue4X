@@ -39,6 +39,17 @@ public sealed class MountTests(CliHost host) : CliTestBase(host)
                 Assert.Same(entry.File, patched.Provider.Files[entry.File.Path]);
                 Assert.Equal("Shield", patched.Provider.LoadPackage(entry.File).GetExport(1)!.Name);
             }
+            var original = await Run(["search", "Shield"], profile: file);
+            Assert.Equal(0, original.Exit);
+            Assert.Empty(original.Stderr);
+            var id = JsonLine(original.Stdout).GetProperty("items")[0].GetProperty("id").GetString()!;
+            File.WriteAllText(file, """{"game":"GAME_UE4_27","roots":["other","extra","primary"]}""");
+            var stale = await Run(["inspect", id], profile: file);
+            Assert.Equal(4, stale.Exit);
+            Assert.Empty(stale.Stdout);
+            var change = JsonLine(stale.Stderr).GetProperty("mountChange");
+            Assert.Equal(id.Split(':')[1], change.GetProperty("previousVersion").GetString());
+            Assert.NotEqual(id.Split(':')[1], change.GetProperty("currentVersion").GetString());
             File.Copy(Path.Combine(fixtures, "Base_1_P.pak"), Path.Combine(other.FullName, "Base_1_P.pak"));
             foreach (var roots in new[] { """["primary","extra","other"]""", """["other","extra","primary"]""" })
             {

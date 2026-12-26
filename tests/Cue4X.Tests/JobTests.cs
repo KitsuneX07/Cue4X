@@ -245,9 +245,9 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
             foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures"), "*.pak"))
                 File.Copy(file, Path.Combine(data.FullName, Path.GetFileName(file)));
 
-            async Task<string> Submit(string path, string expected)
+            async Task<string> Submit(string path, string expected, params string[] options)
             {
-                var job = JsonLine(await Success("search", "--profile", path, "--limit", "2", "--async"));
+                var job = JsonLine(await Success(["search", "--profile", path, "--limit", "2", "--async", ..options]));
                 var id = job.GetProperty("id").GetString()!;
                 for (var attempt = 0; attempt < 30; attempt++)
                 {
@@ -273,6 +273,18 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
             Assert.Equal(sync.GetProperty("items")[1].GetRawText(), second.GetProperty("items")[0].GetRawText());
             Assert.Equal(sync.GetProperty("next").GetRawText(), second.GetProperty("next").GetRawText());
             Assert.Equal("completed", JsonLine(await Success("jobs", "cancel", id)).GetProperty("state").GetString());
+            File.WriteAllText(Path.Combine(data.FullName, "Added.ini"), "{}");
+            var stale = await Submit(profile, "failed", "--cursor", sync.GetProperty("next").GetString()!);
+            var result = await Run(["jobs", "result", stale]);
+            Assert.Equal(4, result.Exit);
+            Assert.Empty(result.Stdout);
+            var diagnostic = JsonLine(result.Stderr);
+            Assert.Equal("stale_cursor", diagnostic.GetProperty("code").GetString());
+            var versions = diagnostic.GetProperty("mountChange");
+            Assert.Equal(sync.GetProperty("items")[0].GetProperty("id").GetString()!.Split(':')[1],
+                versions.GetProperty("previousVersion").GetString());
+            Assert.Equal(JsonLine(await Success("info", "--profile", profile)).GetProperty("version").GetString(),
+                versions.GetProperty("currentVersion").GetString());
             var failed = await Submit(Path.Combine(folder.FullName, "missing.json"), "failed");
             await Failure(5, "mount_failed", "jobs", "result", failed);
             await Success("daemon", "restart");

@@ -14,7 +14,7 @@ internal static class Export
         return items;
     }
 
-    internal sealed record Result(Artifact[]? Items = null, string? Error = null, int? Unavailable = null);
+    internal sealed record Result(Artifact[]? Items = null, string? Error = null, int? Unavailable = null, MountChange? MountChange = null);
 
     internal sealed record Query(string[] Ids, string Directory, bool Overwrite, string Format, int? Quality,
         string? Folder = null, bool Batch = false, bool Flat = false, string? Lod = null, string? Mip = null, bool Sockets = false, string? Nanite = null, bool Morphs = false, string? StreamingLevel = null, string? AudioFormat = null, bool Materials = false, int? MediaIndex = null)
@@ -35,7 +35,7 @@ internal static class Export
                 {
                     if (Folder.Length < 66 || Folder[64] != ':' || !ResourceId.ValidVersion(Folder[..64]))
                         return new(Error: "invalid_argument");
-                    if (Folder[..64] != resources.Version) return new(Error: "stale_id");
+                    if (Folder[..64] != resources.Version) return new(Error: "stale_id", MountChange: new(Folder[..64], resources.Version));
                     var prefix = Folder[65..] + "/";
                     if (!ResourceId.ValidPath(Folder[65..]) || Format == "media")
                         return new(Error: "invalid_argument");
@@ -64,7 +64,7 @@ internal static class Export
                             destination = Path.Combine(destination, slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
                         receipts.Add(AssetExport.Write(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, paths, Lod, Mip, Sockets, Nanite, Morphs, StreamingLevel, AudioFormat, Materials, MediaIndex).Single());
                     }
-                    catch (SelectionError error) { receipts.Add(new(value, false, Code: error.Code)); }
+                    catch (SelectionError error) { receipts.Add(new(value, false, Code: error.Code, MountChange: error.MountChange)); }
                     catch (Exception) { receipts.Add(new(value, false, Code: "io_error")); }
                     progress?.Invoke(receipts.Count);
                 }
@@ -73,7 +73,7 @@ internal static class Export
                 return new(receipts.ToArray());
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return new(Error: "canceled"); }
-            catch (SelectionError error) { return new(Error: error.Code); }
+            catch (SelectionError error) { return new(Error: error.Code, MountChange: error.MountChange); }
             catch (InvalidSetting) { return new(Error: "invalid_argument"); }
             catch (Exception) { return new(Error: "io_error"); }
         }
@@ -136,7 +136,7 @@ internal static class Export
                     ["--sockets"] = "StaticMesh or SkeletalMesh psk pskx uemodel usda, Skeleton pskx uemodel", ["--materials"] = "usda scenes and meshes"
                 },
                 failure = ConversionError.BatchFailure,
-                partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { mediaId = "decimal string", source = "allocated Landscape layer object path or bank or package table or fsb/pcm8 or fsb/pcm16 or fsb/pcm32 or fsb/gcadpcm or fsb/imaadpcm or fsb/fadpcm or fsb/mpeg or fsb/vorbis or awb/adx or acb/adx", offset = "absolute byte offset", folder = "package folder ID", mip = "stored mip index", slice = "array layer index", owner = "embedded object or media file ID", index = "zero-based segment, embedded file or bank row", role = "primary with source layer path then weightmap with source layer paths for weightmap, primary then sequence (_SEQ1 onward) for segmented PSA and UEANIM, primary then media for banks, primary then mip, slice or panorama for images, primary then embedded for embedded, primary then GeometryCollection (glb, usda, pskx, uemodel, LOD 0) or Landscape proxy or LandscapeComponent geometry (glb, usda, pskx, uemodel), mesh for World or BlueprintGeneratedClass USDA, lod or nanite for meshes, companion for raw or material and texture for --materials, or texture for material-png or USDA materials", path = "absolute path", bytes = "integer" } }, code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only" } } }))
+                partial = "boolean", items = new[] { new { id = "package, object or file ID", written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute path on success", bytes = "integer on success", artifacts = new[] { new { mediaId = "decimal string", source = "allocated Landscape layer object path or bank or package table or fsb/pcm8 or fsb/pcm16 or fsb/pcm32 or fsb/gcadpcm or fsb/imaadpcm or fsb/fadpcm or fsb/mpeg or fsb/vorbis or awb/adx or acb/adx", offset = "absolute byte offset", folder = "package folder ID", mip = "stored mip index", slice = "array layer index", owner = "embedded object or media file ID", index = "zero-based segment, embedded file or bank row", role = "primary with source layer path then weightmap with source layer paths for weightmap, primary then sequence (_SEQ1 onward) for segmented PSA and UEANIM, primary then media for banks, primary then mip, slice or panorama for images, primary then embedded for embedded, primary then GeometryCollection (glb, usda, pskx, uemodel, LOD 0) or Landscape proxy or LandscapeComponent geometry (glb, usda, pskx, uemodel), mesh for World or BlueprintGeneratedClass USDA, lod or nanite for meshes, companion for raw or material and texture for --materials, or texture for material-png or USDA materials", path = "absolute path", bytes = "integer" } }, code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only", mountChange = ConversionError.VersionFields } } }))
         {
             Conversions = Formats,
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
@@ -262,7 +262,7 @@ internal static class Export
                 if (p.GetValue(background))
                     return Jobs.Call(() => Daemon.Jobs("submit", cancellation, selection: selection, export: query));
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, export: query).Export!;
-                if (result.Error != null) return Failure(result.Error, result.Unavailable);
+                if (result.Error != null) return Failure(result.Error, result.Unavailable, result.MountChange);
                 var items = result.Items!;
                 var failures = items.Where(item => !item.Written).ToArray();
                 var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
@@ -278,8 +278,8 @@ internal static class Export
             catch (Daemon.Unavailable) { return Daemon.Error(); }
             catch (Exception) { return Failure("mount_failed"); }
 
-            int Failure(string code, int? unavailable = null) =>
-                ConversionError.Describe(code, target, unavailable, scope != null).Write(Class(code));
+            int Failure(string code, int? unavailable = null, MountChange? change = null) =>
+                ConversionError.Describe(code, target, unavailable, scope != null, change).Write(Class(code));
         })));
         return command;
     }

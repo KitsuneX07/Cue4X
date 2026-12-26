@@ -13,7 +13,7 @@ Use the user's CLI executable. In a source checkout follow the README build step
 
 Use `cue4x schema inspect` to distinguish package rows, children and selected leaves. Copy the package row's object ID and look up its type in `cue4x schema export` under `result.modes.object.formats`. Check the format description and constraints before writing. For a multi-format SoundWave, copy an exact audioFormats key. Use `cue4x schema preview` to choose image or audio fields and `cue4x schema refs` to check import scope. An unsupported Pak target gives no evidence about incoming imports.
 
-For preview, export and jobs result, check each failed item's code and hint, including partial pages. Use stage and unavailable when present. For mount_failed run info with the same profile and check coverage. Refresh stale IDs with search and inspect. For unsupported compare the inspected type and options with the requested conversion. Only act on decoder-specific missing codes under the approval rules below.
+For preview, export and jobs result, check each failed item's code and hint, including partial pages. Use stage and unavailable when present. For mount_failed run info with the same profile and check coverage. For stale_id or stale_cursor with mountChange, compare previousVersion and currentVersion with info.version. Drop the cursor, search again and inspect to confirm the target before using a new ID. Never splice versions into IDs. For invalid_cursor check the original filters and fields. For unsupported compare the inspected type and options with the requested conversion. Only act on decoder-specific missing codes under the approval rules below.
 
 ## Establish coverage
 

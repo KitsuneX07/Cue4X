@@ -65,14 +65,14 @@ public sealed class ResourceIndex
         if (!ResourceId.ValidVersion(version))
             throw new SelectionError("invalid_cursor");
         if (version != Version)
-            throw new SelectionError("stale_cursor");
+            throw new SelectionError("stale_cursor") { MountChange = new(version, Version) };
     }
 
     public Selection Resolve(string value)
     {
         var id = ResourceId.Parse(value);
         if (id.Version != Version)
-            throw new SelectionError("stale_id");
+            throw new SelectionError("stale_id") { MountChange = new(id.Version, Version) };
         if (conflicts.TryGetValue(id.Path, out var conflict))
             throw new SelectionError("ambiguous_source", conflict.Sources);
         if (!entries.TryGetValue(id.Path, out var entry) || entry.Id.Path != id.Path ||

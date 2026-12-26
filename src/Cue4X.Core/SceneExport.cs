@@ -31,7 +31,7 @@ internal static class SceneExport
             {
                 var selected = ResourceId.Parse(streamingLevel);
                 var owner = ResourceId.Parse(id);
-                if (selected.Version != owner.Version) throw new SelectionError("stale_id");
+                if (selected.Version != owner.Version) throw new SelectionError("stale_id") { MountChange = new(selected.Version, owner.Version) };
                 if (selected.Path != owner.Path || selected.Slot is not int slot)
                     throw new SelectionError("invalid_argument");
                 var matches = (world.StreamingLevels ?? []).Where(x => x is { IsExport: true } && x.Index - 1 == slot).Take(2).ToArray();

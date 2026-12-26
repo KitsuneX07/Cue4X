@@ -2,8 +2,11 @@ using System.Text;
 
 namespace Cue4X.Core;
 
+public sealed record MountChange(string PreviousVersion, string CurrentVersion);
+
 public sealed class SelectionError(string code, IReadOnlyList<string>? sources = null) : Exception(code)
 {
+    public MountChange? MountChange { get; init; }
     public string Code { get; } = code;
     public IReadOnlyList<string> Sources { get; } = sources ?? [];
 }

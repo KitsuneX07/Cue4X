@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Security.Cryptography;
 using System.Text;
+using Cue4X.Core;
 
 namespace Cue4X.Cli;
 
@@ -41,16 +42,20 @@ internal sealed class Paging(string command, string version, string text)
         return null;
     }
 
-    public int? Validate(int limit, string? cursor, out int offset) =>
+    public int? Validate(int limit, string? cursor, out int offset, bool mounted = false) =>
         Parse(limit, cursor, out offset) switch
         {
             "invalid_argument" => Output.Error(Exit.InvalidRequest, "invalid_argument", "--limit is out of range.",
                 "Choose a page size between 1 and 100.", "--limit"),
             "invalid_cursor" => InvalidCursor(),
-            "stale_cursor" => Output.Error(Exit.Conflict, "stale_cursor", "The inventory changed.",
-                "Restart the query without --cursor.", "--cursor"),
+            "stale_cursor" => StaleCursor(mounted ? new(cursor!.Split('.')[0], version) : null),
             _ => null
         };
+
+    internal static int StaleCursor(MountChange? change) =>
+        new ConversionError("stale_cursor", change == null ? "The cursor belongs to another inventory." : "The mount version changed.",
+            change == null ? "Restart the query without --cursor." : "Restart without --cursor. " + ConversionError.Refresh,
+            MountChange: change, Field: "--cursor").Write(Exit.Conflict);
 
     public string? Next(bool more, int position) => more ? Cursor(version, text, position) : null;
 

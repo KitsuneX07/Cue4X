@@ -194,7 +194,7 @@ internal static class Search
                 var (info, result, _, _, _) = Daemon.Query(selection, settings, p.GetValue(independent),
                     filter with { Offset = offset, Version = version }, cancellation);
                 var paging = new Paging("search", info.Version, key);
-                if (paging.Validate(size, token, out _) is int failure) return failure;
+                if (paging.Validate(size, token, out _, mounted: true) is int failure) return failure;
                 return Write(info, result!, projection, paging, offset, size);
             }
             catch (Daemon.Unavailable)

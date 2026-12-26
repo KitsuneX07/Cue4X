@@ -124,8 +124,10 @@ internal static class Inspect
                 var settings = Profiles.Read(selection);
                 var query = new Query(id.ToString(), path.ToArray(), position, size, projection, start, count, CrossBank: scan, Entry: ordinal);
                 var (info, _, result, _, _) = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, query);
-                if (new Paging("inspect", info.Version, key).Validate(size, token, out _) is int invalid) return invalid;
-                if (result!.Error == "invalid_cursor") return Paging.InvalidCursor();
+                if (new Paging("inspect", info.Version, key).Validate(size, token, out _, mounted: true) is int invalid) return invalid;
+                if (result!.Error == "stale_id")
+                    return ConversionError.Describe("stale_id", change: new(id.Version, info.Version)).Write(Exit.Conflict);
+                if (result.Error == "invalid_cursor") return Paging.InvalidCursor();
                 if (result.Error == "not_found" && info.Partial) return Partial();
                 if (!id.IsPackage && result.Error is ("unsupported" or "decode_failed"))
                     return Output.Error(Exit.Unavailable, result.Error, "Cannot read this mounted file.",
@@ -151,7 +153,7 @@ internal static class Inspect
                 var exit = error.Code switch
                 {
                     "not_found" => Exit.NotFound,
-                    "ambiguous_source" or "stale_id" => Exit.Conflict,
+                    "ambiguous_source" => Exit.Conflict,
                     "invalid_argument" => Exit.InvalidRequest,
                     _ => Exit.Unavailable
                 };
