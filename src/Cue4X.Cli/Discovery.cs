@@ -69,7 +69,7 @@ internal static class Discovery
             }),
             fields = task.Fields,
             task.Conversions,
-            task.Result, task.Errors, task.Cost, task.Example, task.Recovery
+            result = task.Result is Func<object> describe ? describe() : task.Result, task.Errors, task.Cost, task.Example, task.Recovery
         });
     }
 
@@ -85,6 +85,8 @@ internal static class Discovery
                 Console.WriteLine($"  {symbol.Name}  {symbol.Description}");
             if (task.Options.Any(o => o.Name == "--async"))
                 Console.WriteLine(Jobs.Workflow);
+            if (task.Name is "inspect" or "preview" or "export" or "refs")
+                Console.WriteLine($"Use cue4x schema {task.Name} for result.modes. Look up object types in cue4x schema export under result.modes.object.formats.");
             Console.WriteLine($"Cost: {task.Cost}\nExample: {task.Example}\nRecovery: {task.Recovery}");
         }
         else

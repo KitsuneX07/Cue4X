@@ -581,6 +581,10 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
                 .GetProperty("id").GetString()!;
 
             var links = (await Check(0, null, "inspect", Track("Links.bnk")))[0].GetProperty("value").GetProperty("association");
+            var wwise = JsonLine(await Success("schema", "inspect")).GetProperty("result").GetProperty("modes").GetProperty("wwise");
+            AssertRequired(wwise, links);
+            foreach (var link in links.GetProperty("links").EnumerateArray())
+                AssertRequired(wwise, link, "linkRequired");
             Assert.Equal("matched", links.GetProperty("status").GetString());
             Assert.Equal(1, links.GetProperty("links")[0].GetProperty("index").GetInt32());
             Assert.Equal(Track("43.wem"), links.GetProperty("links")[1].GetProperty("fileId").GetString());

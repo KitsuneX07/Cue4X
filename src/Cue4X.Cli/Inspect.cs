@@ -25,6 +25,30 @@ internal static class Inspect
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
+                constraints = new { package = "Excludes --at, --offset and --length", selector = "--at uses 1-256 slash-prefixed zero-based ordinals", projection = "--fields retains id on package rows or at on other rows. Missing name is omitted. Projected type may be null." },
+                required = new[] { "partial", "coverage" },
+                modes = new
+                {
+                    package = new { required = new[] { "items", "next" }, itemRequired = new[] { "id" }, fields = PackageFields, follow = "Use object id for inspect, preview or export by type. See schema export result.modes.object.formats." },
+                    children = new { required = new[] { "items", "next" }, itemRequired = new[] { "at" }, fields = ItemFields,
+                        when = "Object or standalone document or bank container, including --at. Copy at with the same ID.",
+                        count = "Projected container size", value = "Projected leaf, including null", truncated = "Projected long string only",
+                        audioFormats = "string[] on non-streaming SoundWave root with multiple keys. Copy one to preview or export --audio-format." },
+                    selected = new { required = new[] { "selected" }, itemRequired = new[] { "at" },
+                        when = "Leaf via --at or standalone scalar root. No items or next.",
+                        fields = ItemFields,
+                        value = "Projected leaf, including null. Name and type follow child projection.",
+                        nextOffset = "integer|null on selected strings even without projected value. Null ends the slice.",
+                        slice = "--offset or --length requires a selected string and excludes --cursor and explicit --limit" },
+                    wwise = new
+                    {
+                        when = "BNK/PCK event value.association on rows or selected leaves. --cross-bank expands v140 candidates only.",
+                        required = new[] { "version", "bankId", "eventId", "status", "complete", "links" },
+                        linkRequired = new[] { "status" },
+                        candidate = "Cross-bank targetFileId, bankFolder and bankOffset are evidence only. Check complete before interpreting missing links."
+                    }
+                },
+                failure = "Exit 6 can have only stderr when a missing target coincides with incomplete coverage.",
                 items = new[] { new { id = "object ID (package rows)", slot = "integer", at = "selector (object or file rows)",
                     name = "string|null", type = "string|null", count = "integer", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder, Wwise event association or FMOD rate and channels)", truncated = "boolean" } },
                 audioFormats = "exact platform keys on multi-format SoundWave objects", next = "string|null", selected = new { at = "selector", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder, Wwise event association or FMOD rate and channels)", nextOffset = "integer|null (strings)" },

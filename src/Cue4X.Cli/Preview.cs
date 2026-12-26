@@ -42,6 +42,17 @@ internal static class Preview
             "cue4x preview 'obj:<version>:Demo/Content/UI/T_Shield.uasset#1' --size 256\ncue4x preview 'file:<version>:Fixture/Content/Impulse.ogg' --duration-ms 25",
             new
             {
+                required = new[] { "path", "bytes" },
+                modes = new
+                {
+                    image = new { required = new[] { "partial", "items", "width", "height" },
+                        inputs = "1-16 Texture2D, Texture2DArray, TextureCube, PaperSprite, PaperFlipbook or PNG/JPG/JPEG/BMP/SVG IDs. --size excludes --duration-ms and --audio-format.",
+                        success = new[] { "number", "id", "width", "height" },
+                        failure = new[] { "number", "id", "code", "message", "hint" } },
+                    audio = new { required = new[] { "id", "sampleRateHz", "channels", "frames", "durationMs" },
+                        inputs = "One audio file or SoundWave. --audio-format requires a SoundWave key from inspect.", durationMs = "number" }
+                },
+                failure = ConversionError.BatchFailure,
                 id = "audio input ID", sampleRateHz = "audio integer", channels = "audio integer",
                 frames = "audio clip frames", durationMs = "actual audio clip milliseconds",
                 partial = "image boolean", path = "absolute WAV or PNG path", width = "pixels", height = "pixels", bytes = "integer",

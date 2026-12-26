@@ -79,6 +79,12 @@ public abstract class CliTestBase(CliHost host) : IClassFixture<CliHost>
         Assert.NotEmpty(diagnostic.GetProperty("hint").GetString()!);
     }
 
+    protected static void AssertRequired(JsonElement schema, JsonElement result, string key = "required")
+    {
+        foreach (var field in schema.GetProperty(key).EnumerateArray())
+            Assert.True(result.TryGetProperty(field.GetString()!, out _), field.GetString());
+    }
+
     protected static JsonElement JsonLine(string text)
     {
         Assert.EndsWith("\n", text);

@@ -6,6 +6,8 @@ namespace Cue4X.Cli;
 
 internal sealed record ConversionError(string Code, string Message, string Hint, string? Stage = null, int? Unavailable = null)
 {
+    internal const string BatchFailure = "Mixed results: stdout partial=true, stderr partial, exit 6. All items failed: empty stdout, one stderr JSON per item. First code sets exit: invalid_argument 2, not_found 3, ambiguous_source/stale_id/output_exists 4, otherwise 5. Request failures may have a single diagnostic. Failure stage is optional.";
+
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull

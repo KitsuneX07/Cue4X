@@ -13,6 +13,8 @@ public sealed class InspectTests(CliHost host) : CliTestBase(host)
     public async Task InspectRetainsSlotsAndPropertyOrdinalsAcrossProcesses()
     {
         await Failure(2, "invalid_argument", "inspect", "pkg:old:Shield");
+        var schema = JsonLine(await Success("schema", "inspect")).GetProperty("result");
+        var modes = schema.GetProperty("modes");
         var directory = Directory.CreateTempSubdirectory();
         try
         {
@@ -69,6 +71,9 @@ public sealed class InspectTests(CliHost host) : CliTestBase(host)
             var package = search.GetProperty("items")[0].GetProperty("id").GetString()!;
             await Check(5, "unsupported", "refs", package);
             var first = await Check(0, null, "inspect", package, "--limit", "1");
+            AssertRequired(schema, first);
+            AssertRequired(modes.GetProperty("package"), first);
+            AssertRequired(modes.GetProperty("package"), first.GetProperty("items")[0], "itemRequired");
             var token = first.GetProperty("next").GetString()!;
             var second = await Check(0, null, "inspect", package, "--cursor", token);
             var export = second.GetProperty("items")[0];
@@ -78,6 +83,9 @@ public sealed class InspectTests(CliHost host) : CliTestBase(host)
             var id = export.GetProperty("id").GetString()!;
             Assert.EndsWith("#1", id);
             var example = await Check(0, null, "inspect", id, "--fields", "name,value", "--limit", "1");
+            AssertRequired(schema, example);
+            AssertRequired(modes.GetProperty("children"), example);
+            AssertRequired(modes.GetProperty("children"), example.GetProperty("items")[0], "itemRequired");
             var exampleRow = example.GetProperty("items")[0];
             Assert.Equal(50, exampleRow.GetProperty("value").GetInt32());
             Assert.True(exampleRow.TryGetProperty("at", out _));
@@ -99,6 +107,9 @@ public sealed class InspectTests(CliHost host) : CliTestBase(host)
             var at = row.GetProperty("at").GetString()!;
             Assert.Equal("/1", at);
             var scalar = await Check(0, null, "inspect", id, "--at", at);
+            AssertRequired(schema, scalar);
+            AssertRequired(modes.GetProperty("selected"), scalar);
+            AssertRequired(modes.GetProperty("selected"), scalar.GetProperty("selected"), "itemRequired");
             var firstSlot = first.GetProperty("items")[0].GetProperty("id").GetString()!;
             var outgoing = await Check(0, null, "inspect", id, "--at", "/2");
             Assert.Equal(firstSlot, outgoing.GetProperty("selected").GetProperty("value").GetProperty("id").GetString());

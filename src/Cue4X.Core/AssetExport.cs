@@ -42,38 +42,39 @@ public static class AssetExport
                 try { type = slots[i].Type; }
                 catch (Exception) { throw new SelectionError("decode_failed"); }
                 if (type == null) throw new SelectionError("decode_failed");
-                if (Matches(type)) yield return id.Object(i).ToString();
+                if (Matches(type, format, mip, lod, nanite, morphs, materials)) yield return id.Object(i).ToString();
             }
         }
+    }
 
-        bool Matches(string type)
+    public static bool Matches(string type, string format, string? mip = null, string? lod = null,
+        string? nanite = null, bool morphs = false, bool materials = false)
+    {
+        if (morphs) return type == "SkeletalMesh";
+        if (nanite != null) return type == "StaticMesh";
+        if (lod != null && type is not ("StaticMesh" or "SkeletalMesh")) return false;
+        if (materials) return type is "StaticMesh" or "SkeletalMesh" or "World" or "BlueprintGeneratedClass";
+        return format switch
         {
-            if (morphs) return type == "SkeletalMesh";
-            if (nanite != null) return type == "StaticMesh";
-            if (lod != null && type is not ("StaticMesh" or "SkeletalMesh")) return false;
-            if (materials) return type is "StaticMesh" or "SkeletalMesh" or "World" or "BlueprintGeneratedClass";
-            return format switch
-            {
-                "audio" or "wav" => type == "SoundWave",
-                "gif" => type == "PaperFlipbook",
-                "png" or "webp" when mip == null && type is "PaperSprite" or "PaperFlipbook" => true,
-                "hdr" => type is "Texture2D" or "Texture2DArray",
-                "png" or "jpeg" or "webp" or "tga" => type is "Texture2D" or "Texture2DArray" or "TextureCube",
-                "material" or "material-png" => type == "MaterialInstanceConstant",
-                "cpp" => ObjectTypeRegistry.GetClass(type)?.IsAssignableTo(typeof(UClass)) == true,
-                "heightmap" or "weightmap" => type is "Landscape" or "LandscapeStreamingProxy" or "LandscapeComponent",
-                "abc" => type == "GroomAsset",
-                "uepose" => type == "PoseAsset",
-                "psa" or "ueanim" => type is "AnimSequence" or "AnimMontage" or "AnimComposite",
-                "psk" => type == "SkeletalMesh",
-                "pskx" or "uemodel" when type == "Skeleton" => true,
-                "usda" when type is "World" or "BlueprintGeneratedClass" or "Material" or "MaterialInstanceConstant"
-                    or "AnimSequence" or "AnimMontage" or "AnimComposite" => true,
-                "glb" or "pskx" or "uemodel" or "usda" => type is "StaticMesh" or "GeometryCollection" or
-                    "Landscape" or "LandscapeStreamingProxy" or "LandscapeComponent" || format != "pskx" && type == "SkeletalMesh",
-                _ => false
-            };
-        }
+            "audio" or "wav" => type == "SoundWave",
+            "gif" => type == "PaperFlipbook",
+            "png" or "webp" when mip == null && type is "PaperSprite" or "PaperFlipbook" => true,
+            "hdr" => type is "Texture2D" or "Texture2DArray",
+            "png" or "jpeg" or "webp" or "tga" => type is "Texture2D" or "Texture2DArray" or "TextureCube",
+            "material" or "material-png" => type == "MaterialInstanceConstant",
+            "cpp" => ObjectTypeRegistry.GetClass(type)?.IsAssignableTo(typeof(UClass)) == true,
+            "heightmap" or "weightmap" => type is "Landscape" or "LandscapeStreamingProxy" or "LandscapeComponent",
+            "abc" => type == "GroomAsset",
+            "uepose" => type == "PoseAsset",
+            "psa" or "ueanim" => type is "AnimSequence" or "AnimMontage" or "AnimComposite",
+            "psk" => type == "SkeletalMesh",
+            "pskx" or "uemodel" when type == "Skeleton" => true,
+            "usda" when type is "World" or "BlueprintGeneratedClass" or "Material" or "MaterialInstanceConstant"
+                or "AnimSequence" or "AnimMontage" or "AnimComposite" => true,
+            "glb" or "pskx" or "uemodel" or "usda" => type is "StaticMesh" or "GeometryCollection" or
+                "Landscape" or "LandscapeStreamingProxy" or "LandscapeComponent" || format != "pskx" && type == "SkeletalMesh",
+            _ => false
+        };
     }
 
     public static Artifact[] Write(LocalProfile profile, GameMount mount, ResourceIndex index,
