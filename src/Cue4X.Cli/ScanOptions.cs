@@ -9,10 +9,10 @@ internal sealed record ScanCoverage(int Packages, int Exports, int Failed, bool 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextCoverage? Text { get; init; }
     public bool Incomplete => Failed > 0 || Truncated || Text is { Unsupported: > 0 };
-    public static readonly object Shape = new { packages = "integer", exports = "integer", failed = "integer", truncated = "boolean", incomplete = "boolean", text = new { visited = "integer", matches = "integer", unsupported = "integer", mappingRequired = "integer", limit = "packages|exports|nodes|depth|null" } };
+    public static readonly object Shape = new { packages = "integer", exports = "integer", failed = "integer", truncated = "boolean", incomplete = "boolean", text = new { visited = "integer", matches = "integer", unsupported = "integer", mappingRequired = "integer", files = "integer", fileBytes = "integer", limit = "files|fileBytes|packages|exports|nodes|depth|null" } };
 }
 
-internal sealed record TextCoverage(int Visited, int Matches, int Unsupported, int MappingRequired, string? Limit);
+internal sealed record TextCoverage(int Visited, int Matches, int Unsupported, int MappingRequired, string? Limit, int Files, long FileBytes);
 
 internal sealed record ScanOptions(string? Mode, string? Type, string? Property, string? Value, string? Group)
 {
@@ -20,9 +20,11 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
     {
         if (Group is "directory" or "size")
             return kind is "package" or "file" && Mode == null && Type == null && Property == null && Value == null;
+        if (Mode == "text")
+            return kind is "package" or "file" or "all" && Type != "" && (Type == null || kind != "file") &&
+                query.Length > 0 && Group == null && Property == null && Value == null;
         if (kind != "package" || directory.Length + query.Length == 0 || Type == "" ||
             Group is not (null or "type")) return false;
-        if (Mode == "text") return query.Length > 0 && Group == null && Property == null && Value == null;
         if (Mode == "exports") return Property == null && Value == null;
         return Mode == "properties" && !string.IsNullOrEmpty(Property) && Group == null;
     }
@@ -43,6 +45,9 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
         var groups = new SortedDictionary<string, (long Count, long Bytes)>(StringComparer.Ordinal);
         var rows = new List<Search.Row>();
         var remaining = filter.Offset;
+        var files = 0;
+        long fileBytes = 0;
+        string? fileLimit = null;
         var packages = 0;
         var exports = 0;
         var failed = 0;
@@ -105,7 +110,7 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
 
         foreach (var row in filter.Compile().Find(index, token))
         {
-            var id = row.Id!;
+            if (row.Id is not { } id) continue;
             var target = index.Resolve(id.ToString());
             if (Mode == null)
             {
@@ -115,6 +120,33 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
                 Add(key, bytes);
                 if (truncated) break;
                 continue;
+            }
+            if (text != null && !id.IsPackage)
+            {
+                var file = target.File;
+                if (!TextScan.Candidate(file)) continue;
+                if (files == 100 || file.Size is >= 0 and <= 8388608 && fileBytes + file.Size > 33554432)
+                {
+                    fileLimit = files == 100 ? "files" : "fileBytes";
+                    truncated = true;
+                    break;
+                }
+                files++;
+                try
+                {
+                    if (file.Size is >= 0 and <= 8388608) fileBytes += file.Size;
+                    text.ReadFile(file, hit =>
+                    {
+                        if (remaining > 0) remaining--;
+                        else if (rows.Count <= filter.Size)
+                            rows.Add(new(id.ToString(), id.Path, "file", At: hit.At, Hit: hit));
+                    });
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { Failure(ex); }
+                progress?.Invoke(packages + files);
+                if (text.Limit == null) continue;
+                truncated = true;
+                break;
             }
             if (packages == 100)
             {
@@ -162,7 +194,7 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { Failure(ex); }
-            progress?.Invoke(packages);
+            progress?.Invoke(packages + files);
             if (truncated) break;
         }
         if (Group != null)
@@ -172,7 +204,7 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
             new(packages, exports, failed, truncated)
             {
                 Text = text == null ? null : new(text.Visited, text.Matches, text.Unsupported, mappingRequired,
-                    text.Limit ?? (truncated ? exports == 10000 ? "exports" : "packages" : null))
+                    text.Limit ?? fileLimit ?? (truncated ? exports == 10000 ? "exports" : "packages" : null), files, fileBytes)
             });
     }
 }

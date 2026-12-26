@@ -7,7 +7,7 @@ internal static class Jobs
     internal static readonly object Shape = new
     {
         id = "string", state = "queued|running|completed|failed|canceled",
-        packagesRead = "integer (packages, inventory resources or export attempts)", succeeded = "integer (pages or written items)", failed = "integer (attempts)", error = "string|null (failure code when failed)"
+        packagesRead = "integer (packages, text file attempts, inventory resources or export attempts)", succeeded = "integer (pages or written items)", failed = "integer (attempts)", error = "string|null (failure code when failed)"
     };
 
     internal const string Workflow = "With --async read top-level id from stdout. Poll cue4x jobs status <id>, then cue4x jobs result <id>. Jobs take no --profile. Wait and retry queue_full.";
@@ -36,7 +36,7 @@ internal static class Jobs
                 "list" => new { items = new[] { Shape } },
                 "result" => new
                 {
-                    items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", source = "text origin", index = "zero-based entry or row", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
+                    items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property or document selector", source = "text origin", offset = "Unicode scalar position in plain text", index = "zero-based entry or row", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
                     exportFields = new { written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute output", bytes = "integer", artifacts = "member receipts", code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only" },
                     failure = "Read stderr code and hint. Failed work can have no stdout. Export receipts can accompany all-failed or canceled results.",
                     modes = new

@@ -52,12 +52,12 @@ internal static class Search
         var text = new Argument<string>("text") { Arity = ArgumentArity.ZeroOrOne, Description = "Path substring by default. Required content substring for --scan text." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
         var under = new Option<string>("--under") { Description = "Directory path without trailing slash." };
-        var kind = new Option<string>("--kind") { Description = "package (default), file, directory or all." };
+        var kind = new Option<string>("--kind") { Description = "package (default), file, directory or all. Text defaults to all resources, skipping directories. --type restricts text to packages." };
         var children = new Option<bool>("--children") { Description = "Direct children only. Try --kind all --children to see folders at the root." };
         var ext = new Option<string>("--ext") { Description = "Final file extension, e.g. uasset." };
         var mode = new Option<string>("--match") { Description = "Case-insensitive literal substring (default), full-path glob (* and ? cross /) or non-backtracking regex (use ^ and $ to anchor)." };
         var fields = new Option<string>("--fields") { Description = $"Comma-separated {string.Join(',', SelectableFields)}. Retains resource IDs and directory paths." };
-        var scan = new Option<string>("--scan") { Description = "exports reads class metadata, properties decodes top-level tags. text searches decoded strings, names, display text and table entries by ordinal case-insensitive substring. Use --under to narrow. Up to 100 packages." };
+        var scan = new Option<string>("--scan") { Description = "exports reads class metadata, properties decodes top-level tags. text searches decoded strings, names, display text and table entries, plain text, Lua source, JSON strings and localization by ordinal case-insensitive substring. Use --under to narrow. Up to 100 packages plus 100 text files (8 MiB each, 32 MiB total)." };
         var objectType = new Option<string>("--type") { Description = "Exact export class with --scan." };
         var property = new Option<string>("--property") { Description = "Exact top-level name with --scan properties. Each occurrence retains at." };
         var value = new Option<string>("--value") { Description = "JSON scalar with --property (quoted string, number, boolean or null)." };
@@ -65,11 +65,11 @@ internal static class Search
         var background = new Option<bool>("--async") { Arity = ArgumentArity.Zero, Description = "Queue this page on Windows x64. Use jobs status and jobs result. Excludes --no-daemon." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
-        var command = new CliCommand("search", "Browse effective paths, group indexed sizes or explicitly scan package objects.",
+        var command = new CliCommand("search", "Browse effective paths, group indexed sizes or explicitly scan package objects and documents.",
             "cue4x search Shield --limit 5", new
             {
                 submission = Jobs.Shape, scan = ScanCoverage.Shape,
-                items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", source = "property|stringTable.key|stringTable.value|dataTable.name|dataTable.field", index = "zero-based table entry or row", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
+                items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property or document selector", source = "property|stringTable.key|stringTable.value|dataTable.name|dataTable.field|text|json.string|locres.namespace|locres.key|locres.translation|locmeta.nativeCulture|locmeta.nativeLocRes|locmeta.compiledCultures", offset = "Unicode scalar position in plain text", index = "zero-based table entry or row", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
                 scope = "present|missing|unknown", next = "string|null", partial = "boolean", coverage = new { sourceScope = "profile-root", gameCoverage = "unknown", mounted = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer", conflicts = "integer" }
             })
         {
@@ -108,11 +108,12 @@ internal static class Search
 
             var query = p.GetValue(text) ?? "";
             var directory = p.GetValue(under) ?? "";
-            var type = p.GetValue(kind) ?? "package";
+            var type = p.GetValue(kind) ?? (p.GetValue(scan) == "text" ? "all" : "package");
             var direct = p.GetValue(children);
             var extension = p.GetValue(ext);
             var match = p.GetValue(mode) ?? "literal";
             var options = new ScanOptions(p.GetValue(scan), p.GetValue(objectType), p.GetValue(property), p.GetValue(value), p.GetValue(group));
+            if (options.Mode == "text" && type == "all" && options.Type != null) type = "package";
             var requested = options.Mode != null || options.Type != null || options.Property != null || options.Value != null || options.Group != null;
             if (directory.EndsWith('/') || directory.EndsWith('\\'))
                 return Output.Invalid("Use --under Fixture/Content without a trailing slash.");
@@ -196,6 +197,7 @@ internal static class Search
             {
                 item["source"] = hit.Source;
                 item["context"] = hit.Context;
+                if (hit.Offset != null) item["offset"] = hit.Offset;
                 if (hit.Index != null) item["index"] = hit.Index;
             }
             if (row.Type != null) item["type"] = row.Type;

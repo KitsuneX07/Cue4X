@@ -49,6 +49,9 @@ internal static class Standalone
     private static bool LuaBytecode(ReadOnlySpan<byte> data) =>
         data.StartsWith("\x1bLua"u8) || data.StartsWith("\x1bLJ"u8);
 
+    internal static bool Searchable(GameFile file) =>
+        !BinaryConfig(file) && (PlainText(file) || file.Extension.ToLowerInvariant() is "json" or "locres" or "locmeta");
+
     public static Inspection Open(GameFile file, Func<byte[], string>? decodeLua = null)
     {
         if (!BinaryConfig(file) && PlainText(file))
