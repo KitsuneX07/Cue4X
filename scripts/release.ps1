@@ -52,7 +52,12 @@ function Test-IntegrationRegression {
     $pr = $pulls | Where-Object { $_.base.ref -eq 'main' -and $_.merged_at -and $_.merge_commit_sha -eq $env:GITHUB_SHA } | Select-Object -First 1
     if (!$pr) { throw 'Missing integration PR for main' }
     $runs = gh api "$repo/actions/workflows/integration.yml/runs?event=pull_request&head_sha=$($pr.head.sha)&status=success" | ConvertFrom-Json
-    $run = $runs.workflow_runs | Where-Object { $pr.number -in $_.pull_requests.number } | Select-Object -First 1
+    # After merge GitHub can return an empty PR list for the original check.
+    $run = $runs.workflow_runs | Where-Object {
+        $_.head_sha -ceq $pr.head.sha -and $_.head_branch -ceq $pr.head.ref -and
+        $_.head_repository.full_name -ceq $pr.head.repo.full_name -and
+        (!$_.pull_requests -or $pr.number -in $_.pull_requests.number)
+    } | Select-Object -First 1
     if (!$run) { throw 'No successful integration check for this PR' }
 
     # Reuse only the test result. Never execute anything downloaded from a PR.
