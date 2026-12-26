@@ -8,44 +8,46 @@ Use this guide for an installation request on Windows x64. Run PowerShell as the
 - The default skill is `%USERPROFILE%\.agents\skills\cue4x`. Reuse this single copy across compatible agents. If the host cannot discover it, ask the user for a different skills directory. Pass its absolute path as `-SkillsDirectory` to the installer. The script adds the `cue4x` subdirectory.
 - Check for an existing installation before copying anything. Keep all installation and build directories outside game directories. Preserve local changes to an existing skill.
 
-## Install a release
+## Install from a GitHub Release
 
-Before the first stable [GitHub release](https://github.com/KitsuneX07/Cue4X/releases), use the [source build](#build-before-the-first-release). If access fails, first distinguish an unavailable repository from an empty release list.
+Use only the [published release assets](https://github.com/KitsuneX07/Cue4X/releases) for Cue4X and its skill. No Git checkout, .NET SDK or separate skill download is needed. If the release or an asset is unavailable, report the failure and stop. Never fall back to source files or a branch snapshot.
 
-For a published release, resolve the version once. For a specific version, replace the first line with the requested stable tag assignment, including its leading `v`. Start in a directory without an existing `Cue4X` checkout.
+Resolve the latest stable tag once. For a requested version or an update with a selected tag, reuse that `$tag` instead of querying the latest release. Keep the leading `v`.
 
 ```powershell
-$tag = (Invoke-RestMethod 'https://api.github.com/repos/KitsuneX07/Cue4X/releases/latest').tag_name
-if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a stable release tag' }
-git clone --depth 1 --branch $tag https://github.com/KitsuneX07/Cue4X.git
-if ($LASTEXITCODE) { throw 'Could not check out the selected release' }
-Set-Location .\Cue4X
+$tag = (Invoke-RestMethod 'https://api.github.com/repos/KitsuneX07/Cue4X/releases/latest' -ErrorAction Stop).tag_name
 ```
 
-Review [install.ps1](install.ps1) and [uninstall.ps1](uninstall.ps1) from that tag. Pause other clients and wait for queued and running jobs to finish. From the checkout root install both components.
+Download the installer and its SHA-256 file for that tag to a fresh temporary directory. Check the download before extracting it.
 
 ```powershell
-.\install.ps1 -Version $tag.Substring(1) -WithSkill
+$ErrorActionPreference = 'Stop'
+if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a stable release tag' }
+$url = "https://github.com/KitsuneX07/Cue4X/releases/download/$tag/cue4x-installer.zip"
+$work = Join-Path $env:TEMP "cue4x-$([guid]::NewGuid())"
+New-Item -ItemType Directory -Path $work | Out-Null
+$zip = Join-Path $work 'cue4x-installer.zip'
+Invoke-WebRequest "$url.sha256" -UseBasicParsing -OutFile "$zip.sha256"
+Invoke-WebRequest $url -UseBasicParsing -OutFile $zip
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne (Get-Content -LiteralPath "$zip.sha256" -Raw).Trim()) {
+    throw 'Installer checksum mismatch'
+}
+$bundle = Join-Path $work 'installer'
+Expand-Archive -LiteralPath $zip -DestinationPath $bundle
+if ((Get-Content -LiteralPath "$bundle\version.txt" -Raw).Trim() -cne $tag.Substring(1)) { throw 'Unexpected installer version' }
+```
+
+Review `install.ps1` and `uninstall.ps1` inside `$bundle`. Pause other clients and wait for active jobs to finish. Run the verified installer with the same tag.
+
+```powershell
+& "$bundle\install.ps1" -Version $tag.Substring(1) -WithSkill
 $exe = "$env:LOCALAPPDATA\Cue4X\bin\cue4x.exe"
 $skill = "$env:USERPROFILE\.agents\skills\cue4x"
 ```
 
-For a custom location use the skill path printed by the installer. For an explicitly requested CLI-only install, omit `-WithSkill` and `-SkillsDirectory`. The installer checks the archive against the SHA-256 file from the same release and tests the executable before switching versions. It rejects downgrades. Upgrades stop the current session's idle daemon and retain one prior binary version under `backups`. A failed switch restores the previous installation. After an interruption inspect the backup before retrying.
+For a custom location add `-SkillsDirectory` and use the skill path printed by the installer. For an explicitly requested CLI-only install, omit both skill options and skip the skill checks below.
 
-## Build before the first release
-
-[Build from source](docs/development.md#build-from-source) in a persistent checkout. Use the resulting `$exe` and copy the complete skill from that checkout. For a custom destination set `$skillsDir` to the user's choice instead of the first assignment.
-
-```powershell
-$skillsDir = "$env:USERPROFILE\.agents\skills"
-$skill = Join-Path $skillsDir 'cue4x'
-if (Test-Path -LiteralPath $skill) { throw 'Review the existing skill before updating' }
-New-Item -ItemType Directory -Force -Path $skillsDir | Out-Null
-Copy-Item -LiteralPath .\skills\cue4x -Destination $skill -Recurse
-git rev-parse HEAD | Set-Content -LiteralPath "$skill\.cue4x-version" -Encoding ascii
-```
-
-Source copies are managed manually. Keep the commit ID with the executable path. To switch to a published release, preserve the source skill separately before running the release installer.
+The installer downloads `cue4x-win-x64.zip` and checks its SHA-256 file from the same release. It tests the executable before switching versions and rejects downgrades. Upgrades stop the current session's idle daemon and retain one prior binary version under `backups`. A failed switch restores the previous installation. After an interruption inspect the backup before retrying.
 
 ## Verify the installation
 
@@ -57,4 +59,4 @@ Get-Item -LiteralPath "$skill\SKILL.md"
 Get-Content -LiteralPath "$skill\.cue4x-version"
 ```
 
-Check each exit code and the JSON responses. For a release, compare both versions against the selected tag. Report the executable and skill paths, and verify the agent lists `cue4x`. If discovery requires a new session, report that check as pending. For command-line use in this shell only, run `$env:Path = "$(Split-Path -Parent $exe);$env:Path"`.
+Check each exit code and the JSON responses. Compare both versions against the selected tag. Once verified, clean up only the temporary download directory created above. Report the executable and skill paths, and verify the agent lists `cue4x`. If discovery requires a new session, report that check as pending. For command-line use in this shell only, run `$env:Path = "$(Split-Path -Parent $exe);$env:Path"`.
