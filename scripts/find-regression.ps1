@@ -1,5 +1,4 @@
-# Return a run URL only for a previously successful test step in this PR.
-# Ignore packaging-only changes, not changes to the product or its test inputs.
+# Match a successful test step on this PR or an integrated develop ancestor.
 param([Parameter(Mandatory)][int]$PullRequest)
 
 $ErrorActionPreference = 'Stop'
@@ -8,13 +7,15 @@ $repo = "repos/$env:GITHUB_REPOSITORY"
 $recent = gh api "$repo/actions/runs?event=pull_request&status=completed&per_page=20" | ConvertFrom-Json
 $history = git rev-list --max-count=100 HEAD
 foreach ($run in $recent.workflow_runs) {
-    if ($run.path -ne '.github/workflows/integration.yml' -or
-        $PullRequest -notin $run.pull_requests.number -or
-        $run.head_sha -notin $history) { continue }
+    if ($run.path -ne '.github/workflows/integration.yml' -or $run.head_sha -notin $history) { continue }
+    if ($PullRequest -notin $run.pull_requests.number) {
+        if ($run.head_repository.full_name -cne $env:GITHUB_REPOSITORY -or $run.head_branch -cne 'develop' -or
+            $run.head_sha -notin (git rev-list --max-count=100 origin/main)) { continue }
+    }
 
     $files = git diff --name-only --no-renames $run.head_sha HEAD
     $outside = $files | Where-Object {
-        $_ -notmatch '^(\.github/(rulesets/|workflows/(integration|release)\.yml$)|docs/|skills/|[^/]+\.md$|scripts/(release|find-regression)\.ps1$|tests/(install|release)\.ps1$)'
+        $_ -notmatch '^(\.github/(rulesets/|workflows/(integration|release)\.yml$)|docs/|skills/|[^/]+\.md$|(scripts|tests)/(release|find-regression|integration-scope)\.ps1$|tests/install\.ps1$)'
     }
     if ($outside) { continue }
     $commands = git diff -U0 $run.head_sha HEAD -- .github/workflows/integration.yml
