@@ -1,0 +1,58 @@
+name: Bug report
+description: Report a reproducible Cue4X problem after checking usage and dependencies.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use `[Bug] <component> — <symptom>`. Check open and closed issues first.
+        This is public. Report security concerns privately. Never include keys, credentials, private information, raw logs, configurations, assets or user files.
+  - type: textarea
+    id: cli
+    attributes:
+      label: CLI, Skill and Windows versions
+      description: Include Windows build and architecture. Mark unknown versions explicitly.
+    validations:
+      required: true
+  - type: textarea
+    id: minimal
+    attributes:
+      label: Minimal reproduction
+      description: Give numbered steps with synthetic names and minimal commands.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should happen?
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+      description: What happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: frequency
+    attributes:
+      label: Frequency
+      description: Give failures per attempt and any conditions.
+    validations:
+      required: true
+  - type: textarea
+    id: exit
+    attributes:
+      label: Exit and error codes
+      description: Include the numeric exit and stable error code or state unknown.
+    validations:
+      required: true
+  - type: textarea
+    id: sanitized
+    attributes:
+      label: Sanitized evidence
+      description: Include a short rewritten excerpt or synthetic text fixture. State none if unavailable.
+    validations:
+      required: true

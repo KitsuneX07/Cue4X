@@ -1,0 +1,44 @@
+name: Feature request
+description: Request a change to a Cue4X workflow.
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use `[Feature] <task>`. Check open and closed issues first.
+        This is public. Report security concerns privately. Never include keys, credentials, private information, raw logs, configurations, assets or user files.
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Who needs to accomplish what?
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Current limits
+      description: Describe the closest supported workflow and its limitation.
+    validations:
+      required: true
+  - type: textarea
+    id: desired
+    attributes:
+      label: Desired behavior
+      description: What should Cue4X do?
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: Input and output example
+      description: Use fictional input and show the proposed result.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Give observable checks for success.
+    validations:
+      required: true
