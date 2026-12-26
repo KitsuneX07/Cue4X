@@ -5,6 +5,7 @@ namespace Cue4X.Cli;
 internal sealed class CliCommand(string name, string description, string example, object result)
     : Command(name, description)
 {
+    public object? ProfileInput { get; init; }
     public string Example => example;
     public object Result => result;
     public string Cost { get; init; } = "Local, no profile or mount.";
@@ -67,6 +68,7 @@ internal static class Discovery
                 o.Name, o.Description, o.Required, type = o.ValueType == typeof(bool) ? "boolean" : (o.ValueType == typeof(int) || o.ValueType == typeof(int?)) ? "integer" : "string",
                 @default = o.HasDefaultValue ? o.GetDefaultValue() : null
             }),
+            task.ProfileInput,
             fields = task.Fields,
             task.Conversions,
             result = task.Result is Func<object> describe ? describe() : task.Result, task.Errors, task.Cost, task.Example, task.Recovery

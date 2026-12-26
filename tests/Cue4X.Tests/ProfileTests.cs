@@ -63,6 +63,66 @@ public sealed class ProfileTests(CliHost host) : CliTestBase(host)
         }
     }
 
+    [Fact]
+    public async Task ProfileSchemaDistinguishesDirectAndNamedInputs()
+    {
+        foreach (var verb in new[] { "check", "create", "update" })
+        {
+            var input = JsonLine(await Success("schema", "profile", verb)).GetProperty("profileInput");
+            var fields = input.GetProperty("fields");
+            Assert.True(fields.TryGetProperty("root", out _));
+            Assert.Equal(verb != "check", fields.TryGetProperty("mappingsEndpoint", out _));
+            Assert.Equal(verb != "check", fields.TryGetProperty("keysEndpoint", out _));
+            Assert.Contains("mappingsEndpoint", await Success("help", "profile", verb));
+        }
+    }
+
+    [Fact]
+    public async Task EndpointSourceIsOfflineAndFailuresPreserveSavedSettings()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var config = Path.Combine(folder.FullName, "config");
+            folder.CreateSubdirectory("data");
+            var file = Path.Combine(folder.FullName, "source.json");
+            var saved = Path.Combine(config, "Cue4X", "profiles", "demo.json");
+            const string json = """
+                {"root":"data","game":"GAME_UE4_26","mappingsEndpoint":{"url":"https://private.invalid/source","path":"$[0]['url','name']"}}
+                """;
+            async Task Check(string input, string field, string hint, params string[] args)
+            {
+                File.WriteAllText(file, input);
+                var result = await Run(["profile", ..args], folder.FullName, config);
+                Assert.Equal(2, result.Exit);
+                Assert.Empty(result.Stdout);
+                Assert.DoesNotContain("private", result.Stderr);
+                Assert.DoesNotContain(folder.FullName, result.Stderr);
+                var error = JsonLine(result.Stderr);
+                Assert.Equal(field, error.GetProperty("field").GetString());
+                Assert.Contains(hint, error.GetProperty("hint").GetString());
+            }
+
+            await Check(json, "mappingsEndpoint", "--from", "check", "./source.json");
+            await Check(json.Replace("\"data\"", "null"), "root", "string", "create", "demo", "--from", "./source.json");
+            Assert.False(File.Exists(saved));
+            File.WriteAllText(file, json);
+            var created = await Run(["profile", "create", "demo", "--from", "./source.json"], folder.FullName, config);
+            Assert.Equal(0, created.Exit);
+            Assert.Empty(created.Stderr);
+            Assert.Equal("demo", JsonLine(created.Stdout).GetProperty("name").GetString());
+            var original = File.ReadAllText(saved);
+            await Check(json.Replace("{\"root\"", "{\"mappings\":null,\"root\""), "mappingsEndpoint", "either", "update", "demo", "--from", "./source.json");
+            await Check(json.Replace("\"root\"", "\"unexpected\""), "unexpected", "unknown", "update", "demo", "--from", "./source.json");
+            await Check(json.Replace("\"root\"", "\"game\":null,\"root\""), "profile", "duplicate", "update", "demo", "--from", "./source.json");
+            Assert.Equal(original, File.ReadAllText(saved));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
     [Theory]
     [InlineData("root", "//example.invalid/share")]
     [InlineData("game", "1")]

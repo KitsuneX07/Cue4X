@@ -6,8 +6,9 @@ using CUE4Parse.UE4.Versions;
 
 namespace Cue4X.Core;
 
-public sealed class InvalidSetting(string field) : Exception
+public sealed class InvalidSetting(string field, string? hint = null) : Exception
 {
+    public string? Hint { get; } = hint;
     public string Field { get; } = field;
 }
 
@@ -65,6 +66,24 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
 
     public static LocalProfile ReadSaved(string file) => Parse(file, File.ReadAllText(file), true);
 
+    public static IReadOnlyDictionary<string, string> InputFields { get; } = new Dictionary<string, string>
+    {
+        ["root"] = "string (local directory)",
+        ["game"] = "string (exact preset ID)",
+        ["texturePlatform"] = "string (exact platform ID, default DesktopMobile)",
+        ["versioning"] = "object",
+        ["mappings"] = "string (local .usmap path)",
+        ["keysFile"] = "string (private local path)",
+        ["keysEndpoint"] = "object",
+        ["mappingsEndpoint"] = "object"
+    }.AsReadOnly();
+
+    public static IReadOnlyDictionary<string, string> EndpointFields { get; } = new Dictionary<string, string>
+    {
+        ["keysEndpoint"] = "keysFile",
+        ["mappingsEndpoint"] = "mappings"
+    }.AsReadOnly();
+
     public static LocalProfile Parse(string file, string json, bool named = false)
     {
         var directory = Path.GetDirectoryName(file)!;
@@ -73,22 +92,26 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
             AllowDuplicateProperties = false
         });
         var data = document.RootElement;
-        Fields(data, "profile", "root", "game", "texturePlatform", "versioning", "mappings", "keysFile", "mappingsEndpoint", "keysEndpoint");
+        Fields(data, "profile", InputFields.Keys.ToArray());
         MappingEndpoint? keys = null;
-        if (data.TryGetProperty("keysEndpoint", out var source))
-        {
-            if (!named || data.TryGetProperty("keysFile", out _) || source.ValueKind != JsonValueKind.Object ||
-                source.EnumerateObject().Any(p => p.Name is not ("url" or "path")))
-                throw new InvalidSetting("keysEndpoint");
-            keys = AuthorizedCache.Endpoint(Text(source, "url"), Text(source, "path"));
-        }
         MappingEndpoint? endpoint = null;
-        if (data.TryGetProperty("mappingsEndpoint", out var remote))
+        foreach (var (field, local) in EndpointFields)
         {
-            if (!named || data.TryGetProperty("mappings", out _) || remote.ValueKind != JsonValueKind.Object ||
+            if (!data.TryGetProperty(field, out var remote))
+                continue;
+            if (!named)
+                throw new InvalidSetting(field, "Use profile create NAME --from FILE or profile update NAME --from FILE offline, then profile check NAME.");
+            if (data.TryGetProperty(local, out _))
+                throw new InvalidSetting(field, $"Choose either {local} or {field}. Remove the other field.");
+            if (remote.ValueKind != JsonValueKind.Object ||
                 remote.EnumerateObject().Any(p => p.Name is not ("url" or "path")))
-                throw new InvalidSetting("mappingsEndpoint");
-            endpoint = MappingEndpoint.Create(Text(remote, "url"), Text(remote, "path"));
+                throw new InvalidSetting(field, "Supply an object containing only url and path strings.");
+            var url = Text(remote, "url", field);
+            var path = Text(remote, "path", field);
+            if (field == "keysEndpoint")
+                keys = AuthorizedCache.Endpoint(url, path);
+            else
+                endpoint = MappingEndpoint.Create(url, path);
         }
         string Input(string field) => Resolve(Text(data, field), directory, field);
 
@@ -163,24 +186,26 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
         return new FCustomVersion { Key = new FGuid(guid.ToString("N")), Version = number };
     }
 
-    private static string Text(JsonElement data, string field)
+    private static string Text(JsonElement data, string field, string? parent = null)
     {
-        if (!data.TryGetProperty(field, out var value) || value.ValueKind != JsonValueKind.String ||
+        if (!data.TryGetProperty(field, out var value))
+            throw new InvalidSetting(parent ?? field, $"Add the required nonblank string {field}.");
+        if (value.ValueKind != JsonValueKind.String ||
             string.IsNullOrWhiteSpace(value.GetString()))
-            throw new InvalidSetting(field);
+            throw new InvalidSetting(parent ?? field, $"Supply a nonblank string for {field}. Omit optional fields instead of using null.");
         return value.GetString()!;
     }
 
     private static void Fields(JsonElement data, string field, params string[] allowed)
     {
         if (data.ValueKind != JsonValueKind.Object)
-            throw new InvalidSetting(field);
+            throw new InvalidSetting(field, "Supply a JSON object.");
         foreach (var entry in data.EnumerateObject())
         {
             if (!allowed.Contains(entry.Name))
             {
                 var safe = entry.Name.Length is > 0 and <= 32 && entry.Name.All(char.IsAsciiLetter);
-                throw new InvalidSetting(safe ? entry.Name : field);
+                throw new InvalidSetting(safe ? entry.Name : field, "Remove the unknown field. See schema profile check or schema profile create for exact names.");
             }
         }
     }

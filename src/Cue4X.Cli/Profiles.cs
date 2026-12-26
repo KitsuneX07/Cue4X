@@ -10,12 +10,39 @@ internal static class Profiles
 {
     public const string Example = "cue4x profile check ./demo.json";
 
+    private static object Input(bool named) => new
+    {
+        location = named ? "--from" : "direct .json file",
+        required = new[] { "root", "game" },
+        fields = LocalProfile.InputFields.Where(pair => named || !LocalProfile.EndpointFields.ContainsKey(pair.Key))
+            .ToDictionary(),
+        nullable = false,
+        uniqueNames = true,
+        additionalProperties = false,
+        versioning = new
+        {
+            customVersions = "array of {Key: GUID string, Version: int32}",
+            options = "object of boolean values",
+            mapStructTypes = "object of {Key: string, Value: string} pairs"
+        },
+        saved = "Named profiles store resolved local paths and accept the same fields as --from.",
+        endpoints = named ? new
+        {
+            conflictsWith = LocalProfile.EndpointFields,
+            required = new[] { "url", "path" },
+            url = "string (authorized HTTPS)",
+            path = "string (selection expression)",
+            refresh = "Only profile update NAME without --from contacts configured endpoints. Requires at least one endpoint."
+        } : null
+    };
+
     public static Command Create()
     {
-        var file = new Argument<string>("name-or-file") { Description = "Saved name or local .json file. Resolve inputs beside it." };
+        var file = new Argument<string>("name-or-file") { Description = "Saved name or local .json file. Resolve inputs beside it. Require root and game strings. mappingsEndpoint and keysEndpoint require a saved name. See schema profile check." };
         var check = new CliCommand("check", "Validate a local profile and its inputs offline.", Example,
             new { game = "string", root = "boolean", mappings = "boolean|null", keysFile = "boolean|null" })
         {
+            ProfileInput = Input(false),
             Cost = "Local reads only, no mount or network.",
             Errors = ["invalid_argument", "invalid_field", "io_error", "internal"],
             Recovery = "Check root and game in the JSON and verify access to configured files.",
@@ -41,7 +68,7 @@ internal static class Profiles
     private static Command Save(bool update)
     {
         var name = new Argument<string>("name") { Description = "Saved name without a .json suffix." };
-        var from = new Option<string>("--from") { Required = !update, HelpName = "file", Description = "Source JSON profile." };
+        var from = new Option<string>("--from") { Required = !update, HelpName = "file", Description = "Offline JSON with root and game strings. Use mappings or mappingsEndpoint, keysFile or keysEndpoint. Each endpoint requires HTTPS url and path strings. See schema profile create." };
         var verb = update ? "update" : "create";
         var description = update
             ? "Refresh mappingsEndpoint and keysEndpoint over HTTPS or replace settings offline with --from."
@@ -51,6 +78,7 @@ internal static class Profiles
             : new { name = "string", game = "string" };
         var command = new CliCommand(verb, description, $"cue4x profile {verb} demo --from ./demo.json", result)
         {
+            ProfileInput = Input(true),
             Cost = update ? "HTTPS only on explicit refresh. --from is offline." : "Validate local inputs and save resolved settings.",
             Errors = ["invalid_argument", "invalid_field", "io_error", "output_exists", "internal"],
             Recovery = "Check profile list, source settings and local input access."
@@ -147,7 +175,7 @@ internal static class Profiles
     {
         var profile = LocalProfile.ReadSaved(Saved(name));
         if (profile.MappingsEndpoint == null && profile.KeysEndpoint == null)
-            throw new InvalidSetting("mappingsEndpoint");
+            throw new InvalidSetting("mappingsEndpoint", "Configure mappingsEndpoint or keysEndpoint with profile update NAME --from FILE before refreshing.");
         if (Validate(ProfileCheck.Check(profile.LocalInputs())) is int failure)
             return failure;
         try
@@ -249,12 +277,12 @@ internal static class Profiles
         catch (InvalidSetting error)
         {
             return Output.Error(Exit.InvalidRequest, "invalid_field", "Invalid or unsupported profile setting.",
-                "Check the field name, type and exact preset or platform spelling.", error.Field);
+                error.Hint ?? "Check the field name, type and exact preset or platform spelling.", error.Field);
         }
         catch (JsonException)
         {
             return Output.Error(Exit.InvalidRequest, "invalid_argument", "Invalid profile JSON.",
-                "Use a JSON object with unique fields including root and game.");
+                "Remove duplicate fields and check JSON syntax. Include root and game.", "profile");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

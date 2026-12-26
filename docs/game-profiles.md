@@ -37,6 +37,8 @@ A minimal profile needs an explicit directory and a preset. This illustrative `d
 | `keysFile` | Optional private local file of authorized keys. Accept a GUID-to-key map or the FModel main key and GUID-indexed dynamic key structure. |
 | `mappingsEndpoint`, `keysEndpoint` | Optional remote sources for a named profile. Each specifies a user-approved HTTPS `url` and an FModel-compatible JSON selection `path`. |
 
+Run `cue4x schema profile check` for direct JSON and `cue4x schema profile create` for named sources. Read `profileInput.fields` for the accepted names and types. Use unique, case-sensitive names and omit absent optional values. All strings must be nonblank. A direct file accepts local inputs only. For each named source choose at most one of `mappings` and `mappingsEndpoint`, and at most one of `keysFile` and `keysEndpoint`. Both endpoints require string fields `url` and `path`. Creation and replacement with `--from` work offline. Check the saved name offline. Only an explicitly authorized `profile update NAME` without `--from` refreshes configured endpoints.
+
 Use the selected preset's defaults for omitted settings. Follow the [FModel versioning conventions](https://github.com/4sval/FModel/blob/0c760dfd06083879bda7cc4b657ea9d6cff4c76c/FModel/Settings/VersioningSettings.cs) for custom version records, boolean options and map key/value type pairs. Pass them to CUE4Parse as overrides. Reject unsupported settings with the offending field name. Never silently switch presets.
 
 ## Reuse a profile
