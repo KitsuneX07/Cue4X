@@ -93,6 +93,15 @@ public sealed class MetadataTests(CliHost host) : CliTestBase(host)
             return default;
         }
 
+        async Task<JsonElement> Info(params string[] options)
+        {
+            string[] args = ["info", .. options];
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == 0, result.Stderr);
+            Assert.Empty(result.Stderr);
+            return JsonLine(result.Stdout);
+        }
+
         static JsonElement Read(JsonElement item) =>
             JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(item.GetProperty("path").GetString()!));
 
@@ -127,12 +136,30 @@ public sealed class MetadataTests(CliHost host) : CliTestBase(host)
             Assert.Equal(summary.GetProperty("totalHeaderSize").GetInt32(), exports[0].GetProperty("serialOffset").GetInt32());
             await Check(4, "output_exists", ["export", package, ..options]);
 
+            Assert.False((await Info()).TryGetProperty("mappingProbe", out _));
+            var absent = (await Info("--probe-mappings")).GetProperty("mappingProbe");
+            Assert.Equal("notLoaded", absent.GetProperty("status").GetString());
+            Assert.Equal(0, absent.GetProperty("attempted").GetInt32());
             var mapped = (await Check(0, null, "search", "Mapped"))[0].GetProperty("id").GetString()!;
             await Check(5, "mapping_required", ["export", mapped, ..options]);
             string[] properties = ["--format", "json", "--output", "out"];
             await Check(5, "mapping_required", ["export", mapped, ..properties]);
             File.Copy(Path.Combine(fixtures, "mapped/Probe.usmap"), Path.Combine(directory.FullName, "Probe.usmap"));
             File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data","mappings":"Probe.usmap"}""");
+            var plain = await Info();
+            Assert.True(plain.GetProperty("mappings").GetBoolean());
+            var report = await Info("--probe-mappings");
+            var probe = report.GetProperty("mappingProbe");
+            Assert.Equal("unknown", probe.GetProperty("buildCompatibility").GetString());
+            Assert.Equal(1, probe.GetProperty("attempted").GetInt32());
+            Assert.Equal(1, probe.GetProperty("succeeded").GetInt32());
+            var samples = probe.GetProperty("samples").EnumerateArray().ToArray();
+            Assert.Contains(samples, sample => sample.GetProperty("id").GetString()!.Contains("Shield") &&
+                sample.GetProperty("reason").GetString() == "tagged");
+            var evidence = Assert.Single(samples, sample => sample.GetProperty("reason").GetString() == "emptyTableMissingType");
+            Assert.Contains("Mapped", evidence.GetProperty("id").GetString());
+            Assert.Equal(1, evidence.GetProperty("properties").GetInt32());
+            Assert.Equal(plain.GetRawText(), (await Info()).GetRawText());
             mapped = (await Check(0, null, "search", "Mapped"))[0].GetProperty("id").GetString()!;
             package = (await Check(0, null, "search", "Shield"))[0].GetProperty("id").GetString()!;
             File.WriteAllLines(Path.Combine(directory.FullName, "ids.txt"), [package, mapped]);
@@ -143,6 +170,19 @@ public sealed class MetadataTests(CliHost host) : CliTestBase(host)
             var tag = Read(result[0]).GetProperty("objects")[0].GetProperty("properties")[0];
             Assert.Equal("Score", tag.GetProperty("name").GetString());
             Assert.Equal(73, tag.GetProperty("value").GetInt32());
+
+            File.WriteAllText(Path.Combine(root.FullName, "Broken.pak"), "broken");
+            string[] partialArgs = ["info", "--probe-mappings"];
+            var partial = await Run(independent ? [.. partialArgs, "--no-daemon"] : partialArgs, directory.FullName, config, profile);
+            Assert.Equal(6, partial.Exit);
+            Assert.Equal("partial", JsonLine(partial.Stderr).GetProperty("code").GetString());
+            var partialSummary = JsonLine(partial.Stdout);
+            Assert.True(partialSummary.GetProperty("partial").GetBoolean());
+            Assert.Equal(1, partialSummary.GetProperty("coverage").GetProperty("skipped").GetInt32());
+            Assert.Equal(1, partialSummary.GetProperty("mappingProbe").GetProperty("succeeded").GetInt32());
+
+            File.WriteAllText(Path.Combine(directory.FullName, "Probe.usmap"), "broken");
+            await Check(5, "mount_failed", "info", "--probe-mappings");
         }
         finally
         {

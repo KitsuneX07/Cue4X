@@ -81,7 +81,11 @@ public sealed class CliTests(CliHost host) : CliTestBase(host)
         Assert.Equal(["id", "path"], Names(await Success("schema", "refs")));
         Assert.Empty(Names(await Success("schema", "export")));
         Assert.Empty(Names(await Success("schema", "preview")));
-        Assert.Empty(Names(await Success("schema", "info")));
+        var info = await Success("schema", "info");
+        Assert.Empty(Names(info));
+        Assert.Contains("--probe-mappings", await Success("help", "info"));
+        Assert.Contains("--probe-mappings", info);
+        Assert.Equal("unknown", JsonLine(info).GetProperty("result").GetProperty("mappingProbe").GetProperty("buildCompatibility").GetString());
     }
 
     [Fact]

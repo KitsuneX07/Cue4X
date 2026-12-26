@@ -6,6 +6,62 @@ namespace Cue4X.Tests;
 public sealed class MountTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
+    public void MappingProbeBoundsAndMissingTypes()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+            var data = directory.CreateSubdirectory("data");
+            var map = Path.Combine(directory.FullName, "Probe.usmap");
+            var bytes = File.ReadAllBytes(Path.Combine(fixtures, "mapped/Probe.usmap"));
+            File.WriteAllBytes(map, bytes);
+            var profile = LocalProfile.Parse(Path.Combine(directory.FullName, "demo.json"),
+                """{"game":"GAME_UE4_27","root":"data","mappings":"Probe.usmap"}""");
+
+            MappingProbe Read()
+            {
+                using var mount = GameMount.Open(profile);
+                return MappingProbe.Run(profile, mount.Info, default).MappingProbe!;
+            }
+
+            File.Copy(Path.Combine(fixtures, "Base.pak"), Path.Combine(data.FullName, "Base.pak"));
+            var tagged = Read();
+            Assert.Equal("sampled", tagged.Status);
+            Assert.Equal(0, tagged.Succeeded);
+            Assert.Contains(tagged.Samples, sample => sample.Reason == "tagged");
+
+            File.Copy(Path.Combine(fixtures, "mapped/Probe.pak"), Path.Combine(data.FullName, "Probe.pak"));
+            // The synthetic v0 table starts with the length-prefixed Probe name.
+            "Other"u8.CopyTo(bytes.AsSpan(17));
+            File.WriteAllBytes(map, bytes);
+            var unrelated = Read();
+            Assert.Equal(0, unrelated.Succeeded);
+            Assert.Contains(unrelated.Samples, sample => sample.Reason == "missingType");
+
+            "Probe"u8.CopyTo(bytes.AsSpan(17));
+            bytes[^8] = 1; // Map slot one instead of the required zero.
+            File.WriteAllBytes(map, bytes);
+            var conflict = Read();
+            Assert.Equal(0, conflict.Succeeded);
+            Assert.Contains(conflict.Samples, sample => sample.Reason == "unknownPropertyIndex");
+
+            for (var i = 0; i <= tagged.Limit; i++)
+                File.WriteAllText(Path.Combine(data.FullName, $"A{i:D2}.uasset"), "broken");
+            var bounded = Read();
+            Assert.True(bounded.Truncated);
+            Assert.Equal(bounded.Limit, bounded.Scanned);
+            Assert.Equal(0, bounded.Succeeded);
+            Assert.Contains(bounded.Samples, sample => sample.Reason == "decodeFailed");
+            Assert.Equal(bounded.Samples.OrderBy(sample => ResourceId.Parse(sample.Id).Path, StringComparer.Ordinal), bounded.Samples);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
     public async Task InfoCountsLoadedScriptMetadataAndReportsMissingPayloads()
     {
         var directory = Directory.CreateTempSubdirectory();
