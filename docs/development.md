@@ -8,6 +8,12 @@ At a milestone, open a PR from `develop` to `main`. The Windows job checks the p
 
 To check an integration early, run `gh workflow run integration.yml --ref develop` once the workflow is on `main`. This requests both suites. Only the PR run counts for merging.
 
+### Branch and tag rules
+
+[Main](../.github/rulesets/main.json) requires a PR against the current base, resolved discussions and a passing `Cue4X / PR` from GitHub Actions. No second maintainer is required. After a merge commit, fast-forward `develop` to the merged `main` if it has no new work. If it has advanced, integrate `main` back through a PR into `develop`. Keep both branches. [Version tags](../.github/rulesets/versions.json) can be created once. Publish fixes under a new version.
+
+The JSON files describe the intended GitHub rules. Editing a file does not apply it. Before changing a rule, list `gh api repos/KitsuneX07/Cue4X/rulesets`, save the current ruleset by ID and test the new conditions on a disposable ref. Apply the reviewed file to that ID with `gh api --method PUT repos/KitsuneX07/Cue4X/rulesets/ID --input FILE`. Check the effective rules and a real PR. To recover, restore the saved writable fields or disable only the new ruleset. Verify a replacement check name before retiring the old one.
+
 ## Build from source
 
 On Windows x64, use Git, the .NET 10 SDK, CMake, and the Visual Studio C++ build tools. Choose a short checkout path outside any game directory. If you already have the repository, start at its root and skip the clone.
