@@ -7,18 +7,43 @@ namespace Cue4X.Core;
 internal sealed class WwiseBank : MediaBank
 {
     private long scanned;
+    private readonly WwiseLookup? lookup;
+    internal readonly List<(uint Id, int Offset, uint? Folder, WwiseEvents Graph)> Banks = [];
 
     private readonly Dictionary<int, (WwiseEvents Graph, WwiseEvents.Node Root)> events = [];
     private readonly ResourceIndex? mount;
     private readonly bool inspect;
     private ILookup<string, WwiseEvents.Link>? streams;
-    private int records;
+    private readonly WwiseBank? streamOwner;
+    private ILookup<string, WwiseEvents.Link>? mountedStreams;
 
-    internal WwiseBank(GameFile file, ResourceIndex? index = null) : base(file)
+    internal WwiseBank(GameFile file, WwiseBank owner) : base(file)
+    {
+        inspect = true;
+        streamOwner = owner;
+        Parse(file.Extension);
+    }
+
+    private IEnumerable<WwiseEvents.Link> MountedStreams(string id)
+    {
+        if (streamOwner != null) return streamOwner.MountedStreams(id);
+        if (mount == null) return [];
+        mountedStreams ??= mount.Entries.Where(row => row.Id.Path.EndsWith(".wem", StringComparison.OrdinalIgnoreCase))
+            .Select(row => (Name: Path.GetFileNameWithoutExtension(row.Id.Path), Link: new WwiseEvents.Link("matched", fileId: row.Id.ToString())))
+            .Concat(mount.Conflicts.Where(row => row.Path.EndsWith(".wem", StringComparison.OrdinalIgnoreCase))
+                .Select(row => (Name: Path.GetFileNameWithoutExtension(row.Path), Link: new WwiseEvents.Link("ambiguous", path: row.Path))))
+            .ToLookup(pair => pair.Name, pair => pair.Link);
+        return mountedStreams[id];
+    }
+    private int records;
+    internal int RecordCount => records;
+
+    internal WwiseBank(GameFile file, ResourceIndex? index = null, bool crossBank = false) : base(file)
     {
         mount = index;
         inspect = index != null;
         Parse(file.Extension);
+        if (crossBank) lookup = new WwiseLookup(index!, file, this);
     }
 
     internal WwiseBank(byte[] bytes) : base(bytes)
@@ -40,9 +65,15 @@ internal sealed class WwiseBank : MediaBank
         var entry = Entries[i];
         if (events.TryGetValue(i, out var item))
             return new($"/{i}", entry.Id, entry.Source, new { index = i, offset = entry.Offset, bytes = entry.Bytes,
-                folder = entry.Folder, association = item.Graph.Resolve(item.Root, data, Streams) });
+                folder = entry.Folder, association = item.Graph.Resolve(item.Root, data, Streams, lookup) });
         return new($"/{i}", entry.Id, entry.Source, new { index = i, offset = entry.Offset, bytes = entry.Bytes, folder = entry.Folder });
     }));
+
+    internal IEnumerable<WwiseEvents.Link> Candidates(WwiseEvents graph, uint target, WwiseEvents.Link edge)
+    {
+        foreach (var link in graph.Candidates(target, edge, data, Streams))
+            yield return link.index is int i ? link with { folder = Entries[i].Folder } : link;
+    }
 
     private IEnumerable<WwiseEvents.Link> Streams(uint id)
     {
@@ -50,23 +81,16 @@ internal sealed class WwiseBank : MediaBank
         {
             var files = Entries.Select((entry, i) => (entry, i)).Where(pair => pair.entry.Source == "stream")
                 .Select(pair => (pair.entry.Id, new WwiseEvents.Link("matched", index: pair.i)));
-            if (mount != null)
-            {
-                files = files.Concat(mount.Entries.Where(row => row.Id.Path.EndsWith(".wem", StringComparison.OrdinalIgnoreCase))
-                    .Select(row => (Path.GetFileNameWithoutExtension(row.Id.Path), new WwiseEvents.Link("matched", fileId: row.Id.ToString()))))
-                    .Concat(mount.Conflicts.Where(row => row.Path.EndsWith(".wem", StringComparison.OrdinalIgnoreCase))
-                        .Select(row => (Path.GetFileNameWithoutExtension(row.Path), new WwiseEvents.Link("ambiguous", path: row.Path))));
-            }
             streams = files.ToLookup(pair => pair.Item1, pair => pair.Item2);
         }
-        var matches = streams[id.ToString()];
+        var matches = streams[id.ToString()].Concat(MountedStreams(id.ToString()));
         if (!matches.Any()) yield return new("missingMedia");
         else if (matches.Skip(1).Any())
             foreach (var match in matches) yield return match with { status = "ambiguous" };
         else yield return matches.First();
     }
 
-    private void Bank(int start, int size, string source)
+    private void Bank(int start, int size, string source, uint? folder = null)
     {
         // Multiple package rows can address the same bank. Bound repeated parsing too.
         scanned += size;
@@ -88,7 +112,11 @@ internal sealed class WwiseBank : MediaBank
             {
                 Require(bytes >= 8);
                 if (Word(at) <= 125) throw new SelectionError("unsupported");
-                if (inspect) graph = new WwiseEvents(Word(at), Word(at + 4));
+                if (inspect)
+                {
+                    graph = new WwiseEvents(Word(at), Word(at + 4));
+                    Banks.Add((Word(at + 4), start, folder, graph));
+                }
             }
             else if (tag.SequenceEqual("BKHD"u8)) throw new SelectionError("decode_failed");
             else if (tag.SequenceEqual("DIDX"u8))
@@ -168,7 +196,7 @@ internal sealed class WwiseBank : MediaBank
                 var folder = Word(fields + 12);
                 Require(offset >= (ulong)end && offset <= (ulong)data.Length && bytes > 0 && offset + bytes <= (ulong)data.Length);
                 if (section == 16)
-                    Bank((int)offset, (int)bytes, $"bank/{folder}/{id}");
+                    Bank((int)offset, (int)bytes, $"bank/{folder}/{id}", folder);
                 else
                     Add(new(external ? "external" : "stream", id.ToString(), (int)offset, (int)bytes, folder));
             }

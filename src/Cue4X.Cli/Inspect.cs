@@ -18,6 +18,7 @@ internal static class Inspect
         var fields = new Option<string>("--fields") { Description = $"Comma-separated {string.Join(',', PackageFields)} for package rows or {string.Join(',', ItemFields)} for object/file rows. Retains id or at." };
         var offset = new Option<int?>("--offset") { Description = "Selected string start in Unicode scalars (default 0)." };
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
+        var crossBank = new Option<bool>("--cross-bank") { Arity = ArgumentArity.Zero, Description = "BNK/PCK only. Scan mounted banks for v140 direct Play candidates by nonzero bank ID, Sound and media. Even one candidate cannot prove ownership." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
         var command = new CliCommand("inspect", "Inspect Wwise v140 event associations or SoundWave audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, plain text such as txt, ini, csv, tsv, yaml, yml, xml, md, log, cfg, json5, verse, usda, uproject, uplugin, py, js, html, css, cs, sql and other pinned FModel text types, lua, luac (optional Lua 5.3 pseudocode via CUE4X_UNLUAC), json, locres, locmeta, AssetRegistry.bin (UE4.27 v6 or UE5.8/UE6.0 cooked v24), BinaryConfig.ini (ten branches), GlobalShaderCache.bin (header only, declared resource count), stinfo, ushaderbytecode, ushadercode, upipelinecache, GameFeatureVersePaths.bin (Verse path lookup), udic (Oodle dictionary header)).",
@@ -27,7 +28,7 @@ internal static class Inspect
                 items = new[] { new { id = "object ID (package rows)", slot = "integer", at = "selector (object or file rows)",
                     name = "string|null", type = "string|null", count = "integer", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder, Wwise event association or FMOD rate and channels)", truncated = "boolean" } },
                 audioFormats = "exact platform keys on multi-format SoundWave objects", next = "string|null", selected = new { at = "selector", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder, Wwise event association or FMOD rate and channels)", nextOffset = "integer|null (strings)" },
-                association = "Wwise event value: version, bankId, eventId, status, complete, links (status, actionId, soundId, mediaId, targetBankId, actionOffset, soundOffset, scope, index, fileId or conflict path)",
+                association = "Wwise event value: version, bankId, eventId, status, complete, links (status, actionId, soundId, mediaId, targetBankId, actionOffset, soundOffset, scope, index, fileId or conflict path, targetFileId, bankFolder and bankOffset for cross-bank candidates, folder for package media. candidate indicates evidence only, complete=false indicates incomplete coverage)",
                 partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
             })
         {
@@ -38,6 +39,7 @@ internal static class Inspect
             Fields = SelectableFields
         };
         command.Add(independent);
+        command.Add(crossBank);
         command.Add(target);
         command.Add(profile);
         command.Add(at);
@@ -57,6 +59,9 @@ internal static class Inspect
             try
             {
                 var id = ResourceId.Parse(p.GetValue(target)!);
+                var scan = p.GetValue(crossBank);
+                if (scan && (id.IsPackage || System.IO.Path.GetExtension(id.Path).ToLowerInvariant() is not (".bnk" or ".pck")))
+                    throw new SelectionError("invalid_argument");
                 var package = id.IsPackage && id.Slot == null;
                 var slicing = start.HasValue || count.HasValue;
                 if (package && (selector != null || slicing) || start < 0 || count is < 1 or > 4096 ||
@@ -82,13 +87,14 @@ internal static class Inspect
                         return Output.Error(Exit.InvalidRequest, "invalid_field", "Unknown inspect field.", string.Join(",", allowed), field);
 
                 var key = JsonSerializer.Serialize(new { target = id.ToString(), selector, projection });
+                if (scan) key += "--cross-bank";
                 if (token != null && !ResourceId.ValidVersion(token.Split('.')[0])) return Paging.InvalidCursor();
                 var paging = new Paging("inspect", id.Version, key);
                 if (paging.Validate(size, token, out var position) is int failure) return failure;
                 if (string.IsNullOrWhiteSpace(selection))
                     return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile or set CUE4X_PROFILE.");
                 var settings = Profiles.Read(selection);
-                var query = new Query(id.ToString(), path.ToArray(), position, size, projection, start, count);
+                var query = new Query(id.ToString(), path.ToArray(), position, size, projection, start, count, CrossBank: scan);
                 var (info, _, result, _, _) = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, query);
                 if (new Paging("inspect", info.Version, key).Validate(size, token, out _) is int invalid) return invalid;
                 if (result!.Error == "invalid_cursor") return Paging.InvalidCursor();
@@ -133,7 +139,7 @@ internal static class Inspect
     internal sealed record Page(Dictionary<string, object?>[]? Items = null, bool More = false,
         Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null);
 
-    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false)
+    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false)
     {
         public Page Read(GameMount mount, Func<ResourceIndex> index, CancellationToken cancellation = default)
         {
@@ -161,7 +167,7 @@ internal static class Inspect
                     return new(rows, Position + rows.Length < imports.Matches.Count,
                         Scanned: imports.Scanned, Skipped: imports.Skipped);
                 }
-                var node = Inspection.Open(mount, index(), id, data => LuaDecoder.Decode(data, cancellation)).Select(Path);
+                var node = Inspection.Open(mount, index(), id, data => LuaDecoder.Decode(data, cancellation), CrossBank).Select(Path);
                 if ((Start != null || Length != null) && node.Value is not string)
                     return new(Error: "invalid_argument");
                 if (node.Children == null)

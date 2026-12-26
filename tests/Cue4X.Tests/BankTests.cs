@@ -458,6 +458,11 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
                 40,0,0,0, 124,0,0,0, .. "SND "u8, 124,0,0,0, .. pair
             ];
             void Save(string name, byte[] content) => File.WriteAllBytes(Path.Combine(root.FullName, name), content);
+            Save("Question.bnk", WwiseTests.Bank([8,0,0,0], WwiseTests.Play(8, 10, 2), WwiseTests.Sound(10, 42)));
+            var answer = WwiseTests.Bank([], WwiseTests.Sound(10, 42));
+            answer[12] = 2;
+            answer[^1] = 73;
+            Save("Answer.bnk", answer);
             Save("Links.bnk", WwiseTests.Bank([8,0,0,0, 9,0,0,0], WwiseTests.Play(8, 10), WwiseTests.Play(9, 11),
                 WwiseTests.Sound(10, 42), WwiseTests.Sound(11, 43, 2)));
             Save("43.wem", [0,0]);
@@ -579,6 +584,20 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             Assert.Equal("matched", links.GetProperty("status").GetString());
             Assert.Equal(1, links.GetProperty("links")[0].GetProperty("index").GetInt32());
             Assert.Equal(Track("43.wem"), links.GetProperty("links")[1].GetProperty("fileId").GetString());
+            var question = Track("Question.bnk");
+            var basic = (await Check(0, null, "inspect", question))[0].GetProperty("value").GetProperty("association");
+            Assert.Equal("crossBank", basic.GetProperty("links")[0].GetProperty("status").GetString());
+            var evidence = (await Check(0, null, "inspect", question, "--cross-bank"))[0].GetProperty("value").GetProperty("association");
+            Assert.False(evidence.GetProperty("complete").GetBoolean()); // Damaged.bnk
+            var hit = Assert.Single(evidence.GetProperty("links").EnumerateArray());
+            Assert.Equal("candidate", hit.GetProperty("status").GetString());
+            Assert.Equal(Track("Answer.bnk"), hit.GetProperty("targetFileId").GetString());
+            var extracted = (await Check(0, null, "export", hit.GetProperty("targetFileId").GetString()!,
+                "--format", "media", "--output", "answer"))[0].GetProperty("artifacts")[0];
+            Assert.Equal(hit.GetProperty("index").GetInt32(), extracted.GetProperty("index").GetInt32());
+            Assert.Equal(2, extracted.GetProperty("bytes").GetInt32());
+            Assert.Equal(new byte[] { 0, 73 }, File.ReadAllBytes(extracted.GetProperty("path").GetString()!));
+            await Check(2, "invalid_argument", "inspect", Track("43.wem"), "--cross-bank");
             var toolbox = Track("Toolbox.bnk");
             var streams = Track("Streams.pck");
             var broken = Track("Damaged.bnk");
@@ -592,6 +611,7 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             var rows = response.GetProperty("items");
             Assert.Single(rows.EnumerateArray());
             var next = response.GetProperty("next").GetString()!;
+            await Check(2, "invalid_cursor", "inspect", toolbox, "--cursor", next, "--cross-bank");
             var more = await Check(0, null, "inspect", toolbox, "--cursor", next);
             Assert.Equal("/1", more[0].GetProperty("at").GetString());
             Assert.Equal("7", rows[0].GetProperty("name").GetString());
