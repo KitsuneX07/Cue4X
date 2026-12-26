@@ -64,6 +64,7 @@ internal static class EmbeddedExport
                         var suffix = bank switch
                         {
                             AwbBank or AcbBank => $"{entry.Id}.adx",
+                            FmodBank when entry.Source == "fsb/mpeg" => "mp3",
                             FmodBank when entry.Source == "fsb/vorbis" => "ogg",
                             FmodBank => entry.Source == "fsb/pcm16" ? "pcm" : "wav",
                             _ => $"{entry.Id}.wem"

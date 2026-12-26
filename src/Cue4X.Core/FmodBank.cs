@@ -47,6 +47,14 @@ internal sealed class FmodBank : MediaBank
             return result;
         }
 
+        if (entry.Source == "fsb/mpeg")
+        {
+            var output = new byte[entry.Bytes];
+            var length = Mp3Frames(entry.Offset, entry.Offset + entry.Bytes, entry.Rate!.Value, entry.Channels!.Value, output);
+            Array.Resize(ref output, length);
+            return output;
+        }
+
         if (vorbisHeaders.TryGetValue(entry.Offset, out var vorbis))
             return RebuildVorbis(entry, vorbis.Setup, vorbis.Samples);
 
@@ -145,7 +153,7 @@ internal sealed class FmodBank : MediaBank
         Require(length >= 60);
         var codec = (FmodAudioType)Word(start + 24);
         if (Word(start + 4) != 1 || codec is not (FmodAudioType.PCM8 or FmodAudioType.PCM16 or FmodAudioType.PCM32 or
-            FmodAudioType.GCADPCM or FmodAudioType.IMAADPCM or FmodAudioType.FADPCM or FmodAudioType.VORBIS)) throw new SelectionError("unsupported");
+            FmodAudioType.GCADPCM or FmodAudioType.IMAADPCM or FmodAudioType.FADPCM or FmodAudioType.MPEG or FmodAudioType.VORBIS)) throw new SelectionError("unsupported");
         var count = Word(start + 8);
         var headers = Word(start + 12);
         var names = Word(start + 16);
@@ -176,15 +184,21 @@ internal sealed class FmodBank : MediaBank
             var samples = (long)(bits >> 34);
             var source = "fsb/" + codec.ToString().ToLowerInvariant();
             var bytes = samples * channels;
-            if (vorbis)
+            if (vorbis || codec == FmodAudioType.MPEG)
             {
-                Require(header <= nameTable - 16 && samples > 0 && offset >= previousEnd && offset < start + length);
-                var chunk = Word(header + 8);
-                var lengthBytes = (int)(chunk >> 1 & 0xffffff);
-                if (chunk >> 25 != 11 || (chunk & 1) != 0) throw new SelectionError("unsupported");
-                Require(lengthBytes >= 4 && lengthBytes <= nameTable - header - 12);
-                var setup = Word(header + 12);
-                header += 12 + lengthBytes;
+                Require(samples > 0 && offset >= previousEnd && offset < start + length);
+                uint setup = 0;
+                if (vorbis)
+                {
+                    Require(header <= nameTable - 16);
+                    var chunk = Word(header + 8);
+                    var lengthBytes = (int)(chunk >> 1 & 0xffffff);
+                    if (chunk >> 25 != 11 || (chunk & 1) != 0) throw new SelectionError("unsupported");
+                    Require(lengthBytes >= 4 && lengthBytes <= nameTable - header - 12);
+                    setup = Word(header + 12);
+                    header += 12 + lengthBytes;
+                }
+                else header += stride;
                 var end = start + length;
                 if (i + 1 < count)
                 {
@@ -194,8 +208,16 @@ internal sealed class FmodBank : MediaBank
                     Require(limit > offset && limit < end);
                     end = (int)limit;
                 }
-                bytes = VorbisBytes((int)offset, end);
-                vorbisHeaders.Add((int)offset, (setup, (int)samples));
+                if (vorbis)
+                {
+                    bytes = VorbisBytes((int)offset, end);
+                    vorbisHeaders.Add((int)offset, (setup, (int)samples));
+                }
+                else
+                {
+                    bytes = end - offset;
+                    Mp3Frames((int)offset, end, Rates[rate], channels, null);
+                }
             }
             else if (gc)
             {
@@ -227,11 +249,48 @@ internal sealed class FmodBank : MediaBank
                     for (var channel = 0; channel < channels; channel++)
                         Require(data[frame + channel * 4 + 2] <= 88);
             }
-            if (!vorbis) header += stride;
+            if (!vorbis && codec != FmodAudioType.MPEG) header += stride;
             previousEnd = (int)(offset + bytes);
             Add(new(source, Entries.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), (int)offset, (int)bytes, Rate: Rates[rate], Channels: channels));
         }
         Require(header == nameTable);
+    }
+
+    // vgmstream fsb5.c and mpeg_custom_utils.c (MPEG_FSB): one stream,
+    // each Layer III frame independently rounded up to four bytes.
+    private int Mp3Frames(int start, int end, int rate, int channels, byte[]? output)
+    {
+        ReadOnlySpan<int> high = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+        ReadOnlySpan<int> low = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+        ReadOnlySpan<int> rates = [44100, 48000, 32000];
+        var at = start;
+        var written = 0;
+        while (at < end)
+        {
+            if (end - at < 32 && !data.AsSpan(at, end - at).ContainsAnyExcept((byte)0))
+            {
+                Require(written > 0);
+                return written;
+            }
+            Require(end - at >= 4);
+            var header = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(at));
+            var version = (int)(header >> 19 & 3);
+            var bitrate = (int)(header >> 12 & 15);
+            var frequency = (int)(header >> 10 & 3);
+            Require(header >> 21 == 0x7ff && version != 1 && bitrate != 15 && frequency != 3 && (header & 3) != 2);
+            if ((header >> 17 & 3) != 1 || bitrate == 0) throw new SelectionError("unsupported");
+            var divisor = version switch { 3 => 1, 2 => 2, _ => 4 };
+            var hz = rates[frequency] / divisor;
+            Require((hz == rate || hz == 11025 && rate == 11000) && ((header >> 6 & 3) == 3 ? 1 : 2) == channels);
+            var size = (version == 3 ? 144000 * high[bitrate] : 72000 * low[bitrate]) / hz + (int)(header >> 9 & 1);
+            Require(size <= end - at);
+            if (output != null) data.AsSpan(at, size).CopyTo(output.AsSpan(written));
+            written += size;
+            at += size;
+            if (at < end) at += (-size & 3);
+        }
+        Require(at == end && written > 0);
+        return written;
     }
 
     private int VorbisBytes(int start, int end)
