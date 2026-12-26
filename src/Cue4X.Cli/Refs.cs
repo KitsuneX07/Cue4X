@@ -32,7 +32,7 @@ internal static class Refs
                 next = "string|null", partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", outside = "integer", failed = "integer" }
             })
         {
-            Cost = "Read IoStore headers or a matching Pak index. Without a usable index each Pak page scans packages. Run index build for repeated Pak queries.",
+            Cost = "Read IoStore headers or a matching Pak index under Cue4X/indexes in the caller’s configuration home. Without a usable index each Pak page scans packages. Run index build for repeated Pak queries.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
                 "ambiguous_source", "profile_required", "mount_failed", "unsupported", "daemon_unavailable", "partial"],
             Recovery = "Search again for current IDs. Check coverage, archive access and package headers.",

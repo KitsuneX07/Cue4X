@@ -23,7 +23,7 @@ internal static class Daemon
         Encoding.UTF8.GetBytes($"{WindowsIdentity.GetCurrent().User}|{Session}|{AssemblyFile.ToUpperInvariant()}|{Environment.ProcessPath}")));
 
     private sealed record Request(Guid Build, string Action, string? Profile = null, bool Saved = false,
-        Search.Filter? Filter = null, Inspect.Query? Inspection = null, string[]? Fields = null, string? Id = null, Export.Query? Export = null, Preview.Query? Preview = null, Versions.Query? Inventory = null, bool ProbeMappings = false);
+        Search.Filter? Filter = null, Inspect.Query? Inspection = null, string[]? Fields = null, string? Id = null, Export.Query? Export = null, Preview.Query? Preview = null, Versions.Query? Inventory = null, bool ProbeMappings = false, string? IndexHome = null);
     private sealed record Reply(bool Running, int Opens = 0, int Hits = 0, MountInfo? Info = null,
         bool Mismatch = false, Search.Page? Page = null, bool TimedOut = false, Inspect.Page? Inspection = null, JobQueue.Response? Jobs = null, Export.Result? Export = null, Preview.Result? Preview = null);
 
@@ -85,15 +85,16 @@ internal static class Daemon
     public static (MountInfo Info, Search.Page? Page, Inspect.Page? Inspection, Export.Result? Export, Preview.Result? Preview) Query(string selection, LocalProfile settings,
         bool independent, Search.Filter? filter, CancellationToken cancellation, Inspect.Query? inspection = null, Export.Query? export = null, Preview.Query? preview = null, bool probeMappings = false)
     {
+        var file = Profiles.Location(selection);
+        var indexHome = inspection?.Incoming == true ? Profiles.ConfigHome : null;
         if (independent || !Supported)
         {
             using var session = new MountSession();
-            return session.Use(settings, (mount, index) => (probeMappings ? MappingProbe.Run(settings, mount.Info, cancellation) : mount.Info, filter?.Find(mount, index, cancellation), inspection?.Read(mount, index, cancellation, Profiles.Location(selection)), export?.Run(settings, mount, index, cancellation), preview?.Run(settings, mount, index)), cancellation);
+            return session.Use(settings, (mount, index) => (probeMappings ? MappingProbe.Run(settings, mount.Info, cancellation) : mount.Info, filter?.Find(mount, index, cancellation), inspection?.Read(mount, index, cancellation, indexHome == null ? null : IndexBuild.Location(file, settings, indexHome)), export?.Run(settings, mount, index, cancellation), preview?.Run(settings, mount, index)), cancellation);
         }
 
-        var file = Profiles.Location(selection);
         var saved = !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
-        var request = new Request(Build, preview != null ? "preview" : export != null ? "export" : inspection != null ? "inspect" : filter == null ? "info" : "search", file, saved, filter, inspection, Export: export, Preview: preview, ProbeMappings: probeMappings);
+        var request = new Request(Build, preview != null ? "preview" : export != null ? "export" : inspection != null ? "inspect" : filter == null ? "info" : "search", file, saved, filter, inspection, Export: export, Preview: preview, ProbeMappings: probeMappings, IndexHome: indexHome);
         Reply reply;
         try
         {
@@ -373,7 +374,7 @@ internal static class Daemon
                 else
                 {
                     (info, page, inspection, export, preview) = mounts.Use(profile, (mount, index) =>
-                        (mount.Info, request.Filter?.Find(mount, index), request.Inspection?.Read(mount, index, cancellation, request.Profile), request.Export?.Run(profile, mount, index), request.Preview?.Run(profile, mount, index)));
+                        (mount.Info, request.Filter?.Find(mount, index), request.Inspection?.Read(mount, index, cancellation, IndexBuild.Location(request.Profile!, profile, request.IndexHome)), request.Export?.Run(profile, mount, index), request.Preview?.Run(profile, mount, index)));
                 }
             }
             catch (RegexMatchTimeoutException)

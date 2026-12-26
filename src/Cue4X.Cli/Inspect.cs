@@ -173,7 +173,7 @@ internal static class Inspect
 
     internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null)
     {
-        public Page Read(GameMount mount, Func<ResourceIndex> index, CancellationToken cancellation = default, string? profileFile = null)
+        public Page Read(GameMount mount, Func<ResourceIndex> index, CancellationToken cancellation = default, string? indexFile = null)
         {
             try
             {
@@ -189,7 +189,7 @@ internal static class Inspect
                 {
                     if (!id.IsPackage || id.Slot != null || Path.Length != 0 || Start != null || Length != null ||
                         Fields.Any(field => !Refs.SelectableFields.Contains(field))) return new(Error: "invalid_argument");
-                    var imports = PackageImports.Incoming(index(), Target, mount, cancellation, profileFile == null ? null : profileFile + ".refs");
+                    var imports = PackageImports.Incoming(index(), Target, mount, cancellation, indexFile);
                     if (Position > 0 && Position >= imports.Matches.Count) return new(Error: "invalid_cursor");
                     var rows = imports.Matches.Skip(Position).Take(Size).Select(source =>
                     {

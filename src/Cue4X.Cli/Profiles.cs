@@ -92,20 +92,14 @@ internal static class Profiles
         return command;
     }
 
-    internal static string DirectoryPath
-    {
-        get
-        {
-            var config = Environment.GetEnvironmentVariable("CUE4X_CONFIG_HOME") ??
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            if (!Path.IsPathFullyQualified(config))
-                throw new IOException();
-            return ProfileDirectory(config);
-        }
-    }
+    internal static string ConfigHome => Environment.GetEnvironmentVariable("CUE4X_CONFIG_HOME") ??
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+
+    internal static string DirectoryPath => ProfileDirectory(ConfigHome);
 
     private static string ProfileDirectory(string config)
     {
+        if (!Path.IsPathFullyQualified(config)) throw new IOException();
         var directory = Path.Combine(LocalProfile.Resolve(config, Environment.CurrentDirectory, "config"), "Cue4X", "profiles");
         for (var current = new DirectoryInfo(directory); current != null; current = current.Parent)
         {
