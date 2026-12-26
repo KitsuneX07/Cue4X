@@ -70,7 +70,7 @@ internal static class Search
             {
                 submission = Jobs.Shape, scan = ScanCoverage.Shape,
                 items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
-                scope = "present|missing|unknown", next = "string|null", partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", conflicts = "integer" }
+                scope = "present|missing|unknown", next = "string|null", partial = "boolean", coverage = new { sourceScope = "profile-root", gameCoverage = "unknown", mounted = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer", conflicts = "integer" }
             })
         {
             Cost = "Index only by default. --scan reads up to 100 packages and 10000 exports per page. Properties decodes objects.",
@@ -202,7 +202,7 @@ internal static class Search
         {
             items, scope = result.Scope, next = paging.Next(page.Length > size, offset + size),
             partial = info.Partial || conflicts > 0 || result.Scan?.Incomplete == true,
-            coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable, conflicts }
+            coverage = new { sourceScope = "profile-root", gameCoverage = "unknown", info.Mounted, info.LooseFiles, scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable, conflicts }
         };
         if (result.Scan != null)
             Output.Json(new { items, output.scope, output.next, output.partial, output.coverage, scan = result.Scan,

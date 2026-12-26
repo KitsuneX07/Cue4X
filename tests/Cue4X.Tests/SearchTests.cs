@@ -6,6 +6,74 @@ namespace Cue4X.Tests;
 public sealed class SearchTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
+    public async Task SearchCountsConflictsOutsideTheRequestedPrefix()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            var root = directory.CreateSubdirectory("data");
+            var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+            File.Copy(Path.Combine(fixtures, "Base.pak"), Path.Combine(root.FullName, "Base.pak"));
+            foreach (var name in new[] { "Base_1_P.pak", "Other_1_P.pak" })
+                File.Copy(Path.Combine(fixtures, "Base_1_P.pak"), Path.Combine(root.FullName, name));
+
+            var info = await Run(["info"], profile: profile);
+            Assert.Equal(0, info.Exit);
+            Assert.Empty(info.Stderr);
+            Assert.False(JsonLine(info.Stdout).GetProperty("partial").GetBoolean());
+            var result = await Run(["search", "--under", "Absent"], profile: profile);
+            Assert.Equal(4, result.Exit);
+            Assert.Equal("ambiguous_source", JsonLine(result.Stderr).GetProperty("code").GetString());
+            var page = JsonLine(result.Stdout);
+            Assert.Equal("unknown", page.GetProperty("scope").GetString());
+            Assert.True(page.GetProperty("partial").GetBoolean());
+            var coverage = page.GetProperty("coverage");
+            Assert.Equal(3, coverage.GetProperty("scanned").GetInt32());
+            Assert.Equal(0, coverage.GetProperty("skipped").GetInt32());
+            Assert.Equal(1, coverage.GetProperty("conflicts").GetInt32());
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PartialMountPreservesVisibleScope(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            var root = directory.CreateSubdirectory("data");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Base.pak"), Path.Combine(root.FullName, "Base.pak"));
+            File.WriteAllText(Path.Combine(root.FullName, "broken.pak"), "broken");
+            foreach (var (prefix, scope) in new[] { ("Absent", "unknown"), ("Fixture/Content", "present") })
+            {
+                string[] args = ["search", "NoSuchAsset", "--under", prefix];
+                var result = await Run(independent ? [..args, "--no-daemon"] : args, profile: profile);
+                Assert.Equal(6, result.Exit);
+                Assert.Equal("partial", JsonLine(result.Stderr).GetProperty("code").GetString());
+                var page = JsonLine(result.Stdout);
+                Assert.Empty(page.GetProperty("items").EnumerateArray());
+                Assert.Equal(scope, page.GetProperty("scope").GetString());
+                Assert.True(page.GetProperty("partial").GetBoolean());
+                var coverage = page.GetProperty("coverage");
+                Assert.Equal("profile-root", coverage.GetProperty("sourceScope").GetString());
+                Assert.Equal("unknown", coverage.GetProperty("gameCoverage").GetString());
+                Assert.Equal(1, coverage.GetProperty("mounted").GetInt32());
+                Assert.Equal(0, coverage.GetProperty("looseFiles").GetInt32());
+                Assert.Equal(1, coverage.GetProperty("scanned").GetInt32());
+                Assert.Equal(1, coverage.GetProperty("skipped").GetInt32());
+                Assert.Equal(0, coverage.GetProperty("conflicts").GetInt32());
+            }
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
     public async Task SearchPagesEffectivePathsAcrossProcesses()
     {
         await Failure(2, "invalid_field", "search", "--fields", "type");
