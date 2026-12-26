@@ -169,6 +169,15 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
                 Assert.Equal("invalid_argument", rest[0].GetProperty("code").GetString());
                 Assert.Contains("duplicate", rest[0].GetProperty("hint").GetString());
             }
+            var limit = Path.Combine(directory.FullName, "limit.txt");
+            File.WriteAllLines(limit, Enumerable.Repeat(package, 100));
+            var full = await Check(6, "partial", "export", "--ids-file", "limit.txt", "--format", "json", "--output", "full");
+            Assert.Equal(100, full.GetArrayLength());
+            Assert.True(full[0].GetProperty("written").GetBoolean());
+            File.AppendAllLines(limit, [package]);
+            await Check(2, "invalid_argument", "export", "--ids-file", "limit.txt", "--format", "json", "--output", "oversized");
+            Assert.False(Directory.Exists(Path.Combine(directory.FullName, "oversized")));
+
             var shield = await ObjectId("Shield", 1);
             File.WriteAllLines(Path.Combine(directory.FullName, "slots.txt"), [shield, shield[..^1] + "999"]);
             var slots = await Check(6, "partial", "export", "--ids-file", "slots.txt", "--format", "png", "--output", "slots");
