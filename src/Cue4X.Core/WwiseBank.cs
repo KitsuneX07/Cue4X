@@ -8,9 +8,28 @@ internal sealed class WwiseBank : MediaBank
 {
     private long scanned;
 
-    internal WwiseBank(GameFile file) : base(file)
+    private readonly Dictionary<int, (WwiseEvents Graph, WwiseEvents.Node Root)> events = [];
+    private readonly ResourceIndex? mount;
+    private readonly bool inspect;
+    private ILookup<string, WwiseEvents.Link>? streams;
+    private int records;
+
+    internal WwiseBank(GameFile file, ResourceIndex? index = null) : base(file)
     {
-        if (file.Extension.Equals("pck", StringComparison.OrdinalIgnoreCase))
+        mount = index;
+        inspect = index != null;
+        Parse(file.Extension);
+    }
+
+    internal WwiseBank(byte[] bytes) : base(bytes)
+    {
+        inspect = true;
+        Parse("bnk");
+    }
+
+    private void Parse(string extension)
+    {
+        if (extension.Equals("pck", StringComparison.OrdinalIgnoreCase))
             Package();
         else
             Bank(0, data.Length, "bank");
@@ -19,8 +38,33 @@ internal sealed class WwiseBank : MediaBank
     internal override Inspection Page() => new("", null, "wwise", null, new Inspection.ChildrenList(Entries.Count, i =>
     {
         var entry = Entries[i];
+        if (events.TryGetValue(i, out var item))
+            return new($"/{i}", entry.Id, entry.Source, new { index = i, offset = entry.Offset, bytes = entry.Bytes,
+                folder = entry.Folder, association = item.Graph.Resolve(item.Root, data, Streams) });
         return new($"/{i}", entry.Id, entry.Source, new { index = i, offset = entry.Offset, bytes = entry.Bytes, folder = entry.Folder });
     }));
+
+    private IEnumerable<WwiseEvents.Link> Streams(uint id)
+    {
+        if (streams == null)
+        {
+            var files = Entries.Select((entry, i) => (entry, i)).Where(pair => pair.entry.Source == "stream")
+                .Select(pair => (pair.entry.Id, new WwiseEvents.Link("matched", index: pair.i)));
+            if (mount != null)
+            {
+                files = files.Concat(mount.Entries.Where(row => row.Id.Path.EndsWith(".wem", StringComparison.OrdinalIgnoreCase))
+                    .Select(row => (Path.GetFileNameWithoutExtension(row.Id.Path), new WwiseEvents.Link("matched", fileId: row.Id.ToString()))))
+                    .Concat(mount.Conflicts.Where(row => row.Path.EndsWith(".wem", StringComparison.OrdinalIgnoreCase))
+                        .Select(row => (Path.GetFileNameWithoutExtension(row.Path), new WwiseEvents.Link("ambiguous", path: row.Path))));
+            }
+            streams = files.ToLookup(pair => pair.Item1, pair => pair.Item2);
+        }
+        var matches = streams[id.ToString()];
+        if (!matches.Any()) yield return new("missingMedia");
+        else if (matches.Skip(1).Any())
+            foreach (var match in matches) yield return match with { status = "ambiguous" };
+        else yield return matches.First();
+    }
 
     private void Bank(int start, int size, string source)
     {
@@ -29,6 +73,7 @@ internal sealed class WwiseBank : MediaBank
         if (scanned > 64 * 1024 * 1024) throw new SelectionError("unsupported");
         var end = start + size;
         Require(size >= 16 && data.AsSpan(start, 4).SequenceEqual("BKHD"u8));
+        WwiseEvents? graph = null;
         int? index = null, payload = null;
         var count = 0;
         var length = 0;
@@ -43,6 +88,7 @@ internal sealed class WwiseBank : MediaBank
             {
                 Require(bytes >= 8);
                 if (Word(at) <= 125) throw new SelectionError("unsupported");
+                if (inspect) graph = new WwiseEvents(Word(at), Word(at + 4));
             }
             else if (tag.SequenceEqual("BKHD"u8)) throw new SelectionError("decode_failed");
             else if (tag.SequenceEqual("DIDX"u8))
@@ -67,8 +113,17 @@ internal sealed class WwiseBank : MediaBank
                     Require(at + bytes - cursor >= 5);
                     var record = Word(cursor + 1);
                     Require(record >= 4 && record <= at + bytes - cursor - 5);
-                    if (data[cursor] == 4)
-                        Add(new($"{source}/unresolvedEvent", Word(cursor + 5).ToString(), cursor, 0));
+                    var node = new WwiseEvents.Node(data[cursor], Word(cursor + 5), cursor + 9, (int)record - 4);
+                    if (graph != null)
+                    {
+                        if (++records <= 100000) graph.Record(node);
+                        else graph.Limit();
+                    }
+                    if (node.Type == 4)
+                    {
+                        if (graph != null) events.Add(Entries.Count, (graph, node));
+                        Add(new($"{source}/unresolvedEvent", node.Id.ToString(), cursor, 0));
+                    }
                     cursor += 5 + (int)record;
                 }
                 Require(cursor == at + bytes);
@@ -82,6 +137,7 @@ internal sealed class WwiseBank : MediaBank
             var offset = Word(row + 4);
             var bytes = Word(row + 8);
             Require(bytes > 0 && offset + (long)bytes <= length);
+            graph?.Media(Word(row), Entries.Count);
             Add(new(source, Word(row).ToString(), payload!.Value + (int)offset, (int)bytes));
         }
     }

@@ -10,9 +10,9 @@ internal abstract class MediaBank
     internal readonly List<Entry> Entries = [];
     protected readonly byte[] data;
 
-    internal static MediaBank Open(GameFile file, ResourceIndex index) => file.Extension.ToLowerInvariant() switch
+    internal static MediaBank Open(GameFile file, ResourceIndex index, bool inspect = false) => file.Extension.ToLowerInvariant() switch
     {
-        "bnk" or "pck" => new WwiseBank(file),
+        "bnk" or "pck" => new WwiseBank(file, inspect ? index : null),
         "acb" => new AcbBank(file, index),
         "awb" => new AwbBank(file),
         "bank" or "fsb" => new FmodBank(file),

@@ -33,6 +33,7 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
         var inspectSchema = await Success("schema", "inspect");
         Assert.Contains("channels", inspectSchema);
         Assert.Contains("bank row", inspectSchema);
+        Assert.Contains("association", inspectSchema);
     }
 
     // Two synthetic 48 kHz mono blocks with different predictors and nonzero alignment fill.
@@ -457,6 +458,9 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
                 40,0,0,0, 124,0,0,0, .. "SND "u8, 124,0,0,0, .. pair
             ];
             void Save(string name, byte[] content) => File.WriteAllBytes(Path.Combine(root.FullName, name), content);
+            Save("Links.bnk", WwiseTests.Bank([8,0,0,0, 9,0,0,0], WwiseTests.Play(8, 10), WwiseTests.Play(9, 11),
+                WwiseTests.Sound(10, 42), WwiseTests.Sound(11, 43, 2)));
+            Save("43.wem", [0,0]);
             Save("Pulse.fsb", solo);
             Save("Frames.fsb", Mpeg());
             var damaged = Mpeg();
@@ -571,6 +575,10 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
                 .Single(file => Path.GetFileName(file.GetProperty("path").GetString()) == name)
                 .GetProperty("id").GetString()!;
 
+            var links = (await Check(0, null, "inspect", Track("Links.bnk")))[0].GetProperty("value").GetProperty("association");
+            Assert.Equal("matched", links.GetProperty("status").GetString());
+            Assert.Equal(1, links.GetProperty("links")[0].GetProperty("index").GetInt32());
+            Assert.Equal(Track("43.wem"), links.GetProperty("links")[1].GetProperty("fileId").GetString());
             var toolbox = Track("Toolbox.bnk");
             var streams = Track("Streams.pck");
             var broken = Track("Damaged.bnk");
@@ -590,6 +598,7 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             rows = await Check(0, null, "inspect", toolbox);
             Assert.Equal("42", rows[1].GetProperty("name").GetString());
             Assert.Equal(56, rows[1].GetProperty("value").GetProperty("offset").GetInt32());
+            Assert.Equal("noActions", rows[0].GetProperty("value").GetProperty("association").GetProperty("status").GetString());
             Assert.Equal("bank/unresolvedEvent", rows[0].GetProperty("type").GetString());
             string[] options = ["--format", "media", "--output", "out"];
             await Check(5, "decode_failed", ["export", broken, .. options]);
