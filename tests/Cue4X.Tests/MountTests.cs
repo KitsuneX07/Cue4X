@@ -49,6 +49,12 @@ public sealed class MountTests(CliHost host) : CliTestBase(host)
             Assert.Empty(first.Stderr);
             var summary = JsonLine(first.Stdout);
             Assert.Equal(1, summary.GetProperty("mounted").GetInt32());
+            var coverage = summary.GetProperty("coverage");
+            Assert.Equal("profile-root", coverage.GetProperty("sourceScope").GetString());
+            Assert.Equal("unknown", coverage.GetProperty("gameCoverage").GetString());
+            Assert.Equal(1, coverage.GetProperty("mounted").GetInt32());
+            Assert.Equal(0, coverage.GetProperty("looseFiles").GetInt32());
+            Assert.False(coverage.TryGetProperty("conflicts", out _));
             Assert.False(summary.GetProperty("mappings").GetBoolean());
             var explicitFile = await Run(["info", "--profile", profile], profile: "missing");
             Assert.Equal(first, explicitFile);
