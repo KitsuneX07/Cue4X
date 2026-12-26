@@ -16,7 +16,7 @@ Unless the user requests a review or a stopping point, the lead agent is authori
 1. Review the diff and verify the change. Use one Conventional Commit per logical step.
 2. Push the branch and open or update one pull request per independent change with `gh pr create --base develop`. These PRs rely on local verification. Reuse relevant results from development.
 3. Merge into `develop`, verify the remote merge and sync local `develop`. Remove only merged task branches and worktrees once all work is preserved. Report PR links, verification results and any blockers.
-4. At an integration milestone, the lead opens one PR from `develop` to `main`. Monitor required checks, resolve failures through `develop`, then merge with a merge commit and verify remote and local `main`. Preserve both long-lived branches. Publishing a version requires a separate maintainer request.
+4. At an integration milestone, the lead opens one PR from `develop` to `main`. Monitor required checks, resolve failures through `develop`, then merge with a merge commit and verify remote and local `main`. [Sync develop](docs/development.md#branch-and-tag-rules) afterwards. Preserve both long-lived branches. Publishing a version requires a separate maintainer request.
 
 ## Implementation
 
