@@ -79,15 +79,23 @@ public static class AssetExport
         };
     }
 
+    public sealed class Batch
+    {
+        internal readonly HashSet<string> Paths = new(StringComparer.OrdinalIgnoreCase);
+        internal readonly Dictionary<string, MaterialExport> Materials = new(StringComparer.Ordinal);
+
+        public void ReserveDirectory(string directory) => Paths.Add(directory);
+    }
+
     public static Func<Artifact>[] Plan(LocalProfile profile, GameMount mount, ResourceIndex index,
-        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, HashSet<string>? destinations = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null, bool morphs = false, string? streamingLevel = null, string? audioFormat = null, bool materials = false, int? mediaIndex = null)
+        string[] ids, string directory, bool overwrite, string format, int? quality = null, CancellationToken token = default, Batch? batch = null, string? lod = null, string? mip = null, bool sockets = false, string? nanite = null, bool morphs = false, string? streamingLevel = null, string? audioFormat = null, bool materials = false, int? mediaIndex = null)
     {
         if (morphs && (nanite != null || format is not ("glb" or "psk" or "uemodel" or "usda")))
             throw new SelectionError("invalid_argument");
         if (nanite != null && (format is not ("glb" or "pskx" or "uemodel" or "usda") ||
             nanite is not ("none" or "only" or "first" or "last") || nanite == "only" && lod != null))
             throw new SelectionError("invalid_argument");
-        var plans = WithOptions(() => Export(profile, mount, index, ids, directory, overwrite, format, quality, token, destinations, lod, mip, sockets, nanite, morphs, streamingLevel, audioFormat, materials, mediaIndex));
+        var plans = WithOptions(() => Export(profile, mount, index, ids, directory, overwrite, format, quality, token, batch, lod, mip, sockets, nanite, morphs, streamingLevel, audioFormat, materials, mediaIndex));
         return plans.Select(plan => (Func<Artifact>)(() => WithOptions(plan))).ToArray();
 
         T WithOptions<T>(Func<T> action)
@@ -110,7 +118,7 @@ public static class AssetExport
 
     private static Func<Artifact>[] Export(LocalProfile profile, GameMount mount, ResourceIndex index,
         string[] ids, string directory, bool overwrite, string format, int? quality, CancellationToken token,
-        HashSet<string>? destinations, string? lod, string? mip, bool sockets, string? nanite, bool morphs, string? streamingLevel, string? audioFormat, bool includeMaterials, int? mediaIndex)
+        Batch? batch, string? lod, string? mip, bool sockets, string? nanite, bool morphs, string? streamingLevel, string? audioFormat, bool includeMaterials, int? mediaIndex)
     {
         var textureFormat = format switch
         {
@@ -145,10 +153,19 @@ public static class AssetExport
         foreach (var root in profile.Roots)
             for (var source = new DirectoryInfo(root); source != null; source = source.Parent)
                 if (Linked(source.FullName) || source.Name.Contains('~')) throw new SelectionError("invalid_argument");
-        var paths = destinations ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        batch ??= new Batch();
+        var paths = batch.Paths;
+        MaterialExport Materials()
+        {
+            if (!batch.Materials.TryGetValue(directory, out var exporter))
+            {
+                exporter = new MaterialExport(mount, index, profile, directory, overwrite, paths, token, format != "material");
+                batch.Materials.Add(directory, exporter);
+            }
+            return exporter;
+        }
         if (format is "material" or "material-png")
-            return new MaterialExport(mount, index, profile, directory, overwrite, paths, token, format == "material-png")
-                .Plan(ids);
+            return Materials().Plan(ids);
         if (format == "media")
             return EmbeddedExport.Plan(mount, index, ids, directory, profile.Root, overwrite, paths, token, true, mediaIndex);
         if (format == "embedded")
@@ -207,7 +224,7 @@ public static class AssetExport
                 mip, paths, options, extension, directory, profile.Root, overwrite, token)).ToArray();
             return images;
         }
-        var materials = new MaterialExport(mount, index, profile, directory, overwrite, paths, token, true);
+
         return plans.Select(plan => (Func<Artifact>)(() => WriteOne(plan))).ToArray();
 
         Artifact WriteOne((string Id, IPackage? Package, int Slot, GameFile File, string Path) plan)
@@ -251,13 +268,13 @@ public static class AssetExport
                         if (format == "usda" && obj is UMaterialInterface)
                         {
                             if (lod != null) throw new SelectionError("invalid_argument");
-                            return materials.WriteOne(plan.Id, plan.Package!, plan.Slot, plan.Path);
+                            return Materials().WriteOne(plan.Id, plan.Package!, plan.Slot, plan.Path);
                         }
                         if (format == "usda" && obj is UWorld or UBlueprintGeneratedClass)
                         {
                             if (lod != null) throw new SelectionError("invalid_argument");
                             return SceneExport.Write(obj, plan.Id, new ObjectDependency(mount, index), profile,
-                                plan.Path, directory, overwrite, paths, token, streamingLevel, includeMaterials ? materials : null);
+                                plan.Path, directory, overwrite, paths, token, streamingLevel, includeMaterials ? Materials() : null);
                         }
                         if (format == "uepose")
                             bytes = RigExport.Pose(obj, options);
@@ -274,7 +291,7 @@ public static class AssetExport
                         }
                         else
                             return MeshExport.Write(plan.Id, obj, profile.Versions.Platform, format, lod, socketFormat, nanite, morphs,
-                                plan.Path, directory, profile.Root, overwrite, paths, token, includeMaterials ? materials : null);
+                                plan.Path, directory, profile.Root, overwrite, paths, token, includeMaterials ? Materials() : null);
                     }
                     else
                     {
