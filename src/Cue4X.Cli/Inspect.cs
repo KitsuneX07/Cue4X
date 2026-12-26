@@ -169,7 +169,7 @@ internal static class Inspect
     }
 
     internal sealed record Page(Dictionary<string, object?>[]? Items = null, bool More = false,
-        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null);
+        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null, string? Scope = null, int Outside = 0, int Failed = 0);
 
     internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null)
     {
@@ -189,7 +189,7 @@ internal static class Inspect
                 {
                     if (!id.IsPackage || id.Slot != null || Path.Length != 0 || Start != null || Length != null ||
                         Fields.Any(field => !Refs.SelectableFields.Contains(field))) return new(Error: "invalid_argument");
-                    var imports = PackageImports.Incoming(index(), Target);
+                    var imports = PackageImports.Incoming(index(), Target, mount, cancellation);
                     if (Position > 0 && Position >= imports.Matches.Count) return new(Error: "invalid_cursor");
                     var rows = imports.Matches.Skip(Position).Take(Size).Select(source =>
                     {
@@ -198,7 +198,7 @@ internal static class Inspect
                         return row;
                     }).ToArray();
                     return new(rows, Position + rows.Length < imports.Matches.Count,
-                        Scanned: imports.Scanned, Skipped: imports.Skipped);
+                        Scanned: imports.Scanned, Skipped: imports.Skipped, Scope: imports.Scope, Outside: imports.Outside, Failed: imports.Failed);
                 }
                 var node = Inspection.Open(mount, index(), id, data => LuaDecoder.Decode(data, cancellation), CrossBank, Entry).Select(Path);
                 if ((Start != null || Length != null) && node.Value is not string)

@@ -10,31 +10,32 @@ internal static class Refs
 
     public static Command Create()
     {
-        var target = new Argument<string>("id") { Description = "IoStore package ID from search." };
+        var target = new Argument<string>("id") { Description = "Package ID from search." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
         var fields = new Option<string>("--fields") { Description = $"Comma-separated {string.Join(',', SelectableFields)}. Always retains id." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
-        var command = new CliCommand("refs", "List direct incoming package imports from IoStore headers. Excludes soft references and property scans.",
+        var command = new CliCommand("refs", "List direct incoming package imports from IoStore headers or cooked Pak import tables. Excludes soft references and property scans.",
             "cue4x refs 'pkg:<version>:Fixture/Content/Target.uasset' --fields path",
             new
             {
-                input = "One package ID without an object slot. --fields always retains id. Path is projected.",
+                input = "One package ID without an object slot. --fields always retains id. Path is projected. Coverage outside counts other formats, failed counts unreadable entries within scope.",
                 required = new[] { "scope", "items", "next", "partial", "coverage" },
                 modes = new
                 {
                     iostore = new { scope = "iostore-imports", itemRequired = new[] { "id" }, fields = SelectableFields, partial = "skipped > 0" },
-                    unsupported = new { when = "No usable IoStore entry, including traditional Pak", exit = 5, stdout = "empty", stderr = "unsupported" }
+                    pak = new { scope = "pak-imports", itemRequired = new[] { "id" }, fields = SelectableFields, partial = "skipped > 0" },
+                    unsupported = new { when = "No usable IoStore entry, or unsupported target type", exit = 5, stdout = "empty", stderr = "unsupported" }
                 },
                 failure = "Exit 6 can have only stderr for an absent target on an incomplete mount.",
                 scope = "iostore-imports", items = new[] { new { id = "package ID", path = "string" } },
-                next = "string|null", partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
+                next = "string|null", partial = "boolean", coverage = new { scanned = "integer", skipped = "integer", outside = "integer", failed = "integer" }
             })
         {
-            Cost = "Mount and scan effective package imports in IoStore headers.",
+            Cost = "Scan IoStore headers for IoStore targets or read effective Pak packages for Pak targets on each page.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
                 "ambiguous_source", "profile_required", "mount_failed", "unsupported", "daemon_unavailable", "partial"],
-            Recovery = "Search again for current IDs. Check archive access and IoStore headers.",
+            Recovery = "Search again for current IDs. Check coverage, archive access and package headers.",
             Fields = SelectableFields
         };
         command.Add(independent);
@@ -72,14 +73,14 @@ internal static class Refs
                 if (result.Error == "invalid_cursor") return Paging.InvalidCursor();
                 if (result.Error == "not_found" && info.Partial) return Partial();
                 if (result.Error == "unsupported")
-                    return Output.Error(Exit.Unavailable, "unsupported", "Target lacks a usable IoStore package store entry.",
-                        "Select a package indexed in an IoStore header.");
+                    return Output.Error(Exit.Unavailable, "unsupported", "Target lacks a usable IoStore entry or traditional Pak source.",
+                        "Select a Pak package or a package indexed in an IoStore header.");
                 if (result.Error == "decode_failed")
                     return Output.Error(Exit.Unavailable, "mount_failed", "Cannot read the package index.", "Check archive access.");
                 if (result.Error != null) throw new SelectionError(result.Error);
-                var coverage = new { scanned = result.Scanned, skipped = result.Skipped + info.Unavailable };
+                var coverage = new { scanned = result.Scanned, skipped = result.Skipped + info.Unavailable, outside = result.Outside, failed = result.Failed };
                 var partial = coverage.skipped > 0;
-                Output.Json(new { scope = "iostore-imports", items = result.Items, next = paging.Next(result.More, position + size), partial, coverage });
+                Output.Json(new { scope = result.Scope, items = result.Items, next = paging.Next(result.More, position + size), partial, coverage });
                 return partial ? Partial() : 0;
             }
             catch (Daemon.Unavailable) { return Daemon.Error(); }
@@ -103,5 +104,5 @@ internal static class Refs
         return command;
     }
 
-    private static int Partial() => Output.Error(Exit.Partial, "partial", "Some sources could not be scanned.", "Check archive access and keys.");
+    private static int Partial() => Output.Error(Exit.Partial, "partial", "Some sources could not be scanned.", "Check scope, coverage, archive access and package headers.");
 }

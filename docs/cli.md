@@ -86,7 +86,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `inspect <file-id> [--at selector]` | Slice mounted text (including plain Lua source) or page through JSON, localization or shader metadata documents. |
 | `inspect <package-id>` | List export slots in ascending order with name and type when known. Prefer export metadata. Keep unknown types explicit as `null`. |
 | `inspect <object-id> [--at selector]` | Decode the selected object as needed. List one level of properties or elements, or return a selected scalar. Do not follow references automatically. |
-| `refs <package-id>` | Find incoming package imports recorded in mounted IoStore headers. Always return `scope:"iostore-imports"` and coverage counts. |
+| `refs <package-id>` | Find direct incoming package imports. The target selects `iostore-imports` or `pak-imports`. |
 | `preview <audio-id> [--audio-format KEY] [--duration-ms N]` | Write the first 1–30000 ms of one track as PCM16 WAV (default 5000 ms). |
 | `preview <image-id>... [--size N]` | One image at source size or fit within N pixels without enlargement (64–512). For 2–16 IDs, render a numbered row-major sheet (default 256 per cell). |
 | `export <id>... --format media [--media-index N] --output DIR [--overwrite]` | Extract FMOD PCM16 ranges as .pcm and PCM8/32 as native-depth WAV, full GCADPCM (1, 2, 6 or 8 channels), IMA ADPCM or FADPCM blocks as PCM16 WAV, single-stream Layer III as MP3, Vorbis as Ogg or indexed Wwise BNK/PCK ranges as opaque .wem files. |
@@ -108,7 +108,9 @@ For example, an object page can contain the following rows. Reuse the object ID 
 
 Run `cue4x search Target` on the generated IoStore fixture in `RefsTests.cs`, then copy a package ID into `cue4x refs "$package" --limit 1`. Follow `next` with the same target and fields. Each row retains the importing package ID. Use `cue4x inspect "$source"` on a returned ID, then inspect an export ID to check outgoing object values when payloads are available.
 
-`coverage.scanned` counts effective packages with readable primary store entries. `coverage.skipped` counts unavailable archives, ambiguous paths and effective packages without usable entries (including Pak and loose packages). A target without a usable primary entry returns `unsupported` (5). Skips produce a page and `partial` (6), even for zero matches. Only a complete empty page on the first request establishes zero incoming imports in this scope. Optional segments, transitive edges and property-level references are outside the scan.
+For an IoStore target, read only primary store entries in IoStore headers. A missing target entry returns `unsupported` (5). For a traditional Pak target, run `cue4x refs "$package" --fields path` to scan effective cooked Pak packages on each page. This reads summaries, names and imports without mappings or exports. Match top-level /Script/CoreUObject Package imports by full mounted path. Pak extraction may read a whole entry. Entries over 64 MiB, unsupported layouts and malformed tables count as failed. No index is written.
+
+`coverage.scanned` counts successfully checked effective packages. `coverage.skipped` includes unavailable archives, ambiguous paths, packages outside the selected format (`outside`) and unusable entries in it (`failed`). Mixed mounts therefore return partial results in either direction. Any skip yields `partial` (6) even on an empty page. Only a complete empty first page establishes zero direct imports in that scope. Soft references, optional segments, transitive edges and property-level usage require separate evidence.
 
 
 ### Manage local mounts

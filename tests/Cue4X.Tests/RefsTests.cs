@@ -1,3 +1,5 @@
+using Cue4X.Core;
+using CUE4Parse.UE4.Versions;
 using System.Text;
 using System.Text.Json;
 using Xunit;
@@ -6,6 +8,120 @@ namespace Cue4X.Tests;
 
 public sealed class RefsTests(CliHost host) : CliTestBase(host)
 {
+    private static void WritePackage(DirectoryInfo root, string name, string dependency, string? archive = null, bool ue5 = false)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        stream.Position = 256;
+        foreach (var text in new[] { "None", "/Script/CoreUObject", "Package", dependency })
+        {
+            writer.Write(text.Length + 1);
+            writer.Write(Encoding.ASCII.GetBytes(text + "\0"));
+            writer.Write(0);
+        }
+        var offset = (int)stream.Position;
+        for (var i = 0; i < 2; i++)
+        {
+            writer.Write(1L);
+            writer.Write(2L);
+            writer.Write(0);
+            writer.Write(3L);
+            if (ue5) writer.Write(0);
+        }
+        var end = (int)stream.Position;
+        stream.Position = 0;
+        writer.Write(0x9E2A83C1u);
+        writer.Write(ue5 ? -8 : -7);
+        if (ue5) writer.Write(0);
+        foreach (var number in new[] { 0, 0, 0, 0, end, 5 }) writer.Write(number);
+        writer.Write("None"u8);
+        writer.Write((byte)0);
+        writer.Write(0x80000200u);
+        foreach (var number in new[] { 4, 256, 0, 0, 0, 0, 2, offset }) writer.Write(number);
+        stream.Position += 104;
+        writer.Write(-1);
+        writer.Write(end);
+        TitleMediaTests.Pak(Path.Combine(root.FullName, archive ?? name.Replace('/', '_') + ".pak"), name + ".uasset", stream.ToArray());
+    }
+
+    [Fact]
+    public void IncomingPakHonorsCancellationAndExactContentFolders()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            WritePackage(root, "From", "/Game/Content/To");
+            WritePackage(root, "To", "/Game/Missing");
+            WritePackage(root, "Content/To", "/Game/Missing");
+            var game = EGame.GAME_UE4_27;
+            using var mount = GameMount.Open(new LocalProfile(root.FullName, game.ToString(), new VersionContainer(game), null, null));
+            var index = new ResourceIndex(mount);
+            string Id(string name) => index.Entries.Single(entry => entry.Id.Path == $"Fixture/Content/{name}.uasset").Id.ToString();
+            Assert.Empty(PackageImports.Incoming(index, Id("To"), mount, default).Matches);
+            Assert.Equal(Id("From"), Assert.Single(PackageImports.Incoming(index, Id("Content/To"), mount, default).Matches).ToString());
+            var target = Id("To");
+            Assert.Throws<OperationCanceledException>(() => PackageImports.Incoming(index, target, mount, new CancellationToken(true)));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task IncomingPakImportsUseFullPackagePaths()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            var root = directory.CreateSubdirectory("data");
+            WritePackage(root, "A", "/Game/B");
+            WritePackage(root, "B", "/Game/Missing");
+            WritePackage(root, "Other/B", "/Game/Missing");
+            WritePackage(root, "C", "/Game/B");
+
+            async Task<JsonElement> Query(string path, int exit, params string[] options)
+            {
+                var search = await Run(["search", path], profile: profile);
+                var id = JsonLine(search.Stdout).GetProperty("items").EnumerateArray()
+                    .Single(row => row.GetProperty("id").GetString()!.EndsWith("/Content/" + path)).GetProperty("id").GetString()!;
+                string[] args = ["refs", id, ..options];
+                var result = await Run(args, profile: profile);
+                Assert.True(result.Exit == exit, result.Stderr + result.Stdout);
+                Assert.Equal(result, await Run([..args, "--no-daemon"], profile: profile));
+                if (exit == 0) Assert.Empty(result.Stderr);
+                else Assert.Equal("partial", JsonLine(result.Stderr).GetProperty("code").GetString());
+                return JsonLine(result.Stdout);
+            }
+
+            var first = await Query("B.uasset", 0, "--limit", "1");
+            Assert.Equal("pak-imports", first.GetProperty("scope").GetString());
+            Assert.Equal(4, first.GetProperty("coverage").GetProperty("scanned").GetInt32());
+            Assert.EndsWith("/A.uasset", first.GetProperty("items")[0].GetProperty("path").GetString());
+            var last = await Query("B.uasset", 0, "--cursor", first.GetProperty("next").GetString()!);
+            Assert.EndsWith("/C.uasset", Assert.Single(last.GetProperty("items").EnumerateArray()).GetProperty("id").GetString());
+            Assert.Empty((await Query("Other/B.uasset", 0)).GetProperty("items").EnumerateArray());
+            WritePackage(root, "A", "/Game/Missing", "A_1_P.pak");
+            var patched = await Query("B.uasset", 0, "--fields", "path");
+            Assert.EndsWith("/C.uasset", Assert.Single(patched.GetProperty("items").EnumerateArray()).GetProperty("id").GetString());
+            WritePackage(root, "A", "/Game/B", "Other_1_P.pak");
+            var conflict = await Query("B.uasset", 6);
+            Assert.Single(conflict.GetProperty("items").EnumerateArray());
+            Assert.Equal(3, conflict.GetProperty("coverage").GetProperty("scanned").GetInt32());
+            TitleMediaTests.Pak(Path.Combine(root.FullName, "Broken.pak"), "Broken.uasset", [1, 2]);
+            var empty = await Query("C.uasset", 6);
+            Assert.Empty(empty.GetProperty("items").EnumerateArray());
+            Assert.Equal(1, empty.GetProperty("coverage").GetProperty("failed").GetInt32());
+        }
+        finally
+        {
+            await Run(["daemon", "stop"]);
+            directory.Delete(true);
+        }
+    }
+
     [Fact]
     public async Task IncomingImportsUseEffectiveIoStoreHeaders()
     {
@@ -58,6 +174,18 @@ public sealed class RefsTests(CliHost host) : CliTestBase(host)
             var partial = await Check(6, "partial", "refs", await Find("Target"), "--fields", "id");
             Assert.Equal(1, partial.GetProperty("coverage").GetProperty("skipped").GetInt32());
             Assert.Single(partial.GetProperty("items")[0].EnumerateObject());
+
+            WritePackage(root, "Legacy", "/Game/Missing", ue5: true);
+            TitleMediaTests.Pak(Path.Combine(root.FullName, "Bad.pak"), "Bad.uasset", [1]);
+            var store = await Check(6, "partial", "refs", await Find("Target"));
+            Assert.Equal(2, store.GetProperty("coverage").GetProperty("outside").GetInt32());
+            Assert.Equal(1, store.GetProperty("coverage").GetProperty("failed").GetInt32());
+            Assert.Equal(2, store.GetProperty("items").GetArrayLength());
+            var pak = await Check(6, "partial", "refs", await Find("Legacy"));
+            Assert.Equal("pak-imports", pak.GetProperty("scope").GetString());
+            Assert.Equal(4, pak.GetProperty("coverage").GetProperty("outside").GetInt32());
+            Assert.Equal(1, pak.GetProperty("coverage").GetProperty("scanned").GetInt32());
+            Assert.Equal(1, pak.GetProperty("coverage").GetProperty("failed").GetInt32());
         }
         finally
         {
