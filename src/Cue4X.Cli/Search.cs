@@ -9,13 +9,13 @@ internal static class Search
 {
     internal static readonly string[] SelectableFields = ["id", "path", "kind"];
 
-    internal sealed record Row(string? Id, string Path, string Kind, string? Type = null, string? At = null, long? Count = null, long? Bytes = null);
+    internal sealed record Row(string? Id, string Path, string Kind, string? Type = null, string? At = null, long? Count = null, long? Bytes = null, TextHit? Hit = null);
     internal sealed record Page(Row[] Rows, int Conflicts, string? FirstConflict, ScanCoverage? Scan = null, string? Scope = null);
 
     internal sealed record Filter(string Query, string Directory, string Kind, bool Direct, string? Extension,
         string Match, int Offset, int Size, string Version, ScanOptions? Scan = null)
     {
-        public ResourceSearch Compile() => new(Query, Directory, Kind, Direct, Extension, Match);
+        public ResourceSearch Compile() => new(Scan?.Mode == "text" ? "" : Query, Directory, Kind, Direct, Extension, Match);
 
         public string Key(string[] projection) => JsonSerializer.Serialize(new
         {
@@ -49,7 +49,7 @@ internal static class Search
 
     public static Command Create()
     {
-        var text = new Argument<string>("text") { Arity = ArgumentArity.ZeroOrOne, Description = "Case-insensitive path substring. Omit to browse." };
+        var text = new Argument<string>("text") { Arity = ArgumentArity.ZeroOrOne, Description = "Path substring by default. Required content substring for --scan text." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
         var under = new Option<string>("--under") { Description = "Directory path without trailing slash." };
         var kind = new Option<string>("--kind") { Description = "package (default), file, directory or all." };
@@ -57,7 +57,7 @@ internal static class Search
         var ext = new Option<string>("--ext") { Description = "Final file extension, e.g. uasset." };
         var mode = new Option<string>("--match") { Description = "Case-insensitive literal substring (default), full-path glob (* and ? cross /) or non-backtracking regex (use ^ and $ to anchor)." };
         var fields = new Option<string>("--fields") { Description = $"Comma-separated {string.Join(',', SelectableFields)}. Retains resource IDs and directory paths." };
-        var scan = new Option<string>("--scan") { Description = "exports reads class metadata, properties decodes top-level tags. Requires text or --under. Up to 100 packages." };
+        var scan = new Option<string>("--scan") { Description = "exports reads class metadata, properties decodes top-level tags. text searches decoded strings, names, display text and table entries by ordinal case-insensitive substring. Use --under to narrow. Up to 100 packages." };
         var objectType = new Option<string>("--type") { Description = "Exact export class with --scan." };
         var property = new Option<string>("--property") { Description = "Exact top-level name with --scan properties. Each occurrence retains at." };
         var value = new Option<string>("--value") { Description = "JSON scalar with --property (quoted string, number, boolean or null)." };
@@ -69,11 +69,11 @@ internal static class Search
             "cue4x search Shield --limit 5", new
             {
                 submission = Jobs.Shape, scan = ScanCoverage.Shape,
-                items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
+                items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property selector", source = "property|stringTable.key|stringTable.value|dataTable.name|dataTable.field", index = "zero-based table entry or row", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
                 scope = "present|missing|unknown", next = "string|null", partial = "boolean", coverage = new { sourceScope = "profile-root", gameCoverage = "unknown", mounted = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer", conflicts = "integer" }
             })
         {
-            Cost = "Index only by default. --scan reads up to 100 packages and 10000 exports per page. Properties decodes objects.",
+            Cost = "Index only by default. --scan reads up to 100 packages and 10000 exports per page. Text and properties decode objects. Text visits 100000 nodes to depth 32. Incomplete scans exit 6.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "profile_required",
                 "io_error", "mount_failed", "daemon_unavailable", "ambiguous_source", "partial", "queue_full", "internal"],
             Recovery = "Retry queue_full later. Check filters and profile, restart paging after inventory changes.",
@@ -116,6 +116,8 @@ internal static class Search
             var requested = options.Mode != null || options.Type != null || options.Property != null || options.Value != null || options.Group != null;
             if (directory.EndsWith('/') || directory.EndsWith('\\'))
                 return Output.Invalid("Use --under Fixture/Content without a trailing slash.");
+            if (options.Mode == "text" && (query.Length == 0 || match != "literal"))
+                return Output.Invalid("Use search Farewell --scan text with a literal substring.");
             if (options.Mode is "properties" or "exports" && directory.Length + query.Length == 0)
                 return Output.Invalid("Provide path text or --under Fixture/Content to bound the scan.");
             if (options.Mode == "properties" && string.IsNullOrEmpty(options.Property))
@@ -189,6 +191,12 @@ internal static class Search
                 item["count"] = row.Count;
                 if (row.Bytes != null) item["bytes"] = row.Bytes;
                 return item;
+            }
+            if (row.Hit is { } hit)
+            {
+                item["source"] = hit.Source;
+                item["context"] = hit.Context;
+                if (hit.Index != null) item["index"] = hit.Index;
             }
             if (row.Type != null) item["type"] = row.Type;
             if (row.At != null) item["at"] = row.At;
