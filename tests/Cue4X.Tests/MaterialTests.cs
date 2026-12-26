@@ -164,6 +164,9 @@ public sealed class MaterialTests(CliHost host) : CliTestBase(host)
             await Check(6, "partial", ["export", cycle, child, "--overwrite", ..usd]);
             var failed = await Check(6, "partial", ["export", broken, cycle, swatch, child, "--overwrite", ..options]);
             Assert.All(failed.EnumerateArray().Take(3), item => Assert.False(item.GetProperty("written").GetBoolean()));
+            Assert.Equal("not_found", failed[0].GetProperty("code").GetString());
+            Assert.Equal("decode_failed", failed[1].GetProperty("code").GetString());
+            Assert.Equal("unsupported", failed[2].GetProperty("code").GetString());
             Assert.True(failed[3].GetProperty("written").GetBoolean());
             var result = await Check(0, null, "export", child, "--format", "material", "--output", "params");
             Assert.Single(result[0].GetProperty("artifacts").EnumerateArray());
