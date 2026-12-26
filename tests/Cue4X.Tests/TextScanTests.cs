@@ -50,6 +50,33 @@ public sealed class TextScanTests(CliHost host) : CliTestBase(host)
                 return JsonLine(result.Stdout);
             }
 
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "documents", "Pages.pak"), Path.Combine(data.FullName, "Pages.pak"));
+            async Task<JsonElement> FileHit(string query, string source)
+            {
+                var response = await Check(6, "search", query, "--scan", "text", "--kind", "file");
+                var item = Assert.Single(response.GetProperty("items").EnumerateArray());
+                Assert.Equal(source, item.GetProperty("source").GetString());
+                var id = item.GetProperty("id").GetString()!;
+                var selected = item.TryGetProperty("offset", out var offset)
+                    ? await Check(0, "inspect", id, "--offset", offset.ToString())
+                    : await Check(0, "inspect", id, "--at", item.GetProperty("at").GetString()!);
+                Assert.Contains(query, selected.GetProperty("selected").GetProperty("value").GetString()!, StringComparison.OrdinalIgnoreCase);
+                return item;
+            }
+
+            var translation = await FileHit("开始", "locres.translation");
+            var localized = await Check(6, "search", "开始", "--scan", "text", "--kind", "file", "--ext", "locres");
+            Assert.Equal(translation.GetRawText(), localized.GetProperty("items")[0].GetRawText());
+            await FileHit("tail", "text");
+            Assert.Empty((await Check(0, "search", "namespace", "--scan", "text", "--ext", "locmeta")).GetProperty("items").EnumerateArray());
+            await FileHit("PLAY", "locres.key");
+            await FileHit("Menu", "locres.namespace");
+            await FileHit("zh", "locmeta.compiledCultures");
+            Assert.Equal(301, (await FileHit("end", "text")).GetProperty("offset").GetInt32());
+            var json = await Check(6, "search", "中文", "--scan", "text");
+            Assert.Contains(json.GetProperty("items").EnumerateArray(), item => item.GetProperty("source").GetString() == "json.string");
+            Assert.True(json.GetProperty("scan").GetProperty("text").GetProperty("fileBytes").GetInt64() > 0);
+            await Failure(2, "invalid_argument", "search", "Play", "--scan", "text", "--kind", "file", "--type", "Texture2D");
             Assert.Empty((await Check(0, "search", "Farewell")).GetProperty("items").EnumerateArray());
             await Failure(2, "invalid_argument", "search", "--under", "Fixture", "--scan", "text");
             await Failure(2, "invalid_argument", "search", "Bye", "--scan", "text", "--value", "1");
@@ -77,6 +104,7 @@ public sealed class TextScanTests(CliHost host) : CliTestBase(host)
             var first = await Check(6, ["search", "e", ..scan, "--limit", "1"]);
             var cursor = first.GetProperty("next").GetString()!;
             await Failure(2, "invalid_cursor", "search", "Bye", "--scan", "text", "--cursor", cursor);
+            await Failure(2, "invalid_cursor", "search", "e", "--scan", "text", "--kind", "package", "--cursor", cursor);
             var second = await Check(6, ["search", "e", ..scan, "--cursor", cursor]);
             Assert.NotEqual(first.GetProperty("items")[0].GetProperty("context").GetString(), second.GetProperty("items")[0].GetProperty("context").GetString());
             var job = (await Check(0, ["search", "Farewell", ..scan, "--async"])).GetProperty("id").GetString()!;

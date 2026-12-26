@@ -5,7 +5,7 @@ using CUE4Parse.UE4.Assets.Exports.Internationalization;
 
 namespace Cue4X.Core;
 
-public sealed record TextHit(string Source, string Context, string? At, int? Index);
+public sealed record TextHit(string Source, string Context, string? At, int? Index, int? Offset = null);
 
 public sealed class TextScan(string query, CancellationToken token)
 {
@@ -54,6 +54,36 @@ public sealed class TextScan(string query, CancellationToken token)
         }
     }
 
+    public static bool Candidate(CUE4Parse.FileProvider.Objects.GameFile file) => Standalone.Searchable(file);
+
+    public void ReadFile(CUE4Parse.FileProvider.Objects.GameFile file, Action<TextHit> emit)
+    {
+        token.ThrowIfCancellationRequested();
+        var root = Standalone.Open(file);
+        var extension = file.Extension.ToLowerInvariant();
+        void Walk(Inspection node, int depth)
+        {
+            if (!Step()) return;
+            if (node.Children is { } children)
+            {
+                if (depth >= 32 && children.Count > 0) Limit = "depth";
+                for (var i = 0; i < children.Count && Limit == null; i++)
+                    Walk(children[i], depth + 1);
+            }
+            else if (node.Value is string value)
+            {
+                var source = extension switch
+                {
+                    "locres" or "locmeta" => $"{extension}.{node.Name ?? "compiledCultures"}",
+                    "json" => "json.string",
+                    _ => "text"
+                };
+                Match(value, source, node.At, null, emit);
+            }
+        }
+        Walk(root, 0);
+    }
+
     private bool Step()
     {
         token.ThrowIfCancellationRequested();
@@ -86,10 +116,11 @@ public sealed class TextScan(string query, CancellationToken token)
         var start = value.IndexOf(query, StringComparison.OrdinalIgnoreCase);
         if (start < 0) return;
         Matches++;
+        int? offset = source == "text" ? System.Text.Encoding.UTF32.GetByteCount(value.AsSpan(0, start)) / 4 : null;
         var left = Math.Max(0, start - 24);
         if (left > 0 && char.IsLowSurrogate(value[left])) left--;
         var (snippet, next) = Inspection.Slice(value[left..Math.Min(value.Length, left + 256)], 0, 96);
-        emit(new(source, (left > 0 ? "…" : "") + snippet + (next != null ? "…" : ""), at, index));
+        emit(new(source, (left > 0 ? "…" : "") + snippet + (next != null ? "…" : ""), at, index, offset));
     }
 }
 
