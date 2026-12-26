@@ -1,0 +1,44 @@
+name: Prepare Windows build
+description: Restore the pinned parser, native library and .NET dependencies
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: 10.0.x
+
+    - name: Check out CUE4Parse
+      shell: pwsh
+      id: parser
+      run: |
+        git -c core.longpaths=true submodule update --init --depth 1 -- external/CUE4Parse
+        if ($LASTEXITCODE) { throw 'CUE4Parse checkout failed' }
+        "revision=$(git rev-parse HEAD:external/CUE4Parse)" >> $env:GITHUB_OUTPUT
+        "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.nuget/packages
+        key: nuget-win64-${{ steps.parser.outputs.revision }}-${{ hashFiles('Directory.*.props', 'src/**/*.csproj', 'tests/**/*.csproj') }}
+        restore-keys: nuget-win64-${{ steps.parser.outputs.revision }}-
+
+    - name: Restore the native library for this parser and runner image
+      id: native
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: external/CUE4Parse/CUE4Parse-Natives/bin/Release/CUE4Parse-Natives.dll
+        key: native-win64-release-${{ steps.parser.outputs.image }}-${{ steps.parser.outputs.revision }}
+
+    - name: Prepare native dependencies
+      shell: pwsh
+      run: |
+        if ('${{ steps.native.outputs.cache-hit }}' -eq 'true' -and
+            (Test-Path external/CUE4Parse/CUE4Parse-Natives/bin/Release/CUE4Parse-Natives.dll)) {
+            'CUE4PARSE_SKIP_NATIVE=true' >> $env:GITHUB_ENV
+        } else {
+            git -c core.longpaths=true submodule update --init --recursive --depth 1 --jobs 4
+        }
+
+    - name: Restore NuGet packages
+      shell: pwsh
+      run: dotnet restore Cue4X.slnx

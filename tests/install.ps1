@@ -1,4 +1,5 @@
-# Run in a fresh powershell.exe process after packaging 0.1.0 and 0.2.0.
+# Run in a fresh powershell.exe process with the baseline and candidate bundles.
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Candidate = '0.2.0')
 $ErrorActionPreference = 'Stop'
 $checkout = Split-Path $PSScriptRoot
 $sandbox = Join-Path ([IO.Path]::GetFullPath($env:TEMP)) "Cue4X test $([guid]::NewGuid())"
@@ -13,7 +14,8 @@ $exe = "$bin\cue4x.exe"
 $corrupt = $false
 
 function Invoke-WebRequest($Uri, [switch]$UseBasicParsing, $OutFile) {
-    if ($Uri -notmatch '^https://github.com/KitsuneX07/Cue4X/releases/download/v(0\.[12]\.0)/(cue4x-win-x64\.zip(?:\.sha256)?)$') { throw $Uri }
+    if ($Uri -notmatch '^https://github.com/KitsuneX07/Cue4X/releases/download/v(\d+\.\d+\.\d+)/(cue4x-win-x64\.zip(?:\.sha256)?)$' -or
+        $Matches[1] -notin '0.1.0',$Candidate) { throw $Uri }
     Copy-Item "$checkout\artifacts\$($Matches[1])\$($Matches[2])" $OutFile
     if ($corrupt -and $OutFile.EndsWith('.sha256')) { Set-Content $OutFile 'bad' }
 }
@@ -24,14 +26,14 @@ function Check($condition, $label) {
 }
 
 Write-Host $sandbox
-foreach ($version in '0.1.0','0.2.0') {
+foreach ($version in '0.1.0',$Candidate) {
     $zip = "$checkout\artifacts\$version\cue4x-installer.zip"
     Check ((Get-FileHash -LiteralPath $zip).Hash -eq (Get-Content -LiteralPath "$zip.sha256" -Raw).Trim()) "installer checksum $version"
     Expand-Archive -LiteralPath $zip -DestinationPath "$sandbox\$version"
 }
 $first = "$sandbox\0.1.0\install.ps1"
-$next = "$sandbox\0.2.0\install.ps1"
-try { & $first -Version 0.2.0 -WithSkill; throw 'Accepted a different version' }
+$next = "$sandbox\$Candidate\install.ps1"
+try { & $first -Version $Candidate -WithSkill; throw 'Accepted a different version' }
 catch { if ($_ -notmatch 'Installer version mismatch') { throw } }
 Check (!(Test-Path $bin)) 'mismatch rejected before installation'
 & $first -WithSkill
@@ -42,7 +44,7 @@ Check ((Test-Path -LiteralPath $uninstall) -and (Test-Path -LiteralPath "$skill\
 Check ((Get-Content -LiteralPath "$skill\.cue4x-version") -eq '0.1.0') 'skill revision'
 Check ((Test-Path "$skill\references\maintenance.md") -and (Test-Path "$skill\references\filesystem.md")) 'installed references'
 'user content' | Set-Content -LiteralPath "$skill\local.txt"
-try { & $next -Version 0.2.0 -WithSkill; throw 'Accepted modified skill' }
+try { & $next -Version $Candidate -WithSkill; throw 'Accepted modified skill' }
 catch { if ($_ -notmatch 'locally modified skill') { throw } }
 Check ((Get-Content -LiteralPath "$skill\local.txt") -eq 'user content') 'skill changes preserved'
 Remove-Item -LiteralPath "$skill\local.txt"
@@ -62,7 +64,7 @@ $corrupt = $false
 function ConvertFrom-Json {
     process {
         if ($busy -and $_ -match '"items":') { return @{items=@(@{state='running'})} }
-        if ($failSwitch -and (Get-Content "$bin\.cue4x-install" -Raw) -like '0.2.0 *') { throw 'Switch failed' }
+        if ($failSwitch -and (Get-Content "$bin\.cue4x-install" -Raw) -like "$Candidate *") { throw 'Switch failed' }
         $_ | Microsoft.PowerShell.Utility\ConvertFrom-Json
     }
 }
@@ -71,7 +73,7 @@ try { & $next } catch { if ($_ -notmatch 'Wait for active jobs') { throw } }
 Check ((cue4x daemon status | ConvertFrom-Json).running) 'active job guard'
 $busy = $false
 $failSwitch = $true
-try { & $next -Version 0.2.0 -WithSkill } catch { if ($_ -notmatch 'Switch failed') { throw } }
+try { & $next -Version $Candidate -WithSkill } catch { if ($_ -notmatch 'Switch failed') { throw } }
 $failSwitch = $false
 Check ((cue4x --version) -eq 'cue4x 0.1.0') 'rollback'
 Check ((Get-Content -LiteralPath "$skill\.cue4x-version") -eq '0.1.0') 'rollback keeps matching skill'
@@ -83,15 +85,17 @@ $older = "$homeDir\backups\backup-0.0.1-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $older | Out-Null
 'old' | Set-Content -LiteralPath "$older\old.txt"
 'old.txt' | Set-Content -LiteralPath "$older\.cue4x-files"
-& $next -Version 0.2.0 -WithSkill
+& $next -Version $Candidate -WithSkill
 Check (!(Test-Path -LiteralPath $older) -and @(Get-ChildItem "$homeDir\backups" -Directory).Count -eq 1) 'one prior version'
-Check ((cue4x --version) -eq 'cue4x 0.2.0') 'latest'
+Check ((cue4x --version) -eq "cue4x $Candidate") 'latest'
 Check (!(cue4x daemon status | ConvertFrom-Json).running) 'daemon released'
 Check ((Get-Content "$sandbox\Cue4X\backups\backup-*\user.txt") -eq 'keep' -and
     (Get-Content "$sandbox\Cue4X\cache.txt") -eq 'keep' -and
     (Test-Path $profileFile)) 'preserved files'
 Check ((cue4x info --profile $profileFile --no-daemon | ConvertFrom-Json).mounted -eq 2) 'independent mount'
-Check ((Get-Content -LiteralPath "$skill\.cue4x-version") -eq '0.2.0') 'skill updated with binary'
+Check ((Get-Content -LiteralPath "$skill\.cue4x-version") -eq $Candidate) 'skill updated with binary'
+Check ((Test-Path -LiteralPath "$skill\references\reporting.md") -and
+    (Select-String -LiteralPath "$skill\SKILL.md" -SimpleMatch 'references/reporting.md' -Quiet)) 'installed skill links to reporting guidance'
 Check (!(Test-Path "$homeDir\install.lock") -and !(Get-ChildItem "$homeDir\temp\install" -Force)) 'installation temp cleaned'
 $override = $env:CUE4X_CONFIG_HOME
 $env:CUE4X_CONFIG_HOME = $null
@@ -121,7 +125,7 @@ Check ((Test-Path "$data\profiles\demo.json") -and (Test-Path $secret) -and (Tes
 Check ((Test-Path "$bin\personal.txt") -and (Test-Path "$homeDir\cache.txt") -and (Test-Path $profileFile)) 'preserve user files'
 Move-Item -LiteralPath "$bin\personal.txt" -Destination "$sandbox\personal.txt"
 [IO.Directory]::Delete($bin)
-& $next -Version 0.2.0 -SkillsDirectory "$sandbox\another host\skills"
+& $next -Version $Candidate -SkillsDirectory "$sandbox\another host\skills"
 Check ((Test-Path "$sandbox\another host\skills\cue4x\SKILL.md") -and (Test-Path "$skill\SKILL.md")) 'explicit skill directory'
 & $uninstall -Purge
 Check (!(Test-Path "$data\profiles\demo.json") -and !(Test-Path $secret) -and (Test-Path $profileFile) -and
