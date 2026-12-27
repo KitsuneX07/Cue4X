@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Path $work | Out-Null
 $publish = Join-Path $work 'publish'
 dotnet publish "$PSScriptRoot\src\Cue4X.Cli" -c Release -r win-x64 --self-contained true "-p:Version=$Version" -p:DebugType=None -p:DebugSymbols=false -o $publish
 if ($LASTEXITCODE) { throw 'Publish failed' }
-foreach ($file in 'cue4x.exe','coreclr.dll','CUE4Parse-Natives.dll') {
+foreach ($file in 'cue4x.exe','coreclr.dll','CUE4Parse-Natives.dll','e_sqlite3.dll') {
     if (!(Test-Path "$publish\$file" -PathType Leaf)) { throw "Missing $file" }
 }
 # Upstream can build the DLL without Alembic when recursive submodules are missing.

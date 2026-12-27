@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Cue4X.Core;
@@ -9,15 +10,17 @@ internal static class Search
 {
     internal static readonly string[] SelectableFields = ["id", "path", "kind"];
 
-    internal sealed record Row(string? Id, string Path, string Kind, string? Type = null, string? At = null, long? Count = null, long? Bytes = null, TextHit? Hit = null);
+    internal sealed record Row(string? Id, string Path, string Kind, string? Type = null, string? At = null, long? Count = null, long? Bytes = null, TextHit? Hit = null, PathCheck? Check = null);
     internal sealed record Page(Row[] Rows, int Conflicts, string? FirstConflict, ScanCoverage? Scan = null, string? Scope = null, IReadOnlyList<string>? ConflictSources = null);
 
     internal sealed record Filter(string Query, string Directory, string Kind, bool Direct, string? Extension,
-        string Match, int Offset, int Size, string Version, ScanOptions? Scan = null)
+        string Match, int Offset, int Size, string Version, ScanOptions? Scan = null, string[]? Paths = null)
     {
         public ResourceSearch Compile() => new(Scan?.Mode == "text" ? "" : Query, Directory, Kind, Direct, Extension, Match);
 
-        public string Key(string[] projection) => JsonSerializer.Serialize(new
+        public string Key(string[] projection) => Paths != null
+            ? "paths:" + Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(Paths)))
+            : JsonSerializer.Serialize(new
         {
             query = Query, directory = Directory, type = Kind, direct = Direct, extension = Extension, match = Match, projection, Scan
         });
@@ -29,6 +32,13 @@ internal static class Search
             if (Version.Length > 0 && Version != mount.Info.Version)
                 return null;
             var index = getIndex();
+            if (Paths != null)
+            {
+                var checks = index.CheckPaths(Paths.Skip(Offset).Take(Size + 1), mount.Info.Partial, cancellation);
+                return new Page(checks.Select(check => new Row(null, "", "", Check: check)).ToArray(),
+                    index.Conflicts.Count, index.Conflicts.FirstOrDefault()?.Path, Scope: "present",
+                    ConflictSources: index.Conflicts.FirstOrDefault()?.Sources.Take(4).ToArray());
+            }
             var page = Scan?.Run(this, mount, index, cancellation, progress) ?? new Page(
                 Compile().Find(index, cancellation).Skip(Offset).Take(Size + 1)
                     .Select(row => new Row(row.Id?.ToString(), row.Path, row.Kind)).ToArray(),
@@ -51,6 +61,7 @@ internal static class Search
     public static Command Create()
     {
         var text = new Argument<string>("text") { Arity = ArgumentArity.ZeroOrOne, Description = "Path substring by default. Required content substring for --scan text." };
+        var pathsFile = new Option<string>("--paths-file") { Description = "Check 1–10000 exact virtual paths in input order (UTF-8, one per line, up to 4 MiB). Excludes text, filters, fields and scans." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file with root or roots. Defaults to CUE4X_PROFILE." };
         var under = new Option<string>("--under") { Description = "Directory path without trailing slash." };
         var kind = new Option<string>("--kind") { Description = "package (default), file, directory or all. Text defaults to all resources, skipping directories. --type restricts text to packages." };
@@ -74,6 +85,8 @@ internal static class Search
                 projection = "Resources retain id. path and kind default on, selectable with --fields. Groups exclude --fields.",
                 modes = new
                 {
+                    checks = new { when = "--paths-file", itemRequired = new[] { "input", "status" },
+                        status = "found (path, kind, id), candidate (unique case alternative path, reason=case), not_found, unknown (partial mount), ambiguous_source (path, sources), invalid_argument" },
                     paths = new { when = "Default package paths. Use --kind file or all for files.", itemRequired = new[] { "id" }, follow = "Pass id to inspect." },
                     directories = new { when = "--kind all or directory without --ext. --children limits depth for all kinds.", directoryRequired = new[] { "path", "kind" }, follow = "Directories lack id. Repeat with --under path." },
                     groups = new { when = "--group directory or size on indexed packages or files", itemRequired = new[] { "group", "count", "bytes" } },
@@ -115,6 +128,7 @@ internal static class Search
             Fields = SelectableFields
         };
         command.Add(scan);
+        command.Add(pathsFile);
         command.Add(objectType);
         command.Add(property);
         command.Add(value);
@@ -150,6 +164,15 @@ internal static class Search
             var options = new ScanOptions(p.GetValue(scan), p.GetValue(objectType), p.GetValue(property), p.GetValue(value), p.GetValue(group));
             if (options.Mode == "text" && type == "all" && options.Type != null) type = "package";
             var requested = options.Mode != null || options.Type != null || options.Property != null || options.Value != null || options.Group != null;
+            string[]? paths = null;
+            if (p.GetValue(pathsFile) is { } file)
+            {
+                if (requested || p.GetValue(text) != null || p.GetValue(under) != null || direct || extension != null ||
+                    p.GetValue(mode) != null || p.GetValue(kind) != null || p.GetValue(fields) != null)
+                    return Output.Invalid("Use --paths-file without text, filters, fields or scans.");
+                paths = BatchInput.Read(file);
+                if (paths == null) return Output.Invalid("Supply 1–10000 UTF-8 paths, one per line, up to 4 MiB.");
+            }
             if (directory.EndsWith('/') || directory.EndsWith('\\'))
                 return Output.Invalid("Use --under Fixture/Content without a trailing slash.");
             if (options.Mode == "text" && (query.Length == 0 || match != "literal"))
@@ -163,7 +186,7 @@ internal static class Search
             if (requested &&
                 (!options.Valid(type, directory, query) || options.Group != null && p.GetValue(fields) != null))
                 return Output.Invalid("Check scan scope, filters and grouping in search help. Groups have fixed fields.");
-            var filter = new Filter(query, directory, type, direct, extension, match, 0, p.GetValue(limit), "", requested ? options : null);
+            var filter = new Filter(query, directory, type, direct, extension, match, 0, p.GetValue(limit), "", requested ? options : null, paths);
             try
             {
                 filter.Compile();
@@ -221,6 +244,17 @@ internal static class Search
         var items = page.Take(size).Skip(start).Take(count).Select(row =>
         {
             var item = new Dictionary<string, object>();
+            if (row.Check is { } check)
+            {
+                item["input"] = check.Input;
+                item["status"] = check.Status;
+                if (check.Path != null) item["path"] = check.Path;
+                if (check.Id != null) item["id"] = check.Id;
+                if (check.Kind != null) item["kind"] = check.Kind;
+                if (check.Sources != null) item["sources"] = check.Sources;
+                if (check.Status == "candidate") item["reason"] = "case";
+                return item;
+            }
             if (row.Count != null)
             {
                 item["group"] = row.Path;

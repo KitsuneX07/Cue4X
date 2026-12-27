@@ -28,7 +28,7 @@ internal static class RawExport
     }
 
     internal static Func<Artifact>[] Plan(IFileProvider provider, ResourceIndex index, string[] ids,
-        string directory, string root, bool overwrite, HashSet<string> paths, CancellationToken token)
+        string directory, string root, bool overwrite, HashSet<string> paths, CancellationToken token, Dictionary<string, string> owners)
     {
         var plans = new List<(string Id, Output[] Members)>();
         foreach (var id in ids)
@@ -45,6 +45,7 @@ internal static class RawExport
                     name.Contains('\\') || name.Contains(':'))
                     throw new SelectionError("invalid_argument");
                 var path = Path.Combine(directory, name);
+                if (!owners.TryAdd(path, id)) throw new SelectionError("invalid_argument", [owners[path], id, path]);
                 if (!paths.Add(path) || AssetExport.Linked(path)) throw new SelectionError("invalid_argument");
                 members.Add(new Output(path, () => file.Read()));
             }
@@ -59,12 +60,14 @@ internal static class RawExport
     {
         var published = new List<MemberReceipt>();
         var staged = new List<string>();
+        var target = directory;
         try
         {
             Directory.CreateDirectory(directory);
             AssetExport.CheckDirectory(directory, root);
             foreach (var member in members)
             {
+                target = member.Path;
                 if (Directory.Exists(member.Path)) throw new IOException();
                 if (!overwrite && File.Exists(member.Path)) throw new SelectionError("output_exists");
             }
@@ -80,6 +83,7 @@ internal static class RawExport
             foreach (var i in Enumerable.Range(1, members.Length - 1).Append(0))
             {
                 var path = members[i].Path;
+                target = path;
                 AssetExport.CheckDirectory(directory, root);
                 if (AssetExport.Linked(path)) throw new IOException();
                 var size = new FileInfo(staged[i]).Length;
@@ -95,7 +99,13 @@ internal static class RawExport
         }
         catch (Exception error)
         {
-            return new Artifact(id, false, Code: error is OperationCanceledException ? "canceled" : error is SelectionError failure ? failure.Code : "io_error",
+            var hint = error switch
+            {
+                PathTooLongException => $"Path too long at {target}. Shorten --output or the mounted path.",
+                SelectionError { Code: "output_exists" } => $"File {target} exists. Choose a fresh --output or use --overwrite.",
+                _ => null
+            };
+            return new Artifact(id, false, Hint: hint, Code: error is OperationCanceledException ? "canceled" : error is SelectionError failure ? failure.Code : "io_error",
                 Artifacts: published.Count == 0 ? null : published.ToArray());
         }
         finally

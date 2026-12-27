@@ -129,6 +129,125 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
         public void Dispose() { }
     }
 
+    [Fact]
+    public void ExportReceiptsAbove32MiBAreFramedAndPagedBeforeSerialization()
+    {
+        using var queue = new JobQueue();
+        var path = new string('x', 4096);
+        var rows = Enumerable.Range(0, 10000).Select(i => new Artifact(i.ToString(), true, i is >= 1000 and < 9900 ? path : "ok", 1)).ToArray();
+        rows[500] = new("500", false, Code: "not_found");
+        Daemon.Reply RoundTrip(Daemon.Reply reply, out long size)
+        {
+            using var frames = Daemon.Frames(reply).GetEnumerator();
+            long total = 0;
+            var result = Daemon.Receive(() =>
+            {
+                Assert.True(frames.MoveNext());
+                Assert.InRange(frames.Current.Length, 1, 32 * 1024 * 1024);
+                total += frames.Current.Length;
+                return System.Text.Json.JsonSerializer.Deserialize<Daemon.Reply>(frames.Current)!;
+            });
+            Assert.False(frames.MoveNext());
+            size = total;
+            return result;
+        }
+
+        var sync = RoundTrip(new(true, Export: new Export.Result(rows)), out var bytes);
+        Assert.True(bytes > 32 * 1024 * 1024);
+        Assert.Equal(rows, sync.Export!.Items!);
+        var job = queue.Submit((_, _) => new JobQueue.Result(Receipts: rows), "raw").Job!;
+        Assert.True(SpinWait.SpinUntil(() => queue.Read("status", job.Id).Job!.State is not ("queued" or "running"),
+            TimeSpan.FromSeconds(10)));
+        Assert.Equal("completed", queue.Read("status", job.Id).Job!.State);
+        Assert.Equal(9999, queue.Read("status", job.Id).Job!.Succeeded);
+        Assert.Equal(1, queue.Read("status", job.Id).Job!.Failed);
+        foreach (var start in new[] { 0, 500, 9900 })
+        {
+            var response = queue.Read("result", job.Id, start, 100);
+            Assert.Equal(100, response.Data!.Receipts!.Length);
+            var page = RoundTrip(new(true, Jobs: response), out var length).Jobs!;
+            Assert.True(length < 32 * 1024);
+            Assert.Equal(10000, page.Total);
+            Assert.Equal(9999, page.Succeeded);
+            Assert.Equal(rows[start..(start + 100)], page.Data!.Receipts!);
+            Assert.Equal((int)Exit.Partial, Jobs.Call(() => page, start: start, count: 100));
+        }
+        Assert.Equal("invalid_cursor", queue.Read("result", job.Id, 10000).Error);
+    }
+
+    private sealed class SyntheticFile(IVfsReader vfs, string path) : FPakEntry(vfs, path)
+    {
+        public override bool IsEncrypted => false;
+        public override CompressionMethod CompressionMethod => CompressionMethod.None;
+        public override byte[] Read(FByteBulkDataHeader? header = null) => System.Text.Encoding.UTF8.GetBytes(Path);
+    }
+
+    [Fact]
+    public void ExportBatchesMirrorLongRawPathsAndRetainCanceledRows()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var root = directory.CreateSubdirectory("data");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Base.pak"), Path.Combine(root.FullName, "Base.pak"));
+            var settings = new LocalProfile(root.FullName, "GAME_UE4_27", new VersionContainer(EGame.GAME_UE4_27), null, null);
+            using var mount = GameMount.Open(settings);
+            var vfs = new HookVfs(mount.Provider.Versions, "synthetic", 1000);
+            var files = Enumerable.Range(0, 431).Select(i => $"Fixture/Content/Lang{i:D3}/voice.txt").ToDictionary(path => path,
+                path => (GameFile)new SyntheticFile(vfs, path));
+            mount.Provider.Files.AddFiles(files, readOrder: 1000);
+            var index = new ResourceIndex(mount);
+            var ids = index.Entries.Where(e => files.ContainsKey(e.Id.Path)).Select(e => e.Id.ToString()).ToArray();
+            Assert.Equal(431, ids.Length);
+            var output = Path.Combine(directory.FullName, new string('a', 115), new string('b', 115));
+            var report = Path.Combine(output, "rows.jsonl");
+            var query = new Export.Query(ids, output, false, "raw", null, Batch: true, Manifest: report);
+            var flat = (query with { Ids = [ids[0], ids[^1]], Flat = true, Overwrite = true }).Run(settings, mount, () => index);
+            Assert.Equal("invalid_argument", flat.Error);
+            Assert.Contains(ids[0], flat.Hint);
+            Assert.Contains(ids[^1], flat.Hint);
+            Assert.Contains("voice.txt", flat.Hint);
+            var ambiguous = (query with { Strict = true }).Run(settings, mount,
+                () => throw new SelectionError("ambiguous_source", ["first.pak", "second.pak", "third.pak"]));
+            Assert.Equal("ambiguous_source", ambiguous.Error);
+            Assert.Null(ambiguous.Hint);
+            var target = Path.Combine(output, ResourceId.Parse(ids[^1]).Path.Replace('/', Path.DirectorySeparatorChar));
+            foreach (var blocked in new[] { target, Path.Combine(target, "rows.jsonl"), Path.GetDirectoryName(target)! })
+            {
+                var rejected = (query with { Manifest = blocked, Overwrite = true }).Run(settings, mount, () => index);
+                Assert.Equal("invalid_argument", rejected.Error);
+                Assert.False(Directory.Exists(output));
+            }
+            report = Path.Combine(Path.GetDirectoryName(target)!, "rows.jsonl");
+            query = query with { Manifest = report };
+            var strict = (query with { Ids = [.. ids, ids[0]], Strict = true }).Run(settings, mount, () => index);
+            Assert.Equal("invalid_argument", strict.Error);
+            Assert.False(Directory.Exists(output));
+            var result = query.Run(settings, mount, () => index);
+            Assert.Null(result.Error);
+            Assert.Equal(ids, result.Items!.Select(item => item.Id));
+            foreach (var item in result.Items!)
+            {
+                var path = ResourceId.Parse(item.Id).Path;
+                Assert.Equal(Path.Combine(output, path.Replace('/', Path.DirectorySeparatorChar)), item.Path);
+                Assert.Equal(path, File.ReadAllText(item.Path!));
+            }
+            Assert.True(report.Length > 260);
+            Assert.Equal(431, File.ReadLines(report).Count());
+            Assert.Equal("output_exists", query.Run(settings, mount, () => index).Error);
+            var occupied = (query with { Ids = [ids[0]], Manifest = null }).Run(settings, mount, () => index);
+            var conflict = Assert.Single(occupied.Items!);
+            Assert.Equal("output_exists", conflict.Code);
+            Assert.Contains(result.Items![0].Path!, conflict.Hint);
+            using var stop = new CancellationTokenSource();
+            var canceled = (query with { Overwrite = true }).Run(settings, mount, () => index, stop.Token,
+                count => { if (count == 100) stop.Cancel(); });
+            Assert.Equal(100, canceled.Items!.Length);
+            Assert.Contains("canceled", File.ReadLines(report).Last());
+        }
+        finally { directory.Delete(true); }
+    }
+
     private sealed class CancelingFile(IVfsReader vfs, GameFile inner, Action canceled) : FPakEntry(vfs, inner.Path)
     {
         public override bool IsEncrypted => false;

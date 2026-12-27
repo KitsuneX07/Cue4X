@@ -174,7 +174,20 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             var full = await Check(6, "partial", "export", "--ids-file", "limit.txt", "--format", "json", "--output", "full");
             Assert.Equal(100, full.GetArrayLength());
             Assert.True(full[0].GetProperty("written").GetBoolean());
-            File.AppendAllLines(limit, [package]);
+            File.WriteAllLines(limit, Enumerable.Repeat(package, 431));
+            var many = await Check(6, "partial", "export", "--ids-file", "limit.txt", "--format", "json", "--output", "bulk", "--manifest", "rows.jsonl");
+            Assert.Equal(431, many.GetArrayLength());
+            var manifestRows = File.ReadLines(Path.Combine(directory.FullName, "rows.jsonl")).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+            Assert.Equal(431, manifestRows.Length);
+            Assert.Equal(package, manifestRows[0].GetProperty("id").GetString());
+            Assert.True(File.Exists(manifestRows[0].GetProperty("path").GetString()));
+            Assert.Equal("invalid_argument", manifestRows[^1].GetProperty("code").GetString());
+            await Check(4, "output_exists", "export", package, "--format", "json", "--output", "blocked", "--manifest", "rows.jsonl");
+            Assert.False(Directory.Exists(Path.Combine(directory.FullName, "blocked")));
+            await Check(2, "invalid_argument", "export", package, "--format", "json", "--output", "blocked", "--manifest", "data/unsafe.jsonl");
+            await Check(0, null, "export", package, "--format", "json", "--output", "allowed", "--manifest", "rows.jsonl", "--overwrite");
+            Assert.Single(File.ReadLines(Path.Combine(directory.FullName, "rows.jsonl")));
+            File.WriteAllLines(limit, Enumerable.Repeat(package, 10001));
             await Check(2, "invalid_argument", "export", "--ids-file", "limit.txt", "--format", "json", "--output", "oversized");
             Assert.False(Directory.Exists(Path.Combine(directory.FullName, "oversized")));
 

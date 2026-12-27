@@ -47,7 +47,7 @@ public sealed class GameMount : IDisposable
         return Open(snapshot, cancellation);
     }
 
-    internal sealed record Snapshot(LocalProfile Profile, string Scope, byte[]? Mapping, IncrementalHash Hash,
+    internal sealed record Snapshot(LocalProfile Profile, string Scope, byte[]? Mapping, Dictionary<Guid, string>? Keys, IncrementalHash Hash,
         string[] Missing, List<(FileInfo File, string Extension, bool Archive, DirectoryInfo Root, string Prefix, int Number)> Sources) : IDisposable
     {
         public string Token => Convert.ToHexString(Hash.GetCurrentHash());
@@ -127,7 +127,7 @@ public sealed class GameMount : IDisposable
                     var ext = file.Extension.TrimStart('.').ToUpperInvariant();
                     var archive = ext is "PAK" or "UTOC" ||
                         (ext == "UPAK" && versions.Game == CUE4Parse.UE4.Versions.EGame.GAME_LordOfMysteries);
-                    if (!archive && ext is not ("FSB" or "PNG" or "JPG" or "JPEG" or "BMP" or "SVG" or "UCAS" or "TFC" or "UPROJECT") && !GameFile.UeKnownExtensionsSet.Contains(ext))
+                    if (!archive && ext is not ("FSB" or "PNG" or "JPG" or "JPEG" or "BMP" or "SVG" or "UCAS" or "TFC" or "UPROJECT") && !GameFile.UeKnownExtensionsSet.Contains(ext) && !DatabaseInspection.Supports(file.Name))
                         continue;
 
                     Include(new { path = Path.GetRelativePath(root.FullName, file.FullName), file.Length, file.LastWriteTimeUtc });
@@ -142,7 +142,7 @@ public sealed class GameMount : IDisposable
                 Include("unavailable");
             }
         }
-        return new Snapshot(profile, scope, mapping, hash.Clone(), missing.ToArray(), sources);
+        return new Snapshot(profile, scope, mapping, profile.HasKeys ? profile.Keys() : null, hash.Clone(), missing.ToArray(), sources);
     }
 
     private MountInfo Initialize(Snapshot snapshot, CancellationToken cancellation)
@@ -198,7 +198,7 @@ public sealed class GameMount : IDisposable
                 else
                     Provider.RegisterTextureCache(file);
             }
-            else if (ext is "FSB" or "PNG" or "JPG" or "JPEG" or "BMP" or "SVG" || GameFile.UeKnownExtensionsSet.Contains(ext))
+            else if (ext is "FSB" or "PNG" or "JPG" or "JPEG" or "BMP" or "SVG" || GameFile.UeKnownExtensionsSet.Contains(ext) || DatabaseInspection.Supports(file.Name))
             {
                 var entry = new OsGameFile(root, file, prefix, profile.Versions);
                 loose.Add(entry);
@@ -213,9 +213,8 @@ public sealed class GameMount : IDisposable
         }
         cancellation.ThrowIfCancellationRequested();
         Provider.Mount();
-        if (profile.HasKeys)
+        if (snapshot.Keys is { } keys)
         {
-            var keys = profile.Keys();
             Provider.SubmitKeys(keys.Select(pair => KeyValuePair.Create(
                 new FGuid(pair.Key.ToString("N")), new FAesKey(Convert.FromHexString(pair.Value)))));
         }

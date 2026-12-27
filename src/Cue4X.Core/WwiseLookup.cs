@@ -4,7 +4,7 @@ using Link = Cue4X.Core.WwiseEvents.Link;
 namespace Cue4X.Core;
 
 // One lazy scan per inspect request, including sibling banks inside the selected package.
-internal sealed class WwiseLookup(ResourceIndex mount, GameFile source, WwiseBank current)
+internal sealed class WwiseLookup(ResourceIndex mount, GameFile source, WwiseBank current, bool batch = false)
 {
     private readonly Dictionary<uint, List<(string File, int Offset, uint? Folder, WwiseBank Bank, WwiseEvents Graph)>> targets = [];
     private bool scanned;
@@ -24,7 +24,8 @@ internal sealed class WwiseLookup(ResourceIndex mount, GameFile source, WwiseBan
             if (!IsBank(row.Id.Path)) continue;
             try
             {
-                if (row.File != source)
+                // Batch admission must be independent of which source triggered the scan.
+                if (batch || row.File != source)
                 {
                     if (--files < 0 || (remaining -= row.File.Size) < 0)
                     {
@@ -65,7 +66,6 @@ internal sealed class WwiseLookup(ResourceIndex mount, GameFile source, WwiseBan
             var local = edge with { targetFileId = file, bankOffset = offset, bankFolder = folder };
             foreach (var link in bank.Candidates(graph, target, local))
             {
-                if (link.status is "limit" or "unsupportedVersion") Incomplete = true;
                 if (link.status == "matched")
                     yield return link with { status = banks.Count > 1 || duplicateAction ? "ambiguous" : "candidate" };
                 else yield return link;

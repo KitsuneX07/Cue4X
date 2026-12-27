@@ -459,8 +459,8 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
                 40,0,0,0, 124,0,0,0, .. "SND "u8, 124,0,0,0, .. pair
             ];
             void Save(string name, byte[] content) => File.WriteAllBytes(Path.Combine(root.FullName, name), content);
-            Save("Question.bnk", WwiseTests.Bank([8,0,0,0], WwiseTests.Play(8, 10, 2), WwiseTests.Sound(10, 42)));
-            var answer = WwiseTests.Bank([], WwiseTests.Sound(10, 42));
+            Save("Question.bnk", independent ? WwiseTests.Modern([8,0,0,0], WwiseTests.ModernPlay(2)) : WwiseTests.Bank([8,0,0,0], WwiseTests.Play(8, 10, 2), WwiseTests.Sound(10, 42)));
+            var answer = independent ? WwiseTests.Modern([], WwiseTests.ModernSound()) : WwiseTests.Bank([], WwiseTests.Sound(10, 42));
             answer[12] = 2;
             answer[^1] = 73;
             Save("Answer.bnk", answer);
@@ -597,6 +597,14 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             var hit = Assert.Single(evidence.GetProperty("links").EnumerateArray());
             Assert.Equal("candidate", hit.GetProperty("status").GetString());
             Assert.Equal(Track("Answer.bnk"), hit.GetProperty("targetFileId").GetString());
+            var manifest = Path.Combine(directory.FullName, "inspect.txt");
+            File.WriteAllLines(manifest, [Track("Links.bnk"), question, Track("Damaged.bnk"), question, Track("43.wem")]);
+            var inspected = await Check(6, "partial", "inspect", "--ids-file", manifest, "--cross-bank");
+            Assert.True(JsonElement.DeepEquals(links, inspected[0].GetProperty("result").GetProperty("items")[0].GetProperty("value").GetProperty("association")));
+            Assert.True(JsonElement.DeepEquals(evidence, inspected[1].GetProperty("result").GetProperty("items")[0].GetProperty("value").GetProperty("association")));
+            Assert.Equal("decode_failed", inspected[2].GetProperty("error").GetProperty("code").GetString());
+            Assert.True(JsonElement.DeepEquals(inspected[1], inspected[3]));
+            Assert.True(inspected[4].TryGetProperty("error", out _));
             var extracted = (await Check(0, null, "export", hit.GetProperty("targetFileId").GetString()!,
                 "--format", "media", "--output", "answer"))[0].GetProperty("artifacts")[0];
             Assert.Equal(hit.GetProperty("index").GetInt32(), extracted.GetProperty("index").GetInt32());
