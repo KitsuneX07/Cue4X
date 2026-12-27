@@ -4,15 +4,24 @@ using Cue4X.Core;
 
 namespace Cue4X.Cli;
 
-internal static class Inspect
+internal static partial class Inspect
 {
     internal static readonly string[] PackageFields = ["id", "slot", "name", "type"];
     internal static readonly string[] ItemFields = ["at", "name", "type", "count", "value", "truncated"];
     internal static readonly string[] SelectableFields = [.. PackageFields, .. ItemFields.Where(field => !PackageFields.Contains(field))];
 
+    private static string PageKey(string target, string? selector, string[] projection, int? entry, bool scan)
+    {
+        var key = JsonSerializer.Serialize(new { target, selector, projection });
+        if (entry != null) key += $"--entry={entry}";
+        if (scan) key += "--cross-bank";
+        return key;
+    }
+
     public static Command Create()
     {
-        var target = new Argument<string>("id") { Description = "Standalone file ID or package ID from search or object ID from a package page." };
+        var target = new Argument<string>("id") { Arity = ArgumentArity.ZeroOrOne, Description = "Standalone file ID or package ID from search or object ID from a package page." };
+        var manifest = new Option<string>("--ids-file") { Description = "Inspect root pages for 1–10000 UTF-8 IDs in order. --limit and --cursor page inputs. Excludes ID, --entry, --at, --fields, --offset and --length." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
         var entry = new Option<int?>("--entry") { Description = "Copy index from a text hit on a table object. StringTable /0 key, /1 value. DataTable returns rowName and accepts row-relative --at." };
         var at = new Option<string>("--at") { Description = "Object or file child ordinals, e.g. /1/0. Copy at from a row." };
@@ -26,10 +35,13 @@ internal static class Inspect
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
-                constraints = new { entry = "Optional zero-based object table index. DataTable children include rowName (256 scalar preview) at the response root. Keep --entry for paging and selection.", package = "Excludes --at, --offset and --length", selector = "--at uses 1-256 slash-prefixed zero-based ordinals", projection = "--fields retains id on package rows or at on other rows. Missing name is omitted. Projected type may be null." },
+                constraints = new { batch = "Use --ids-file alone or with --cross-bank for banks. Each items row has id and result (root items and next or selected and nextOffset) or error.code. Continue inner next with the positional ID. Oversized results return result_too_large.", entry = "Optional zero-based object table index. DataTable children include rowName (256 scalar preview) at the response root. Keep --entry for paging and selection.", package = "Excludes --at, --offset and --length", selector = "--at uses 1-256 slash-prefixed zero-based ordinals", projection = "--fields retains id on package rows or at on other rows. Missing name is omitted. Projected type may be null." },
                 required = new[] { "partial", "coverage" },
                 modes = new
                 {
+                    batch = new { required = new[] { "items", "next" }, itemRequired = new[] { "id" },
+                        result = "Root items, next and optional audioFormats, or selected with nextOffset for strings. Up to 20 children and 64 KiB of rows.",
+                        error = "error.code per ID, including result_too_large. Check partial and coverage on the outer page." },
                     package = new { required = new[] { "items", "next" }, itemRequired = new[] { "id" }, fields = PackageFields, follow = "Use object id for inspect, preview or export by type. See schema export result.modes.object.formats." },
                     children = new { required = new[] { "items", "next" }, itemRequired = new[] { "at" }, fields = ItemFields,
                         when = "Object or standalone document or bank container, including --at. Copy at with the same ID.",
@@ -66,6 +78,7 @@ internal static class Inspect
         command.Add(independent);
         command.Add(crossBank);
         command.Add(target);
+        command.Add(manifest);
         command.Add(profile);
         command.Add(entry);
         command.Add(at);
@@ -85,8 +98,16 @@ internal static class Inspect
             var size = p.GetValue(limit);
             try
             {
-                var id = ResourceId.Parse(p.GetValue(target)!);
                 var scan = p.GetValue(crossBank);
+                if (p.GetValue(manifest) is { } file)
+                {
+                    if (p.GetValue(target) != null || ordinal != null || selector != null || start != null ||
+                        count != null || p.GetValue(fields) != null)
+                        return Output.Invalid("Use --ids-file without a positional ID, selectors or fields.");
+                    return ReadBatch(file, selection, scan, size, token, p.GetValue(independent), cancellation);
+                }
+                if (p.GetValue(target) is not { } input) return Output.Invalid("Supply an ID or --ids-file.");
+                var id = ResourceId.Parse(input);
                 if (scan && (id.IsPackage || System.IO.Path.GetExtension(id.Path).ToLowerInvariant() is not (".bnk" or ".pck")))
                     throw new SelectionError("invalid_argument");
                 var package = id.IsPackage && id.Slot == null;
@@ -113,9 +134,7 @@ internal static class Inspect
                     if (!allowed.Contains(field))
                         return Output.Error(Exit.InvalidRequest, "invalid_field", "Unknown inspect field.", string.Join(",", allowed), field);
 
-                var key = JsonSerializer.Serialize(new { target = id.ToString(), selector, projection });
-                if (ordinal != null) key += $"--entry={ordinal}";
-                if (scan) key += "--cross-bank";
+                var key = PageKey(id.ToString(), selector, projection, ordinal, scan);
                 if (token != null && !ResourceId.ValidVersion(token.Split('.')[0])) return Paging.InvalidCursor();
                 var paging = new Paging("inspect", id.Version, key);
                 if (paging.Validate(size, token, out var position) is int failure) return failure;
@@ -171,14 +190,15 @@ internal static class Inspect
     internal sealed record Page(Dictionary<string, object?>[]? Items = null, bool More = false,
         Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null, string? Scope = null, int Outside = 0, int Failed = 0, string? Source = null);
 
-    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null)
+    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null, string[]? Targets = null)
     {
-        public Page Read(GameMount mount, Func<ResourceIndex> index, CancellationToken cancellation = default, string? indexFile = null)
+        public Page Read(GameMount mount, Func<ResourceIndex> index, CancellationToken cancellation = default, string? indexFile = null, Inspection.Batch? batch = null)
         {
             try
             {
                 if (Position < 0 || Size is < 1 or > 100 || Start < 0 || Length is < 1 or > 4096)
                     return new(Error: "invalid_argument");
+                if (Targets != null) return Roots(mount, index(), Targets, CrossBank, cancellation);
                 var id = ResourceId.Parse(Target);
                 if (Entry < 0 || Entry != null && (id.Slot == null || Incoming || CrossBank) ||
                     Path.Length > 256 || Fields.Length > 16 || id.IsPackage && id.Slot == null && Path.Length != 0 ||
@@ -200,7 +220,7 @@ internal static class Inspect
                     return new(rows, Position + rows.Length < imports.Matches.Count,
                         Scanned: imports.Scanned, Skipped: imports.Skipped, Scope: imports.Scope, Outside: imports.Outside, Failed: imports.Failed, Source: imports.Source);
                 }
-                var node = Inspection.Open(mount, index(), id, data => LuaDecoder.Decode(data, cancellation), CrossBank, Entry).Select(Path);
+                var node = Inspection.Open(mount, index(), id, data => LuaDecoder.Decode(data, cancellation), CrossBank, Entry, batch).Select(Path);
                 if ((Start != null || Length != null) && node.Value is not string)
                     return new(Error: "invalid_argument");
                 if (node.Children == null)

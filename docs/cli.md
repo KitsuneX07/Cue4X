@@ -86,6 +86,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 | `profile update <name> [--from FILE]` | Replace settings from a file or, when omitted, refresh configured remote inputs. On Windows, `keysEndpoint` shares the `keysFile` availability flag and change label. |
 | `info` | Mount and report version, mounted and unavailable archive counts, mapping availability and bounded diagnostics. A unique metadata-only IoStore global archive counts as mounted when its script metadata loads even without a directory index. Successful mounting alone says nothing about property decoding. |
 | `search [text] [--under prefix]` | Filter visible package paths by literal substring and optional directory prefix at a segment boundary, both ordinal case-insensitive. Omit text to browse. Read only the index unless --scan is explicit. |
+| `inspect --ids-file FILE [--cross-bank] [--limit N] [--cursor TOKEN]` | Read root pages of mixed package, object and standalone IDs in input order, including repeats. |
 | `inspect <file-id> [--at selector]` | Slice mounted text (including plain Lua source) or page through JSON, localization or shader metadata documents. |
 | `inspect <package-id>` | List export slots in ascending order with name and type when known. Prefer export metadata. Keep unknown types explicit as `null`. |
 | `inspect <object-id> [--at selector]` | Decode the selected object as needed. List one level of properties or elements, or return a selected scalar. Do not follow references automatically. |
@@ -292,6 +293,16 @@ Run `cue4x search Toolbox.bnk --kind file`, then `cue4x inspect "$bank" --limit 
 For one confirmed BNK/PCK row, run `cue4x export "$bank" --format media --media-index "$index" --output ./clips`. Pass one positional file ID and its original zero-based `value.index`, including across cursor pages. Event rows count toward the index but have no extractable bytes. Negative, out-of-range and event selections fail with `invalid_argument`. The same selection works with `--async`. Verify the single artifact’s owner, index, mediaId, offset and bytes. Omit the option to export all media. Repeated media IDs may identify distinct rows.
 
 On event rows read `value.association` even though the legacy type ends in `unresolvedEvent`. Versions 140 and 172 follow direct non-bus Play actions to codec Sound source headers in the same bank. Each link preserves actionId, soundId, mediaId and available record offsets. Match an embedded or prefetch index to the same listing. Streaming candidates use PCK stream indices or visible decimal-ID WEM fileIds in this mount. Conflicting paths have no selectable fileId. No other bank is opened. A prefetch row contains only the beginning of a stream.
+
+### Inspect several roots
+
+Run `cue4x inspect --ids-file ids.txt --limit 10` with 1–10000 exact IDs, one per line in UTF-8 (4 MiB maximum). Select either a positional ID or the file. Use single-ID inspect for --entry, --at, --fields, --offset and --length. Keep the same list and --cross-bank setting when passing the outer next token to --cursor. Changes to the mount invalidate that cursor.
+
+Each items row carries the input id and either result or error.code. A bad ID leaves later rows available. Check partial and coverage once per page. An incomplete mount returns exit 6 and a partial diagnostic. Individual errors on a complete mount keep exit 0. Root previews include up to 20 children and 64 KiB of serialized rows. For result_too_large retry the positional ID with a smaller projection. Pass result.next to single-ID inspect with the same bank flag for a BNK/PCK, or use result.selected.nextOffset with --offset for a string. Retain result.audioFormats when present.
+
+The page shares one mount, index and mounted WEM lookup. With explicit --cross-bank, BNK/PCK inputs share one scan including the source banks (256 files, 64 MiB and 100000 records). Check complete on each event. Package streams keep their own local indices.
+
+### Cross-bank evidence
 
 Use `cue4x inspect "$bank" --cross-bank` on BNK/PCK to scan other mounted banks on demand. Keep the flag on every cursor page. In v172 the event count follows seven limit and cooldown bytes. CAkActionPlay reads BankId after the curve in both versions, followed by BankType in v172. Sound records in v172 include CacheId after SourceId. For direct non-bus Play, require its nonzero BankId to equal BKHD, then match ReferencedId to a Sound and SourceId to media. Even one `candidate` is evidence only. Check `targetFileId` and `bankOffset` for the target bank, then use its original `index` with media export or use the stream’s `fileId`. Preserve ambiguous paths and language variants. Conflicts, unreadable banks or scan limits (256 additional files, 64 MiB total additional input, 100000 combined records, banks and entries) give `complete=false`. A skipped bank can hide more candidates.
 
