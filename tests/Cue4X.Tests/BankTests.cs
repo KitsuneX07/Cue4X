@@ -459,8 +459,8 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
                 40,0,0,0, 124,0,0,0, .. "SND "u8, 124,0,0,0, .. pair
             ];
             void Save(string name, byte[] content) => File.WriteAllBytes(Path.Combine(root.FullName, name), content);
-            Save("Question.bnk", WwiseTests.Bank([8,0,0,0], WwiseTests.Play(8, 10, 2), WwiseTests.Sound(10, 42)));
-            var answer = WwiseTests.Bank([], WwiseTests.Sound(10, 42));
+            Save("Question.bnk", independent ? WwiseTests.Modern([8,0,0,0], WwiseTests.ModernPlay(2)) : WwiseTests.Bank([8,0,0,0], WwiseTests.Play(8, 10, 2), WwiseTests.Sound(10, 42)));
+            var answer = independent ? WwiseTests.Modern([], WwiseTests.ModernSound()) : WwiseTests.Bank([], WwiseTests.Sound(10, 42));
             answer[12] = 2;
             answer[^1] = 73;
             Save("Answer.bnk", answer);

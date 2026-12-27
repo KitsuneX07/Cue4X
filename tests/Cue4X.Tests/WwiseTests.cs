@@ -29,6 +29,62 @@ public sealed class WwiseTests
     private static JsonElement Association(byte[] bytes) =>
         JsonSerializer.SerializeToElement(new WwiseBank(bytes).Page().Children![0].Value).GetProperty("association");
 
+    internal static byte[] Modern(byte[] actions, params byte[][] records)
+    {
+        var bank = Bank(actions, records);
+        bank[8] = 172;
+        bank[29] += 7;
+        bank[20] += 7;
+        return [.. bank[..37], 1,2,0,0,0,0,0, .. bank[37..]];
+    }
+
+    internal static byte[] ModernPlay(byte bank = 1) =>
+        [3,22,0,0,0, 8,0,0,0, 3,4,10,0,0,0, 0,0,0,4, bank,0,0,0, 30,0,0,0];
+
+    internal static byte[] ModernSound(byte mode = 0) =>
+        [2,22,0,0,0,10,0,0,0, 1,0,1,0, mode,42,0,0,0, 99,0,0,0, 2,0,0,0,128];
+
+    [Theory]
+    [InlineData(140)]
+    [InlineData(172)]
+    public void SingleEventEvidence(int version)
+    {
+        var bank = version == 172 ? Modern([8,0,0,0]) : Bank([8,0,0,0]);
+        var result = Association(bank);
+        Assert.Equal("candidate", result.GetProperty("status").GetString());
+        var links = result.GetProperty("links");
+        Assert.Equal("missingAction", links[0].GetProperty("status").GetString());
+        Assert.Equal("singleEventSingleMedia", links[1].GetProperty("basis").GetString());
+        Assert.Equal(42, links[1].GetProperty("mediaId").GetInt32());
+
+        var directory = bank.AsSpan().IndexOf("DIDX"u8);
+        bank[directory + 4] = 24;
+        var end = directory + 20;
+        Assert.Equal("unresolved", Association([.. bank[..end], .. bank[(end - 12)..]]).GetProperty("status").GetString());
+        bank[8] = 173;
+        bank[directory + 4] = 12;
+        Assert.Equal("unsupportedVersion", Association(bank).GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public void ModernPaths()
+    {
+        JsonElement Resolve(params byte[][] records) => Association(Modern([8,0,0,0], records));
+        Assert.Equal("matched", Resolve(ModernPlay(), ModernSound()).GetProperty("status").GetString());
+        Assert.Equal("ambiguous", Resolve(ModernPlay(), ModernSound(), ModernSound()).GetProperty("status").GetString());
+        var links = Resolve(ModernPlay(), ModernSound(1)).GetProperty("links");
+        Assert.Equal("prefetch", links[0].GetProperty("scope").GetString());
+        Assert.Equal("missingMedia", links[1].GetProperty("status").GetString());
+        Assert.Equal(42, links[1].GetProperty("mediaId").GetInt32());
+        Assert.Equal("malformedAction", Resolve(Play(8, 10), ModernSound()).GetProperty("links")[0].GetProperty("status").GetString());
+        Assert.Equal("malformedSound", Resolve(ModernPlay(), Sound(10, 42)).GetProperty("links")[0].GetProperty("status").GetString());
+        Assert.Equal("unresolved", Association(Modern([8,0,0,0,9,0,0,0])).GetProperty("status").GetString());
+        var shortEvent = Bank([8,0,0,0]);
+        shortEvent[8] = 172;
+        Assert.Equal("malformedEvent", Association(shortEvent).GetProperty("status").GetString());
+        Assert.Equal("noActions", Association(Modern([])).GetProperty("status").GetString());
+    }
+
     [Fact]
     public void WwisePaths()
     {
@@ -123,14 +179,16 @@ public sealed class WwiseTests
         }
     }
 
-    [Fact]
-    public void WwiseStreams()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WwiseStreams(bool modern)
     {
         var root = Directory.CreateTempSubdirectory();
         try
         {
             using var provider = new DefaultFileProvider(root, SearchOption.AllDirectories, pathComparer: StringComparer.OrdinalIgnoreCase);
-            var bank = Bank([8,0,0,0], Play(8, 10), Sound(10, 42, 2));
+            var bank = modern ? Modern([8,0,0,0], ModernPlay(), ModernSound(2)) : Bank([8,0,0,0], Play(8, 10), Sound(10, 42, 2));
             GameFile Add(string name, byte[] bytes)
             {
                 var file = new FileInfo(Path.Combine(root.FullName, name));

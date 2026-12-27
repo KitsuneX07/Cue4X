@@ -12,9 +12,14 @@ internal sealed class WwiseEvents(uint version, uint bankId)
     private readonly Dictionary<uint, List<Node>> nodes = [];
     private readonly Dictionary<uint, List<int>> media = [];
     private bool limited;
+    private int eventCount;
+    private int soundCount;
+    private bool Supported => version is 140 or 172;
 
     internal void Record(Node node)
     {
+        if (node.Type == 4) eventCount++;
+        if (node.Type == 2) soundCount++;
         if (!nodes.TryGetValue(node.Id, out var list)) nodes[node.Id] = list = [];
         list.Add(node);
     }
@@ -30,13 +35,13 @@ internal sealed class WwiseEvents(uint version, uint bankId)
     internal sealed record Link(string status, uint? actionId = null, uint? soundId = null,
         uint? mediaId = null, string? scope = null, int? index = null, string? fileId = null,
         uint? targetBankId = null, int? actionOffset = null, int? soundOffset = null, string? path = null,
-        string? targetFileId = null, int? bankOffset = null, uint? folder = null, uint? bankFolder = null, bool? candidate = null);
+        string? targetFileId = null, int? bankOffset = null, uint? folder = null, uint? bankFolder = null, bool? candidate = null, string? basis = null);
 
     internal object Resolve(Node root, byte[] data, Func<uint, IEnumerable<Link>> streams,
         WwiseLookup? lookup = null)
     {
         var links = new List<Link>();
-        var complete = !limited && version == 140;
+        var complete = !limited && Supported;
         var remaining = 256;
         object Result(string status)
         {
@@ -44,9 +49,15 @@ internal sealed class WwiseEvents(uint version, uint bankId)
                 complete = false;
             return new { version, bankId, eventId = root.Id, status, complete, links };
         }
-        if (version != 140) return Result("unsupportedVersion");
+        if (!Supported) return Result("unsupportedVersion");
         if (limited) return Result("limit");
         var body = data.AsSpan(root.Start, root.Length);
+        if (version == 172)
+        {
+            // LimitScope, InstanceLimit and CooldownTime precede the action count.
+            if (body.Length < 8) return Result("malformedEvent");
+            body = body[7..];
+        }
         // HierarchyEvent uses a big-endian base-128 count. Validate before allocating.
         var count = 0;
         while (true)
@@ -79,6 +90,18 @@ internal sealed class WwiseEvents(uint version, uint bankId)
                 links.Add(link);
             }
         }
+        // Keep the failed reference intact. DIDX supplies a separate, weaker lead.
+        if (eventCount == 1 && soundCount == 0 && media.Count == 1 && links.Count == 1 &&
+            links[0].status is "missingAction" or "missingSound")
+        {
+            var row = media.Single();
+            if (row.Value.Count == 1 && row.Key != 0)
+            {
+                links.Add(new Link("candidate", mediaId: row.Key, scope: "embedded", index: row.Value[0],
+                    candidate: true, basis: "singleEventSingleMedia"));
+                return Result("candidate");
+            }
+        }
         return Result(nodes[root.Id].Count > 1 || links.Any(link => link.status == "ambiguous") ? "ambiguous" :
             links.Any(link => link.status == "candidate") ? (links.All(link => link.status is "matched" or "candidate") ? "candidate" : "partial") :
             links.All(link => link.status == "matched") ? "matched" :
@@ -107,9 +130,10 @@ internal sealed class WwiseEvents(uint version, uint bankId)
                 // HierarchyEventAction stores its target before the variable AkPropBundle.
                 var target = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(at + 2));
                 link = link with { soundId = target };
-                var end = at + action.Length;
+                // CAkActionPlay appends a uint BankType after BankId from v144.
+                var end = at + action.Length - (version == 172 ? 4 : 0);
                 // Minimal Play has no properties and still needs both counts, curve and bank ID.
-                if (action.Length < 14)
+                if (end - at < 14)
                 {
                     yield return link with { status = "malformedAction" };
                     continue;
@@ -143,7 +167,7 @@ internal sealed class WwiseEvents(uint version, uint bankId)
 
     internal IEnumerable<Link> Candidates(uint target, Link edge, byte[] data, Func<uint, IEnumerable<Link>> streams)
     {
-        if (version != 140) yield return edge with { status = "unsupportedVersion" };
+        if (!Supported) yield return edge with { status = "unsupportedVersion" };
         else if (limited) yield return edge with { status = "limit" };
         else if (!nodes.TryGetValue(target, out var sounds)) yield return edge with { status = "missingSound" };
         else
@@ -156,12 +180,14 @@ internal sealed class WwiseEvents(uint version, uint bankId)
     private IEnumerable<Link> Sources(Node sound, Link edge, byte[] data, Func<uint, IEnumerable<Link>> streams)
     {
         var at = sound.Start;
+        // AkBankSourceData adds CacheId between SourceId and the in-memory size.
+        var flags = version == 172 ? 17 : 13;
         var link = edge with { soundOffset = at - 9 };
         if (sound.Type != 2) yield return link with { status = "unsupportedSound" };
-        else if (sound.Length < 14) yield return link with { status = "malformedSound" };
+        else if (sound.Length <= flags) yield return link with { status = "malformedSound" };
         else if (new AkPlugin(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(at))).Type != EAkPluginType.Codec ||
             data[at + 4] > (byte)EAKBKSourceType.Streaming ||
-            ((EBankSourceFlags)data[at + 13] & EBankSourceFlags.ExternallySupplied) != 0)
+            ((EBankSourceFlags)data[at + flags] & EBankSourceFlags.ExternallySupplied) != 0)
             yield return link with { status = "unsupportedSource" };
         else
         {
