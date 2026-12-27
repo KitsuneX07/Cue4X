@@ -14,7 +14,9 @@ description: Use Cue4X to find, inspect, preview and export Unreal Engine assets
 
 Start with the user's authorized data directory, build information, target and allowed output location. Ask for missing inputs. Never scan for installations, import FModel settings or fetch data automatically. Keep game data read-only. Keep configuration, caches and output outside that tree. Use private local files for authorized keys. Keep private paths and sensitive data out of shared reports. Inspect only the presence, field names or counts of secret inputs. Avoid printing their contents or passing through raw exception messages. Keep previews and exports local unless sharing is explicitly authorized.
 
-Use the user's CLI executable. For a standard installation, resolve `$env:LOCALAPPDATA\Cue4X\bin\cue4x.exe` directly. The installer leaves PATH unchanged. If the CLI is missing, ask before installing it. Use absolute paths when changing working directories. Check `cue4x --help` for available operations and query the live contract (for example, `cue4x schema search`) before choosing arguments, projections or conversions. Parse JSON stdout even on failure, read stderr diagnostics separately and check the exit code.
+Use the executable the user specified. When working from a trusted unpacked release, resolve `.\bin\cue4x.exe` relative to that release. For a standard installation, check `$env:LOCALAPPDATA\Cue4X\bin\cue4x.exe`. The installer leaves PATH unchanged. A failed PATH lookup alone does not establish that the CLI is missing. Ask before installing it.
+
+Keep the resolved absolute path in `$exe` across directory changes. In the examples, replace `cue4x` with `& $exe` in PowerShell. Check `cue4x --help` and the live contract (for example, `cue4x schema search`) before choosing arguments, projections or conversions. Capture the exit code immediately. Parse JSON stdout even on failure and read stderr separately.
 
 Use `cue4x schema inspect` to distinguish package rows, children and selected leaves. Copy the package row's object ID and look up its type in `cue4x schema export` under `result.modes.object.formats`. Check the format description and constraints before writing. For a multi-format SoundWave, copy an exact audioFormats key. Use `cue4x schema preview` to choose image or audio fields and `cue4x schema refs` to check import scope. Check coverage before interpreting empty results.
 
@@ -31,7 +33,7 @@ For preview, export and jobs result, check each failed item's code and hint, inc
 
 ## Narrow the selection
 
-Read `cue4x schema search` for required fields by mode. For a directory reuse path with --under. For a group repeat without --group to get IDs. Search defaults to packages. Try `cue4x search --children --kind all` to see immediate folders too. Use `cue4x search --under Fixture/Content` without a trailing slash. All path modes ignore case. Literal searches substrings, glob matches the entire path (`*` and `?` can cross /), and regex searches anywhere unless anchored. Try `cue4x search '*Shield.uasset' --match glob` or `cue4x search '^Fixture/Content/Shield[.]uasset$' --match regex`.
+Read `cue4x schema search` for required fields by mode. Search defaults to packages. Browse with `cue4x search --children --kind all`, then reuse a directory path with --under and choose the resource kind. For a group repeat without --group to get IDs. Combine alternatives that share a scope, for example `cue4x search '(Guide[.]ini|Options[.]json)$' --match regex --kind file --under Fixture/Content`. Literal, glob and regex discovery ignore case. Literal matches substrings, glob matches the entire path (`*` and `?` can cross /), and regex searches anywhere unless anchored. Keep exact spelling for path verification.
 
 For empty results, `scope` describes the virtual directory before filtering. `present` means root or indexed descendants, `missing` means no indexed descendants with complete index coverage, and `unknown` means incomplete index coverage prevents deciding. Check partial and scan coverage separately. For properties supply text or --under and a top-level --property. In PowerShell 7.3+ Standard mode use `cue4x search Shield --scan properties --property Score --value '"41"'` for a JSON string. Unquoted 41, true and null retain their JSON types.
 
@@ -91,6 +93,8 @@ Read temporary PNG and WAV paths promptly. Each new preview write cleans up matc
 
 When a table or media ID suggests several paths, put the exact virtual paths in a UTF-8 list and run `cue4x search --paths-file paths.txt`. Follow every page. Use only IDs from found rows. Recheck a candidate with the proposed spelling, report conflicts and keep unknown paths separate from verified misses. State how many paths you actually checked.
 
+For example, if 378 event names match bank names and you verify three WEM paths, report those two counts separately. A constructed path remains an inference until checked. A found file confirms visibility in the current mount. Check the event links separately before claiming that the event plays it.
+
 ## Background search
 
 On exit 6 keep usable stdout, read the stderr code and hint, and report incomplete coverage or mixed outcomes. For a slow search, submit one page with `cue4x search --async` and save the top-level id. Use that ID alone for status, cancellation and retrieval. The local daemon must be available. Poll `jobs status` with that ID at intervals, cancel unwanted work with `jobs cancel`, and read completed pages with `jobs result`. A successful status lookup can report failed work. Check state and error before retrying. Follow `resultNext` within that snapshot. Use `next` on a new search with the original filters to advance through the mount. Wait on pending jobs. If the daemon loses the job or it expires, verify the profile and resubmit only if still needed.
@@ -108,5 +112,7 @@ With CUE4X_PROFILE set, run `cue4x snapshot before.json` outside the game direct
 ## Preview and export batches
 
 Read stdout and stderr even on nonzero exit. Exit 6 preserves usable files and original input order, including preview cell numbers. Check each receipt and the unavailable source count on stderr. Missing sources can hide newer versions. Refresh IDs after mount changes. For asynchronous exports inspect every jobs result page, including pages with only successes.
+
+For same-named files in different language directories, put the verified file IDs in `ids.txt` and use `cue4x export --ids-file ids.txt --format raw --output ./out --manifest rows.jsonl`. Match each JSONL row to its input. Read successful files by their returned absolute paths using a long-path-capable reader. If a reader cannot open a file, check that exact path and the reported byte count before treating it as missing. Avoid reconstructing paths or counting files by walking the output tree.
 
 Use --strict to require a complete mount and validate selections before writing. Runtime failures can leave published files. Positional duplicates and conflicting destinations reject the request. In a default ID manifest only the first occurrence attempts publication, even with overwrite. Later duplicates have individual failure receipts. Strict mode rejects duplicate manifests before publication.
