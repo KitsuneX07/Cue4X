@@ -33,14 +33,16 @@ public class LuaTests
     {
         if (!OperatingSystem.IsWindows()) return;
         var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        // Match the worker's input protocol so an early exit cannot race the parent's write.
+        const string readInput = "[Console]::OpenStandardInput().CopyTo([IO.Stream]::Null); ";
         Task<string> Fake(string command, int timeout = 10000, CancellationToken token = default) => LuaDecoder.Run(new ProcessStartInfo(shell)
         {
             ArgumentList = { "-NoProfile", "-NonInteractive", "-Command", command }
         }, [42], token, TimeSpan.FromMilliseconds(timeout));
 
         Assert.Equal("return 42", await Fake("[Console]::Error.Write('noise'); [Console]::Write('return ' + [Console]::OpenStandardInput().ReadByte())"));
-        await Assert.ThrowsAsync<InvalidDataException>(() => Fake("exit 7"));
-        await Assert.ThrowsAsync<InvalidDataException>(() => Fake("[Console]::Write('x' * 8388609)"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Fake(readInput + "[Console]::Write('result'); exit 7"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Fake(readInput + "[Console]::Write('x' * 8388609)"));
         await Assert.ThrowsAnyAsync<Exception>(() => Fake("Start-Sleep 60", 100));
         using var cancel = new CancellationTokenSource(100);
         await Assert.ThrowsAnyAsync<Exception>(() => Fake("Start-Sleep 60", token: cancel.Token));
