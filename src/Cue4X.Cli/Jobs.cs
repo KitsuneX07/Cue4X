@@ -79,7 +79,7 @@ internal static class Jobs
                 var offset = 0;
                 if (action == "result" && snapshot.Validate(size, p.GetValue(cursor), out offset) is int error)
                     return Task.FromResult(error);
-                return Task.FromResult(Call(() => Daemon.Jobs(action == "status" ? "job-status" : action, token, key),
+                return Task.FromResult(Call(() => Daemon.Jobs(action == "status" ? "job-status" : action, token, key, start: offset, count: size),
                     snapshot, offset, size));
             });
             group.Add(command);
@@ -92,18 +92,18 @@ internal static class Jobs
         JobQueue.Response response;
         try { response = invoke(); }
         catch (Daemon.Unavailable) { return Daemon.Error(); }
+        if (response.Error == "invalid_cursor") return Paging.InvalidCursor();
         if (response.Items != null) return Output.Json(new { response.Items });
         if (response.Job != null) return Output.Json(response.Job);
         if (response.Data?.Receipts is { } items)
         {
-            if (start > 0 && start >= items.Length) return Paging.InvalidCursor();
             var format = response.ExportFormat ?? "unknown";
-            var page = items.Skip(start).Take(count).Select(item => ConversionError.Receipt(item, format)).ToArray();
-            var partial = response.Unavailable != null || response.Error != null || items.Any(i => !i.Written);
-            Output.Json(new { partial, response.Unavailable, items = page, resultNext = snapshot?.Next(start + count < items.Length, start + count) });
+            var page = items.Select(item => ConversionError.Receipt(item, format)).ToArray();
+            var partial = response.Unavailable != null || response.Error != null || response.Succeeded < response.Total;
+            Output.Json(new { partial, response.Unavailable, items = page, resultNext = snapshot?.Next(start + count < response.Total, start + count) });
             if (!partial) return 0;
-            var failure = response.Error ?? (items.All(i => !i.Written) ? items[0].Code! : "partial");
-            var change = failure == "stale_id" ? items[0].MountChange : null;
+            var failure = response.Error ?? (response.Succeeded == 0 ? response.FirstError! : "partial");
+            var change = failure == "stale_id" ? response.MountChange : null;
             var diagnostic = ConversionError.Describe(failure, format, response.Unavailable, change: change);
             return (diagnostic with { Hint = response.Hint ?? diagnostic.Hint }).Write(failure == "job_canceled" ? Exit.Conflict : Export.Class(failure));
         }

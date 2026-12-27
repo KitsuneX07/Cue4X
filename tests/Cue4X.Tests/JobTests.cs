@@ -130,16 +130,49 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
     }
 
     [Fact]
-    public void ExportReceiptsAboveEightMiBRemainAvailable()
+    public void ExportReceiptsAbove32MiBAreFramedAndPagedBeforeSerialization()
     {
         using var queue = new JobQueue();
-        var path = new string('x', 1024);
-        var rows = Enumerable.Range(0, 10000).Select(i => new Artifact(i.ToString(), true, path, 1)).ToArray();
+        var path = new string('x', 4096);
+        var rows = Enumerable.Range(0, 10000).Select(i => new Artifact(i.ToString(), true, i is >= 1000 and < 9900 ? path : "ok", 1)).ToArray();
+        rows[500] = new("500", false, Code: "not_found");
+        Daemon.Reply RoundTrip(Daemon.Reply reply, out long size)
+        {
+            using var frames = Daemon.Frames(reply).GetEnumerator();
+            long total = 0;
+            var result = Daemon.Receive(() =>
+            {
+                Assert.True(frames.MoveNext());
+                Assert.InRange(frames.Current.Length, 1, 32 * 1024 * 1024);
+                total += frames.Current.Length;
+                return System.Text.Json.JsonSerializer.Deserialize<Daemon.Reply>(frames.Current)!;
+            });
+            Assert.False(frames.MoveNext());
+            size = total;
+            return result;
+        }
+
+        var sync = RoundTrip(new(true, Export: new Export.Result(rows)), out var bytes);
+        Assert.True(bytes > 32 * 1024 * 1024);
+        Assert.Equal(rows, sync.Export!.Items!);
         var job = queue.Submit((_, _) => new JobQueue.Result(Receipts: rows), "raw").Job!;
         Assert.True(SpinWait.SpinUntil(() => queue.Read("status", job.Id).Job!.State is not ("queued" or "running"),
             TimeSpan.FromSeconds(10)));
         Assert.Equal("completed", queue.Read("status", job.Id).Job!.State);
-        Assert.Equal(10000, queue.Read("result", job.Id).Data!.Receipts!.Length);
+        Assert.Equal(9999, queue.Read("status", job.Id).Job!.Succeeded);
+        Assert.Equal(1, queue.Read("status", job.Id).Job!.Failed);
+        foreach (var start in new[] { 0, 500, 9900 })
+        {
+            var response = queue.Read("result", job.Id, start, 100);
+            Assert.Equal(100, response.Data!.Receipts!.Length);
+            var page = RoundTrip(new(true, Jobs: response), out var length).Jobs!;
+            Assert.True(length < 32 * 1024);
+            Assert.Equal(10000, page.Total);
+            Assert.Equal(9999, page.Succeeded);
+            Assert.Equal(rows[start..(start + 100)], page.Data!.Receipts!);
+            Assert.Equal((int)Exit.Partial, Jobs.Call(() => page, start: start, count: 100));
+        }
+        Assert.Equal("invalid_cursor", queue.Read("result", job.Id, 10000).Error);
     }
 
     private sealed class SyntheticFile(IVfsReader vfs, string path) : FPakEntry(vfs, path)

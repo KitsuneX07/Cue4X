@@ -15,7 +15,7 @@ internal sealed class JobQueue : IDisposable
     internal sealed record Status(string Id, string State, int Succeeded, int Failed, string? Error, int PackagesRead = 0);
     internal sealed record Result(MountInfo? Info = null, Search.Page? Page = null, string[]? Fields = null,
         string? Key = null, int Offset = 0, int Size = 0, Versions.Receipt? Snapshot = null, Versions.Page? Diff = null, Cue4X.Core.Artifact[]? Receipts = null, int? Skipped = null, string? ReceiptError = null, string? ReceiptHint = null);
-    internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null, int? Unavailable = null, string? ExportFormat = null, MountChange? MountChange = null, string? Hint = null);
+    internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null, int? Unavailable = null, string? ExportFormat = null, MountChange? MountChange = null, string? Hint = null, int Total = 0, int Succeeded = 0, string? FirstError = null);
 
     private sealed class Job
     {
@@ -144,7 +144,7 @@ internal sealed class JobQueue : IDisposable
             history.Remove(job);
     }
 
-    public Response Read(string action, string? id)
+    public Response Read(string action, string? id, int start = 0, int count = 100)
     {
         lock (pending)
         {
@@ -167,7 +167,17 @@ internal sealed class JobQueue : IDisposable
                 }
             }
             if (action != "result") return new(job.Status);
-            if (job.Data?.Receipts != null) return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Data.Skipped, Hint: job.Data.ReceiptHint, Error: job.Status.State == "canceled" ? "job_canceled" : job.Data.ReceiptError);
+            if (job.Data?.Receipts is { } receipts)
+            {
+                if (start < 0 || count is < 1 or > 100 || start > 0 && start >= receipts.Length)
+                    return new(Error: "invalid_cursor");
+                var page = receipts.AsSpan(start, Math.Min(count, receipts.Length - start)).ToArray();
+                return new(Data: job.Data with { Receipts = page }, ExportFormat: job.ExportFormat,
+                    Unavailable: job.Data.Skipped, Hint: job.Data.ReceiptHint,
+                    Error: job.Status.State == "canceled" ? "job_canceled" : job.Data.ReceiptError,
+                    Total: receipts.Length, Succeeded: job.Status.Succeeded, FirstError: receipts.FirstOrDefault()?.Code,
+                    MountChange: receipts.FirstOrDefault()?.MountChange);
+            }
             return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Unavailable, MountChange: job.MountChange, Hint: job.Hint, Error: job.Status.State switch
             {
                 "completed" => null,
