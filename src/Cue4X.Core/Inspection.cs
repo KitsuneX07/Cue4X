@@ -17,14 +17,20 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
     internal bool NumericDisplay { get; init; }
     public string[]? AudioFormats { get; init; }
 
-    public static Inspection Open(GameMount mount, ResourceIndex index, ResourceId id, Func<byte[], string>? decodeLua = null, bool crossBank = false, int? entry = null)
+    public sealed class Batch
+    {
+        internal WwiseLookup? Lookup { get; set; }
+        internal WwiseBank? Owner { get; set; }
+    }
+
+    public static Inspection Open(GameMount mount, ResourceIndex index, ResourceId id, Func<byte[], string>? decodeLua = null, bool crossBank = false, int? entry = null, Batch? batch = null)
     {
         if (!id.IsPackage)
         {
             var file = index.Resolve(id.ToString()).File;
-            if (crossBank && file.Extension.ToLowerInvariant() is "bnk" or "pck")
-                return new WwiseBank(file, index, crossBank: true).Page();
-            if (file.Extension.ToLowerInvariant() is "bnk" or "pck" or "bank" or "fsb" or "awb" or "acb") return MediaBank.Open(file, index, inspect: true).Page();
+            if (file.Extension.ToLowerInvariant() is "bnk" or "pck")
+                return new WwiseBank(file, index, crossBank, batch).Page();
+            if (file.Extension.ToLowerInvariant() is "bank" or "fsb" or "awb" or "acb") return MediaBank.Open(file, index, inspect: true).Page();
             return Standalone.Open(file, decodeLua);
         }
         IPackage? loaded = null;

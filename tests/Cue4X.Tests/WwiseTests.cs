@@ -246,6 +246,16 @@ public sealed class WwiseTests
             var index = new ResourceIndex(new string('A', 64), provider);
             var packageRow = MediaBank.Open(packed, index, inspect: true).Page().Children![0].Value;
             var candidates = JsonSerializer.SerializeToElement(packageRow).GetProperty("association").GetProperty("links");
+            var batch = new Inspection.Batch();
+            var looseBank = new WwiseBank(source, index, true, batch);
+            var shared = batch.Lookup;
+            Assert.NotNull(shared);
+            var packedBank = new WwiseBank(packed, index, true, batch);
+            Assert.Same(looseBank, batch.Owner);
+            Assert.Same(shared, batch.Lookup);
+            JsonElement Links(WwiseBank item) => JsonSerializer.SerializeToElement(item.Page().Children![0].Value)
+                .GetProperty("association").GetProperty("links");
+            Assert.True(JsonElement.DeepEquals(candidates, Links(packedBank)));
             Assert.Equal(3, candidates.GetArrayLength());
             Assert.Equal(2, candidates[0].GetProperty("index").GetInt32());
             Assert.Equal("ambiguous", candidates[0].GetProperty("status").GetString());
@@ -253,6 +263,7 @@ public sealed class WwiseTests
             var result = JsonSerializer.SerializeToElement(value).GetProperty("association");
             Assert.Equal("ambiguous", result.GetProperty("status").GetString());
             var links = result.GetProperty("links");
+            Assert.True(JsonElement.DeepEquals(links, Links(looseBank)));
             Assert.Equal(2, links.GetArrayLength());
             foreach (var link in links.EnumerateArray())
                 Assert.EndsWith("/42.wem", index.Resolve(link.GetProperty("fileId").GetString()!).File.Path);

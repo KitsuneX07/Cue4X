@@ -50,7 +50,8 @@ internal sealed class WwiseEvents(uint version, uint bankId)
         var remaining = 256;
         object Result(string status)
         {
-            if (links.Any(link => link.targetFileId != null || link.status == "incompleteScan") && lookup?.Incomplete == true)
+            if (links.Any(link => link.targetFileId != null && link.status is "limit" or "unsupportedVersion") ||
+                lookup?.Incomplete == true && links.Any(link => link.targetFileId != null || link.status == "incompleteScan"))
                 complete = false;
             return new { version, bankId, eventId = root.Id, status, complete, links };
         }
