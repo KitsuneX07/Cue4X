@@ -32,6 +32,81 @@ $draft.draft = $false
 Expect-Rejection 'published' { Get-PendingAsset $draft 'main-sha' $assets }
 Write-Host 'PASS interrupted upload, verified resume and immutable releases'
 
+# The release list can stay empty after GitHub accepts the draft.
+& {
+    $ref, $sha = $env:GITHUB_REF, $env:GITHUB_SHA
+    $dir = [IO.Directory]::CreateTempSubdirectory('cue4x-release-')
+    $server = @{ creates = 0; assets = @(); delays = @(); failures = 2; stale = $true }
+    $upload = "https://uploads.github.com/repos/$env:GITHUB_REPOSITORY/releases/42/assets"
+    function Start-Sleep([int]$Seconds) { $server.delays += $Seconds }
+    function gh {
+        if ($args[0] -ne 'api') { throw "Unexpected command $args" }
+        switch -Wildcard ($args[1]) {
+            '*/releases/latest' { 'v0.2.6' }
+            '*/commits/main' { 'main-sha' }
+            '*/matching-refs/tags/v0.3.0' {}
+            '*/releases' {
+                if ($args -contains 'POST') {
+                    if ($args -notcontains 'draft=true' -or $args -notcontains 'tag_name=v0.3.0' -or
+                        $args -notcontains 'target_commitish=main-sha' -or $args -notcontains 'generate_release_notes=true' -or
+                        $args -notcontains "body=@$($dir.FullName)/notes.md") { throw 'Wrong draft parameters' }
+                    $server.creates++
+                    '42'
+                } elseif ($server.existing) { '42' }
+            }
+            '*/releases/42' {
+                if ($server.failures-- -gt 0) { throw 'Draft temporarily unavailable' }
+                $visible = $server.assets
+                if ($server.stale -and $visible.Count -eq 4) {
+                    $visible = $visible[0..1]
+                    $server.stale = $false
+                }
+                @{ tag_name = 'v0.3.0'; draft = $true; target_commitish = 'main-sha'
+                   upload_url = $upload + '{?name,label}'; assets = $visible } | ConvertTo-Json
+            }
+            'https://uploads.github.com/*' {
+                $file = $args[1 + $args.IndexOf('--input')]
+                $name = Split-Path -Leaf $file
+                if ($args[1] -cne "${upload}?name=$name" -or $args -notcontains 'POST') { throw 'Wrong upload target' }
+                if ($name -like '*.zip' -and $args -notcontains 'Content-Type: application/zip') { throw 'Wrong ZIP media type' }
+                $server.assets += @{ name = $name; state = 'uploaded'; digest = "sha256:$((Get-FileHash $file).Hash.ToLowerInvariant())" }
+            }
+            '--method' {
+                if ($args[2] -ne 'PATCH' -or $args[3] -notlike '*/releases/42' -or $server.assets.Count -ne 4) {
+                    throw 'Wrong publication target or incomplete upload'
+                }
+                $server.published = $true
+            }
+            default { throw "Unexpected request $args" }
+        }
+    }
+    try {
+        $env:GITHUB_REF = 'refs/heads/main'
+        $env:GITHUB_SHA = 'main-sha'
+        foreach ($name in 'cue4x-installer.zip','cue4x-win-x64.zip') {
+            $file = Join-Path $dir.FullName $name
+            $name | Set-Content -LiteralPath $file
+            (Get-FileHash $file).Hash | Set-Content -LiteralPath "$file.sha256"
+        }
+        Publish-Cue4X 'v0.3.0' $dir.FullName
+        if ($server.creates -ne 1 -or !$server.published) { throw 'Expected one draft and successful publication' }
+        if ($server.delays -join ',' -ne '1,2,1') { throw 'Expected backoff on temporary read failures and stale assets' }
+        $server = @{ existing = $true; assets = $server.assets[0..1]; failures = 0 }
+        Publish-Cue4X 'v0.3.0' $dir.FullName
+        if ($server.creates -or !$server.published) { throw 'Expected resume on the existing draft' }
+        $server = @{ existing = $true; creates = 0; delays = @(); failures = 5 }
+        Expect-Rejection 'temporarily unavailable' { Publish-Cue4X 'v0.3.0' $dir.FullName }
+        if ($server.creates -or $server.published -or $server.delays -join ',' -ne '1,2,4') {
+            throw 'Expected bounded reads and no writes for an unavailable draft'
+        }
+    } finally {
+        $env:GITHUB_REF, $env:GITHUB_SHA = $ref, $sha
+        $dir.GetFiles() | Remove-Item
+        $dir.Delete()
+    }
+}
+Write-Host 'PASS draft ID, bounded read retries, delayed assets and resumed publication'
+
 $sample = New-TemporaryFile
 try {
     'sample' | Set-Content -LiteralPath $sample.FullName
