@@ -6,6 +6,49 @@ namespace Cue4X.Tests;
 public sealed class SearchTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
+    public async Task PathListPreservesEvidenceAndBindsPagingToInputs()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var root = directory.CreateSubdirectory("data");
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Base.pak"), Path.Combine(root.FullName, "Base.pak"));
+            const string hit = "Fixture/Content/Shield.uasset";
+            var list = Path.Combine(directory.FullName, "paths.txt");
+            File.WriteAllLines(list, [hit, hit.ToLowerInvariant(), "missing.wem", "../bad", hit]);
+            string[] args = ["search", "--paths-file", list, "--limit", "3", "--profile", profile];
+            var first = JsonLine(await Success(args));
+            var rows = first.GetProperty("items");
+            Assert.Equal("found", rows[0].GetProperty("status").GetString());
+            Assert.EndsWith(hit, rows[0].GetProperty("id").GetString());
+            Assert.Equal("candidate", rows[1].GetProperty("status").GetString());
+            Assert.Equal(hit, rows[1].GetProperty("path").GetString());
+            Assert.False(rows[1].TryGetProperty("id", out _));
+            Assert.Equal("not_found", rows[2].GetProperty("status").GetString());
+            var cursor = first.GetProperty("next").GetString()!;
+            var next = JsonLine(await Success([.. args, "--cursor", cursor, "--no-daemon"]));
+            Assert.Equal("invalid_argument", next.GetProperty("items")[0].GetProperty("status").GetString());
+            Assert.Equal(rows[0].GetRawText(), next.GetProperty("items")[1].GetRawText());
+            File.WriteAllText(Path.Combine(root.FullName, "broken.pak"), "broken");
+            await Failure(4, "stale_cursor", [.. args, "--cursor", cursor]);
+            var partial = await Run(args);
+            Assert.Equal(6, partial.Exit);
+            Assert.Equal("partial", JsonLine(partial.Stderr).GetProperty("code").GetString());
+            Assert.Equal("unknown", JsonLine(partial.Stdout).GetProperty("items")[2].GetProperty("status").GetString());
+            File.WriteAllLines(list, Enumerable.Repeat(hit, 10000));
+            await Failure(2, "invalid_cursor", [.. args, "--cursor", cursor]);
+            Assert.Equal(6, (await Run(args)).Exit);
+            File.AppendAllLines(list, [hit]);
+            await Failure(2, "invalid_argument", args);
+            File.WriteAllBytes(list, [255, 255]);
+            await Failure(2, "invalid_argument", args);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
     public async Task SearchCountsConflictsOutsideTheRequestedPrefix()
     {
         var directory = Directory.CreateTempSubdirectory();
@@ -33,6 +76,17 @@ public sealed class SearchTests(CliHost host) : CliTestBase(host)
             Assert.Equal(3, coverage.GetProperty("scanned").GetInt32());
             Assert.Equal(0, coverage.GetProperty("skipped").GetInt32());
             Assert.Equal(1, coverage.GetProperty("conflicts").GetInt32());
+            var paths = Path.Combine(directory.FullName, "paths.txt");
+            File.WriteAllLines(paths, ["Fixture/Content/Shield.uasset", "Fixture/Content/Badge.uasset"]);
+            var checks = await Run(["search", "--paths-file", paths], profile: profile);
+            Assert.Equal(4, checks.Exit);
+            Assert.Equal("ambiguous_source", JsonLine(checks.Stderr).GetProperty("code").GetString());
+            var items = JsonLine(checks.Stdout).GetProperty("items");
+            Assert.Equal("ambiguous_source", items[0].GetProperty("status").GetString());
+            Assert.Equal(2, items[0].GetProperty("sources").GetArrayLength());
+            Assert.False(items[0].TryGetProperty("id", out _));
+            Assert.Equal("found", items[1].GetProperty("status").GetString());
+            await Failure(2, "invalid_argument", "search", "Badge", "--paths-file", paths, "--profile", profile);
         }
         finally { directory.Delete(true); }
     }

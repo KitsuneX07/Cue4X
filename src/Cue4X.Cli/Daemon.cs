@@ -224,18 +224,18 @@ internal static class Daemon
         }
     }
 
-    private const int MaxMessage = 65536;
+    // A UTF-8 input list can expand during JSON escaping. Grow only as data arrives.
+    private const int MaxMessage = 32 * 1024 * 1024;
 
     private static T Read<T>(PipeStream pipe, CancellationToken cancellation)
     {
-        var buffer = new byte[MaxMessage];
+        var buffer = new byte[65536];
         var count = 0;
         do
         {
             if (count == buffer.Length)
             {
-                // A result can contain 101 full paths, including JSON escapes.
-                if (typeof(T) != typeof(Reply) || count >= 32 * 1024 * 1024)
+                if (typeof(T) == typeof(Guid) || count >= MaxMessage)
                     throw new InvalidDataException();
                 Array.Resize(ref buffer, count * 2);
             }

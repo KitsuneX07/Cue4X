@@ -7,6 +7,8 @@ namespace Cue4X.Core;
 public sealed record ResourceEntry(ResourceId Id, GameFile File);
 public sealed record SourceConflict(string Path, IReadOnlyList<string> Sources);
 public sealed record Selection(GameFile File, int? Slot);
+public sealed record PathCheck(string Input, string Status, string? Path = null, string? Id = null,
+    string? Kind = null, IReadOnlyList<string>? Sources = null);
 
 public sealed class ResourceIndex
 {
@@ -66,6 +68,39 @@ public sealed class ResourceIndex
             throw new SelectionError("invalid_cursor");
         if (version != Version)
             throw new SelectionError("stale_cursor") { MountChange = new(version, Version) };
+    }
+
+    public PathCheck[] CheckPaths(IEnumerable<string> paths, bool partial, CancellationToken cancellation = default)
+    {
+        var results = new List<PathCheck>();
+        var missing = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths)
+        {
+            if (!ResourceId.ValidPath(path))
+                results.Add(new(path, "invalid_argument"));
+            else if (conflicts.TryGetValue(path, out var conflict))
+                results.Add(new(path, "ambiguous_source", conflict.Path, Sources: conflict.Sources));
+            else if (entries.TryGetValue(path, out var row) && row.Id.Path == path)
+                results.Add(new(path, "found", path, row.Id.ToString(), row.Id.IsPackage ? "package" : "file"));
+            else
+            {
+                results.Add(new(path, partial ? "unknown" : "not_found"));
+                missing.TryAdd(path, null);
+            }
+        }
+        if (missing.Count == 0) return results.ToArray();
+
+        // Only keep case alternatives for this page. Two spellings cannot identify a unique candidate.
+        foreach (var path in entries.Keys.Concat(conflicts.Keys))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (missing.TryGetValue(path, out var seen))
+                missing[path] = seen == null && !conflicts.ContainsKey(path) ? path : "";
+        }
+        return results.Select(result =>
+            result.Status is "not_found" or "unknown" && missing[result.Input] is { Length: > 0 } candidate
+                ? result with { Status = "candidate", Path = candidate }
+                : result).ToArray();
     }
 
     public Selection Resolve(string value)
