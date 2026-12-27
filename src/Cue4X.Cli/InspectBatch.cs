@@ -104,6 +104,9 @@ internal static partial class Inspect
             }
             if (rows.Count == 0 && children.Length > 0) throw new SelectionError("result_too_large");
             result["items"] = rows;
+            if (page.Database != null)
+                result["database"] = JsonSerializer.SerializeToElement(page.Database with { Scanned = rows.Count,
+                    Next = rows.Count < children.Length ? rows.Count : page.Database.Next }, JsonSerializerOptions.Web);
             if (page.AudioFormats != null) result["audioFormats"] = page.AudioFormats;
             result["next"] = paging.Next(page.More || rows.Count < children.Length, rows.Count);
         }

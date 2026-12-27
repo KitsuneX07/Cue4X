@@ -29,6 +29,11 @@ internal static partial class Inspect
         var offset = new Option<int?>("--offset") { Description = "Selected string start in Unicode scalars (default 0)." };
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
         var crossBank = new Option<bool>("--cross-bank") { Arity = ArgumentArity.Zero, Description = "BNK/PCK only. Scan mounted banks for v140 and v172 direct Play candidates by nonzero bank ID, Sound and media. Even one candidate cannot prove ownership." };
+        var table = new Option<string>("--table") { Description = "SQLite only. Exact table name for row preview or a narrower --find. Omit for schema." };
+        var columns = new Option<string>("--columns") { Description = "SQLite only. Comma-separated exact column names (1–16) for --table or --find. Preview defaults to the first 16." };
+        var where = new Option<string>("--where") { Description = "SQLite --table only. COLUMN=VALUE matches exact text or invariant numeric spelling. No SQL. Excludes --find." };
+        var find = new Option<string>("--find") { Description = "SQLite only. Literal case-insensitive substring in TEXT cells across this database. Narrow with --table and --columns." };
+        var blobStrings = new Option<bool>("--blob-strings") { Arity = ArgumentArity.Zero, Description = "SQLite --table only. Up to 8 heuristic readable UTF-8 runs (4+ bytes, 64 scalars each) with byte offsets in the first 1024 BLOB bytes." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
         var command = new CliCommand("inspect", "Inspect Wwise v140 and v172 event associations or SoundWave audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, plain text such as txt, ini, csv, tsv, yaml, yml, xml, md, log, cfg, json5, verse, usda, uproject, uplugin, py, js, html, css, cs, sql and other pinned FModel text types, lua, luac (optional Lua 5.3 pseudocode via CUE4X_UNLUAC), json, locres, locmeta, AssetRegistry.bin (UE4.27 v6 or UE5.8/UE6.0 cooked v24), BinaryConfig.ini (ten branches), GlobalShaderCache.bin (header only, declared resource count), stinfo, ushaderbytecode, ushadercode, upipelinecache, GameFeatureVersePaths.bin (Verse path lookup), udic (Oodle dictionary header)).",
@@ -42,6 +47,14 @@ internal static partial class Inspect
                     batch = new { required = new[] { "items", "next" }, itemRequired = new[] { "id" },
                         result = "Root items, next and optional audioFormats, or selected with nextOffset for strings. Up to 20 children and 64 KiB of rows.",
                         error = "error.code per ID, including result_too_large. Check partial and coverage on the outer page." },
+                    sqlite = new
+                    {
+                        required = new[] { "items", "database", "next" },
+                        schema = "Mounted .db .db3 .sqlite .sqlite3 SQLite 3 files. Rows give table, withoutRowid and columns (name, type, primaryKey ordinal or 0).",
+                        preview = "--table NAME [--columns C1,C2] [--where COLUMN=VALUE] [--blob-strings]. Rows give table, row (zero-based scoped ordinal), values. BLOB bytes, hex, truncated and heuristicStrings (UTF-8, byte offset, text, truncated at 64 scalars or the 1024-byte scan boundary).",
+                        find = "--find TEXT [--table NAME] [--columns C1,C2]. Items include matches (TEXT column names). Use next even on empty pages.",
+                        database = "tables, scanned, next (internal resume position), stoppedAt, reason (page or budget), truncated. A budget stop gives partial and exit 6."
+                    },
                     package = new { required = new[] { "items", "next" }, itemRequired = new[] { "id" }, fields = PackageFields, follow = "Use object id for inspect, preview or export by type. See schema export result.modes.object.formats." },
                     children = new { required = new[] { "items", "next" }, itemRequired = new[] { "at" }, fields = ItemFields,
                         when = "Object or standalone document or bank container, including --at. Copy at with the same ID.",
@@ -69,12 +82,17 @@ internal static partial class Inspect
                 partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
             })
         {
-            Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. Text decoding is strict UTF-8 or BOM-marked UTF-16, rejects NUL bytes and never executes code or resolves links. Plain Lua source is inert text; compiled Lua bytecode (standard Lua 5.3 x64) needs a trusted absolute CUE4X_UNLUAC path to unluac.dll on Windows x64 for a read-only pseudocode preview (30 seconds, 8 MiB output). Shader, pipeline-cache, Verse path lookup and Oodle dictionary header readers expose metadata only; they never decode shader code, decompress dictionaries, execute content or load native libraries.",
+            Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. SQLite 3 mounted files (.db .db3 .sqlite .sqlite3) use a read-only in-memory image up to 64 MiB. List tables by default. Use --table for rows or --find to search text. No user SQL. Text decoding is strict UTF-8 or BOM-marked UTF-16, rejects NUL bytes and never executes code or resolves links. Plain Lua source is inert text; compiled Lua bytecode (standard Lua 5.3 x64) needs a trusted absolute CUE4X_UNLUAC path to unluac.dll on Windows x64 for a read-only pseudocode preview (30 seconds, 8 MiB output). Shader, pipeline-cache, Verse path lookup and Oodle dictionary header readers expose metadata only; they never decode shader code, decompress dictionaries, execute content or load native libraries.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
                 "result_too_large", "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
             Recovery = "Search again after data changes. Check mappings and payloads if decoding fails.",
             Fields = SelectableFields
         };
+        command.Add(table);
+        command.Add(columns);
+        command.Add(where);
+        command.Add(find);
+        command.Add(blobStrings);
         command.Add(independent);
         command.Add(crossBank);
         command.Add(target);
@@ -99,10 +117,13 @@ internal static partial class Inspect
             try
             {
                 var scan = p.GetValue(crossBank);
+                var options = new DatabaseOptions(p.GetValue(table), p.GetValue(columns)?.Split(','), p.GetValue(where),
+                    p.GetValue(find), p.GetValue(blobStrings));
+                var databaseFlags = options != new DatabaseOptions();
                 if (p.GetValue(manifest) is { } file)
                 {
                     if (p.GetValue(target) != null || ordinal != null || selector != null || start != null ||
-                        count != null || p.GetValue(fields) != null)
+                        count != null || p.GetValue(fields) != null || databaseFlags)
                         return Output.Invalid("Use --ids-file without a positional ID, selectors or fields.");
                     return ReadBatch(file, selection, scan, size, token, p.GetValue(independent), cancellation);
                 }
@@ -110,6 +131,10 @@ internal static partial class Inspect
                 var id = ResourceId.Parse(input);
                 if (scan && (id.IsPackage || System.IO.Path.GetExtension(id.Path).ToLowerInvariant() is not (".bnk" or ".pck")))
                     throw new SelectionError("invalid_argument");
+                var database = !id.IsPackage && DatabaseInspection.Supports(id.Path);
+                if ((databaseFlags && !database) || database && (selector != null || start != null || count != null ||
+                    p.GetValue(fields) != null || scan || ordinal != null))
+                    return Output.Invalid("Use SQLite options only with one database file ID. Omit --fields, --at, --offset, --length, --entry and --cross-bank.");
                 var package = id.IsPackage && id.Slot == null;
                 var slicing = start.HasValue || count.HasValue;
                 if (ordinal < 0 || ordinal != null && id.Slot == null || package && (selector != null || slicing) || start < 0 || count is < 1 or > 4096 ||
@@ -135,19 +160,29 @@ internal static partial class Inspect
                         return Output.Error(Exit.InvalidRequest, "invalid_field", "Unknown inspect field.", string.Join(",", allowed), field);
 
                 var key = PageKey(id.ToString(), selector, projection, ordinal, scan);
+                if (databaseFlags) key += JsonSerializer.Serialize(options);
                 if (token != null && !ResourceId.ValidVersion(token.Split('.')[0])) return Paging.InvalidCursor();
                 var paging = new Paging("inspect", id.Version, key);
                 if (paging.Validate(size, token, out var position) is int failure) return failure;
                 if (string.IsNullOrWhiteSpace(selection))
                     return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile or set CUE4X_PROFILE.");
                 var settings = Profiles.Read(selection);
-                var query = new Query(id.ToString(), path.ToArray(), position, size, projection, start, count, CrossBank: scan, Entry: ordinal);
+                var query = new Query(id.ToString(), path.ToArray(), position, size, projection, start, count, CrossBank: scan, Entry: ordinal, Database: databaseFlags ? options : null);
                 var (info, _, result, _, _) = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, query);
                 if (new Paging("inspect", info.Version, key).Validate(size, token, out _, mounted: true) is int invalid) return invalid;
                 if (result!.Error == "stale_id")
                     return ConversionError.Describe("stale_id", change: new(id.Version, info.Version)).Write(Exit.Conflict);
                 if (result.Error == "invalid_cursor") return Paging.InvalidCursor();
                 if (result.Error == "not_found" && info.Partial) return Partial();
+                if (database && result.Error == "not_found" && options.Table != null)
+                    return Output.Error(Exit.NotFound, "not_found", "File or SQLite table not found.",
+                        "Repeat search for the current ID and inspect it without options for exact table names.");
+                if (database && result.Error is "invalid_argument" or "invalid_field")
+                    return Output.Error(Exit.InvalidRequest, result.Error, "Invalid SQLite selection.",
+                        "List tables with inspect ID. Copy exact names. Choose --where COLUMN=VALUE with --table or use --find TEXT.");
+                if (database && result.Error is "unsupported" or "decode_failed")
+                    return Output.Error(Exit.Unavailable, result.Error, "Cannot inspect this SQLite image.",
+                        "Check the SQLite 3 header, rollback journal format and 64 MiB limit. Narrow the scan or export raw bytes.");
                 if (!id.IsPackage && result.Error is ("unsupported" or "decode_failed"))
                     return Output.Error(Exit.Unavailable, result.Error, "Cannot read this mounted file.",
                         "Check the file format, encoding and size. Use raw export to preserve original bytes. For standard Lua 5.3 bytecode check CUE4X_UNLUAC and restart the daemon.");
@@ -156,7 +191,17 @@ internal static partial class Inspect
                         "Verify mappings, parser preset and package payloads.");
                 if (result.Error != null) throw new SelectionError(result.Error);
                 var coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable };
-                if (result.Selected != null)
+                if (result.Database != null)
+                {
+                    var databasePage = result.Database;
+                    var stopped = databasePage.Reason == "budget";
+                    Output.Json(new { items = result.Items, database = databasePage,
+                        next = paging.Next(databasePage.Next.HasValue, databasePage.Next ?? 0),
+                        partial = info.Partial || stopped, coverage });
+                    if (stopped) return Output.Error(Exit.Partial, "partial", "SQLite scan budget reached.",
+                        "Continue with next or narrow --table and --columns.");
+                }
+                else if (result.Selected != null)
                     Output.Json(new { selected = result.Selected, partial = info.Partial, coverage });
                 else if (result.RowName != null)
                     Output.Json(new { items = result.Items, result.RowName, next = paging.Next(result.More, position + size), partial = info.Partial, coverage });
@@ -185,7 +230,7 @@ internal static partial class Inspect
         {
             "not_found" => Exit.NotFound,
             "ambiguous_source" => Exit.Conflict,
-            "invalid_argument" => Exit.InvalidRequest,
+            "invalid_argument" or "invalid_field" => Exit.InvalidRequest,
             _ => Exit.Unavailable
         };
         return Output.Error(exit, code, "Cannot inspect this selection.",
@@ -193,9 +238,9 @@ internal static partial class Inspect
     }
 
     internal sealed record Page(Dictionary<string, object?>[]? Items = null, bool More = false,
-        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null, string? Scope = null, int Outside = 0, int Failed = 0, string? Source = null);
+        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null, string? Scope = null, int Outside = 0, int Failed = 0, string? Source = null, DatabaseCoverage? Database = null);
 
-    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null, string[]? Targets = null, string? CursorVersion = null)
+    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null, string[]? Targets = null, string? CursorVersion = null, DatabaseOptions? Database = null)
     {
         public Page Read(GameMount mount, Func<ResourceIndex> index, CancellationToken cancellation = default, string? indexFile = null, Inspection.Batch? batch = null)
         {
@@ -227,6 +272,14 @@ internal static partial class Inspect
                     return new(rows, Position + rows.Length < imports.Matches.Count,
                         Scanned: imports.Scanned, Skipped: imports.Skipped, Scope: imports.Scope, Outside: imports.Outside, Failed: imports.Failed, Source: imports.Source);
                 }
+                if (!id.IsPackage && DatabaseInspection.Supports(id.Path))
+                {
+                    if (Path.Length != 0 || Start != null || Length != null || CrossBank || Entry != null)
+                        return new(Error: "invalid_argument");
+                    var database = DatabaseInspection.Read(index().Resolve(Target).File, Database ?? new(), Position, Size, cancellation);
+                    return new(database.Items, database.Coverage.Next.HasValue, Database: database.Coverage);
+                }
+                if (Database != null) return new(Error: "invalid_argument");
                 var node = Inspection.Open(mount, index(), id, data => LuaDecoder.Decode(data, cancellation), CrossBank, Entry, batch).Select(Path);
                 if ((Start != null || Length != null) && node.Value is not string)
                     return new(Error: "invalid_argument");
@@ -242,6 +295,7 @@ internal static partial class Inspect
                     ? Inspection.Slice(node.Name, 0, 256).Text : null;
                 return new(items, end < node.Children.Count, AudioFormats: node.AudioFormats, RowName: rowName);
             }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
             catch (SelectionError error) { return new(Error: error.Code); }
             catch (CUE4Parse.UE4.Exceptions.MappingException) { return new(Error: "mapping_required"); }
             catch (Exception) { return new(Error: "decode_failed"); }
