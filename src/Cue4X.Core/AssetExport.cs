@@ -22,7 +22,9 @@ public sealed record MemberReceipt(string Role, string Path, long Bytes, string?
     string? MediaId = null, string? Source = null, int? Offset = null, uint? Folder = null);
 public sealed record Artifact(string Id, bool Written, string? Path = null, long? Bytes = null, string? Code = null, MemberReceipt[]? Artifacts = null, string? StreamingLevel = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    MountChange? MountChange = null);
+    MountChange? MountChange = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Hint = null);
 
 public static class AssetExport
 {
@@ -84,7 +86,16 @@ public static class AssetExport
         internal readonly HashSet<string> Paths = new(StringComparer.OrdinalIgnoreCase);
         internal readonly Dictionary<string, MaterialExport> Materials = new(StringComparer.Ordinal);
 
+        internal readonly Dictionary<string, string> RawOwners = new(StringComparer.OrdinalIgnoreCase);
+
         public void ReserveDirectory(string directory) => Paths.Add(directory);
+
+        public string? FileBlockingManifest(string manifest)
+        {
+            for (var parent = Path.GetDirectoryName(manifest); parent != null; parent = Path.GetDirectoryName(parent))
+                if (Paths.Contains(parent)) return parent;
+            return null;
+        }
     }
 
     public static Func<Artifact>[] Plan(LocalProfile profile, GameMount mount, ResourceIndex index,
@@ -171,7 +182,7 @@ public static class AssetExport
         if (format == "embedded")
             return EmbeddedExport.Plan(mount, index, ids, directory, profile.Root, overwrite, paths, token);
         if (format == "raw")
-            return RawExport.Plan(mount.Provider, index, ids, directory, profile.Root, overwrite, paths, token);
+            return RawExport.Plan(mount.Provider, index, ids, directory, profile.Root, overwrite, paths, token, batch.RawOwners);
         var plans = new List<(string Id, IPackage? Package, int Slot, GameFile File, string Path)>();
         foreach (var id in ids)
         {
@@ -433,6 +444,36 @@ public static class AssetExport
         {
             if (ownsTemp) File.Delete(temp);
         }
+    }
+
+    public static void CheckManifest(string path, bool overwrite)
+    {
+        var name = Path.GetFileName(path);
+        if (Unsafe(name, 255) || name.Contains('~') || Linked(path) || Directory.Exists(path))
+            throw new SelectionError("invalid_argument");
+        if (!overwrite && File.Exists(path)) throw new SelectionError("output_exists");
+    }
+
+    public static void WriteManifest(LocalProfile profile, string path, bool overwrite, IEnumerable<string> lines)
+    {
+        var parent = Path.GetDirectoryName(path)!;
+        profile.CheckDestination(parent);
+        Directory.CreateDirectory(parent);
+        var temp = Path.Combine(parent, Path.GetRandomFileName());
+        var created = false;
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+            {
+                created = true;
+                using var writer = new StreamWriter(stream);
+                foreach (var line in lines) writer.WriteLine(line);
+            }
+            profile.CheckDestination(parent);
+            CheckManifest(path, overwrite);
+            File.Move(temp, path, overwrite);
+        }
+        finally { if (created) File.Delete(temp); }
     }
 
     internal static bool Unsafe(string name, int maxLength = 251) =>

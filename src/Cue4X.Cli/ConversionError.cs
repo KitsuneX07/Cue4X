@@ -61,7 +61,7 @@ internal sealed record ConversionError(string Code, string Message, string Hint,
     {
         if (item.Code == null) return item;
         var error = Describe(item.Code, format, change: item.MountChange);
-        return new { item.Id, item.Written, item.Path, item.Bytes, item.Code, item.Artifacts, item.StreamingLevel, error.Message, error.Hint, error.Stage, error.MountChange };
+        return new { item.Id, item.Written, item.Path, item.Bytes, item.Code, item.Artifacts, item.StreamingLevel, error.Message, Hint = item.Hint ?? error.Hint, error.Stage, error.MountChange };
     }
 
     internal static object Cell(PreviewItem item)

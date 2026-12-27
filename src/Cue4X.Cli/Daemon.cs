@@ -23,9 +23,19 @@ internal static class Daemon
         Encoding.UTF8.GetBytes($"{WindowsIdentity.GetCurrent().User}|{Session}|{AssemblyFile.ToUpperInvariant()}|{Environment.ProcessPath}")));
 
     private sealed record Request(Guid Build, string Action, string? Profile = null, bool Saved = false,
-        Search.Filter? Filter = null, Inspect.Query? Inspection = null, string[]? Fields = null, string? Id = null, Export.Query? Export = null, Preview.Query? Preview = null, Versions.Query? Inventory = null, bool ProbeMappings = false, string? IndexHome = null);
-    private sealed record Reply(bool Running, int Opens = 0, int Hits = 0, MountInfo? Info = null,
-        bool Mismatch = false, Search.Page? Page = null, bool TimedOut = false, Inspect.Page? Inspection = null, JobQueue.Response? Jobs = null, Export.Result? Export = null, Preview.Result? Preview = null);
+        Search.Filter? Filter = null, Inspect.Query? Inspection = null, string[]? Fields = null, string? Id = null, Export.Query? Export = null, Preview.Query? Preview = null, Versions.Query? Inventory = null, bool ProbeMappings = false, string? IndexHome = null, int Start = 0, int Count = 100);
+    internal sealed record Reply(bool Running, int Opens = 0, int Hits = 0, MountInfo? Info = null,
+        bool Mismatch = false, Search.Page? Page = null, bool TimedOut = false, Inspect.Page? Inspection = null, JobQueue.Response? Jobs = null, Export.Result? Export = null, Preview.Result? Preview = null, bool More = false)
+    {
+        internal Artifact[]? Receipts() => Export?.Items ?? Jobs?.Data?.Receipts;
+
+        internal Reply WithReceipts(Artifact[] items, bool more) => this switch
+        {
+            { Export: { } result } => this with { More = more, Export = result with { Items = items } },
+            { Jobs: { Data: { } data } jobs } => this with { More = more, Jobs = jobs with { Data = data with { Receipts = items } } },
+            _ => throw new InvalidDataException()
+        };
+    }
 
     public static Command Create()
     {
@@ -69,11 +79,11 @@ internal static class Daemon
     }
 
     public static JobQueue.Response Jobs(string action, CancellationToken token, string? id = null,
-        string? selection = null, Search.Filter? filter = null, string[]? fields = null, Versions.Query? inventory = null, Export.Query? export = null)
+        string? selection = null, Search.Filter? filter = null, string[]? fields = null, Versions.Query? inventory = null, Export.Query? export = null, int start = 0, int count = 100)
     {
         if (!Supported) throw new Unavailable();
         var request = new Request(Build, action, selection == null ? null : Profiles.Location(selection),
-            selection != null && !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), filter, Fields: fields, Id: id, Inventory: inventory, Export: export, IndexHome: Profiles.ConfigHome);
+            selection != null && !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), filter, Fields: fields, Id: id, Inventory: inventory, Export: export, IndexHome: Profiles.ConfigHome, Start: start, Count: count);
         Reply reply;
         try { reply = Exchange(request, action is "submit" or "inventory", token); }
         catch (Exception) { throw new Unavailable(); }
@@ -213,7 +223,7 @@ internal static class Daemon
             if (payload.Length > MaxMessage)
                 throw new Unavailable();
             client.Write(payload);
-            var reply = Read<Reply>(client, cancellation);
+            var reply = Receive(() => Read<Reply>(client, cancellation));
             if (reply.Mismatch || (!reply.Running && !peer.WaitForExit(5000)))
                 throw new Unavailable();
             return reply;
@@ -222,6 +232,53 @@ internal static class Daemon
         {
             gate.ReleaseMutex();
         }
+    }
+
+    // Export frames belong to one exchange. A continuation never resubmits the request.
+    internal static IEnumerable<byte[]> Frames(Reply reply)
+    {
+        var rows = reply.Receipts();
+        if (rows == null || rows.Length == 0)
+        {
+            yield return JsonSerializer.SerializeToUtf8Bytes(reply);
+            yield break;
+        }
+        for (var offset = 0; offset < rows.Length;)
+        {
+            var size = Math.Min(100, rows.Length - offset);
+            while (true)
+            {
+                var items = rows.AsSpan(offset, size).ToArray();
+                var frame = reply.WithReceipts(items, offset + size < rows.Length);
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(frame);
+                if (bytes.Length <= MaxMessage)
+                {
+                    yield return bytes;
+                    offset += size;
+                    break;
+                }
+                if (size == 1) throw new InvalidDataException();
+                size /= 2;
+            }
+        }
+    }
+
+    internal static Reply Receive(Func<Reply> read)
+    {
+        var first = read();
+        if (!first.More) return first;
+        var rows = new List<Artifact>();
+        var frame = first;
+        while (true)
+        {
+            var items = frame.Receipts();
+            if (items == null || items.Length == 0 || rows.Count + items.Length > BatchInput.MaxItems)
+                throw new InvalidDataException();
+            rows.AddRange(items);
+            if (!frame.More) break;
+            frame = read();
+        }
+        return first.WithReceipts(rows.ToArray(), false);
     }
 
     // A UTF-8 input list can expand during JSON escaping. Grow only as data arrives.
@@ -290,8 +347,11 @@ internal static class Daemon
                 var reply = Handle(request, mounts, jobs, background, cancellation);
                 if (!reply.Mismatch && request.Action is not ("status" or "stop"))
                     idle.Restart();
-                using var write = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                pipe.WriteAsync(JsonSerializer.SerializeToUtf8Bytes(reply), write.Token).AsTask().GetAwaiter().GetResult();
+                foreach (var frame in Frames(reply))
+                {
+                    using var write = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    pipe.WriteAsync(frame, write.Token).AsTask().GetAwaiter().GetResult();
+                }
                 if (!reply.Running)
                     return 0;
             }
@@ -322,7 +382,7 @@ internal static class Daemon
             return new Reply(true, Mismatch: true);
 
         if (request.Action is "list" or "job-status" or "cancel" or "result")
-            return new Reply(true, Jobs: jobs.Read(request.Action, request.Id));
+            return new Reply(true, Jobs: jobs.Read(request.Action, request.Id, request.Start, request.Count));
         if (request.Action == "submit" && request.Export is { } exportQuery)
             return new Reply(true, Jobs: jobs.Submit((token, progress) =>
             {
@@ -330,8 +390,8 @@ internal static class Daemon
                 return background.Use(profile, (mount, index) =>
                 {
                     var result = exportQuery.Run(profile, mount, index, token, progress);
-                    if (result.Error != null) throw new JobQueue.SearchFailure(result.Error, result.Unavailable, result.MountChange);
-                    return new JobQueue.Result(Receipts: result.Items, Skipped: result.Unavailable);
+                    if (result.Error != null && result.Items == null) throw new JobQueue.SearchFailure(result.Error, result.Unavailable, result.MountChange, result.Hint);
+                    return new JobQueue.Result(Receipts: result.Items, Skipped: result.Unavailable, ReceiptError: result.Error, ReceiptHint: result.Hint);
                 }, token);
             }, exportQuery.Format));
         if (request.Action is "submit" or "inventory" && request.Inventory is { } query)

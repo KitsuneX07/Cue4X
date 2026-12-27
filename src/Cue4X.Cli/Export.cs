@@ -14,10 +14,10 @@ internal static class Export
         return items;
     }
 
-    internal sealed record Result(Artifact[]? Items = null, string? Error = null, int? Unavailable = null, MountChange? MountChange = null);
+    internal sealed record Result(Artifact[]? Items = null, string? Error = null, int? Unavailable = null, MountChange? MountChange = null, string? Hint = null);
 
     internal sealed record Query(string[] Ids, string Directory, bool Overwrite, string Format, int? Quality,
-        string? Folder = null, bool Batch = false, bool Flat = false, string? Lod = null, string? Mip = null, bool Sockets = false, string? Nanite = null, bool Morphs = false, string? StreamingLevel = null, string? AudioFormat = null, bool Materials = false, int? MediaIndex = null, bool Strict = false)
+        string? Folder = null, bool Batch = false, bool Flat = false, string? Lod = null, string? Mip = null, bool Sockets = false, string? Nanite = null, bool Morphs = false, string? StreamingLevel = null, string? AudioFormat = null, bool Materials = false, int? MediaIndex = null, bool Strict = false, string? Manifest = null)
     {
         public Result Run(LocalProfile profile, GameMount mount, Func<ResourceIndex> index,
             CancellationToken token = default, Action<int>? progress = null)
@@ -71,8 +71,21 @@ internal static class Export
                     values = selected.ToArray();
                 }
                 if (values.Length == 0) return new(Error: "not_found");
-                if (values.Length > 100) return new(Error: "invalid_argument");
+                if (Manifest != null)
+                {
+                    if (!Path.IsPathFullyQualified(Manifest) || Manifest != LocalProfile.Resolve(Manifest, Environment.CurrentDirectory, "manifest"))
+                        return new(Error: "invalid_argument");
+                    profile.CheckDestination(Path.GetDirectoryName(Manifest)!);
+                    if (Directory.Equals(Manifest, StringComparison.OrdinalIgnoreCase) ||
+                        Directory.StartsWith(Manifest + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                        return new(Error: "invalid_argument", Hint: $"Choose a manifest file outside the directory chain of {Directory}.");
+                    if (File.Exists(Manifest) && !Overwrite)
+                        return new(Error: "output_exists", Hint: $"Choose a new --manifest path or use --overwrite for {Manifest}.");
+                    AssetExport.CheckManifest(Manifest, Overwrite);
+                }
+                if (values.Length > (Folder != null ? 100 : Batch && !Flat ? BatchInput.MaxItems : 20)) return new(Error: "invalid_argument");
                 var destinations = new Dictionary<string, string>(StringComparer.Ordinal);
+                var owners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 var sharedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var isolated = Batch && !Flat && !Strict;
                 if (Batch && !Flat)
@@ -81,91 +94,141 @@ internal static class Export
                     {
                         token.ThrowIfCancellationRequested();
                         var resource = ResourceId.Parse(value);
-                        if (resource.Path.Contains(':')) return new(Error: "invalid_argument");
+                        if (resource.Path.Contains(':'))
+                            return new(Error: "invalid_argument", Hint: $"Invalid mounted path for {value}. Select an ID without a drive or stream separator.");
                         var destination = Path.Combine(Directory, resource.Path.Replace('/', Path.DirectorySeparatorChar));
                         if (resource.Slot is int slot)
                             destination = Path.Combine(destination, slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
                         profile.CheckDestination(destination);
-                        foreach (var (otherId, other) in destinations)
+                        if (!owners.TryAdd(destination, value))
+                            return new(Error: "invalid_argument", Hint: $"IDs {owners[destination]} and {value} share {destination}. Split them across output roots.");
+                        destinations.Add(value, destination);
+                    }
+                    foreach (var (value, destination) in destinations)
+                    {
+                        var resource = ResourceId.Parse(value);
+                        for (var parent = Path.GetDirectoryName(destination); parent != null && parent != Directory; parent = Path.GetDirectoryName(parent))
                         {
-                            if (other.Equals(destination, StringComparison.OrdinalIgnoreCase)) return new(Error: "invalid_argument");
-                            if (!other.StartsWith(destination + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
-                                !destination.StartsWith(other + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
+                            if (!owners.TryGetValue(parent, out var otherId)) continue;
+                            var other = destinations[otherId];
                             var sibling = ResourceId.Parse(otherId);
                             if (!resource.IsPackage || resource.Path != sibling.Path || resource.Version != sibling.Version ||
                                 resource.Slot.HasValue == sibling.Slot.HasValue || File.Exists(destination) || File.Exists(other))
-                                return new(Error: "invalid_argument");
+                                return new(Error: "invalid_argument", Hint: $"IDs {otherId} and {value} overlap at {other}. Split them across output roots.");
                             sharedRoots.Add(resource.Slot.HasValue ? other : destination);
                         }
-                        destinations.Add(value, destination);
                         // Existing descendants may contain links or alias a generated companion.
                         if (System.IO.Directory.Exists(destination) && System.IO.Directory.EnumerateFileSystemEntries(destination)
                             .Any(entry => (File.GetAttributes(entry) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0))
                             isolated = false;
                     }
                 }
-                var plans = new List<Func<Artifact>>();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                var batch = new AssetExport.Batch();
-                foreach (var destination in destinations.Values)
-                    if (sharedRoots.Contains(Path.GetDirectoryName(destination)!))
-                        batch.ReserveDirectory(destination);
-                foreach (var value in values)
+                var receipts = new List<Artifact>();
+                // Shared output trees need a complete planning pass before any publication.
+                var replay = values.Length > 100 && (!isolated || Manifest != null);
+                for (var pass = replay ? 0 : 1; pass <= 1; pass++)
                 {
-                    token.ThrowIfCancellationRequested();
-                    try
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    var batch = new AssetExport.Batch();
+                    if (Manifest != null)
                     {
-                        if (scanFailures.TryGetValue(value, out var failure)) throw failure;
-                        if (!seen.Add(value))
+                        batch.ReserveDirectory(Manifest);
+                        foreach (var path in destinations.Values)
+                            if (path.Equals(Manifest, StringComparison.OrdinalIgnoreCase) ||
+                                path.StartsWith(Manifest + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                                return new(Error: "invalid_argument", Hint: $"Move --manifest away from {path}.");
+                    }
+                    foreach (var destination in destinations.Values)
+                        if (sharedRoots.Contains(Path.GetDirectoryName(destination)!))
+                            batch.ReserveDirectory(destination);
+                    foreach (var group in values.Chunk(100))
+                    {
+                        if (token.IsCancellationRequested && receipts.Count > 0) break;
+                        var plans = new List<Func<Artifact>>();
+                        foreach (var value in group)
                         {
-                            if (Strict || Flat || !Batch) return new(Error: "invalid_argument");
-                            plans.Add(() => new(value, false, Code: "invalid_argument"));
-                            continue;
-                        }
-                        var destination = destinations.GetValueOrDefault(value, Directory);
-                        Func<Artifact> Plan() => AssetExport.Plan(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, batch, Lod, Mip, Sockets, Nanite, Morphs, StreamingLevel, AudioFormat, Materials, MediaIndex).Single();
-                        if (isolated && !sharedRoots.Contains(destination) && !sharedRoots.Contains(Path.GetDirectoryName(destination)!))
-                        {
-                            resources.Resolve(value);
-                            plans.Add(() =>
+                            if (receipts.Count == 0) token.ThrowIfCancellationRequested();
+                            try
                             {
-                                try
+                                if (scanFailures.TryGetValue(value, out var failure)) throw failure;
+                                if (!seen.Add(value))
                                 {
-                                    var publish = Plan();
-                                    return publish();
+                                    if (Strict || Flat || !Batch)
+                                        return new(Error: "invalid_argument", Hint: $"Remove duplicate ID {value} targeting {destinations.GetValueOrDefault(value, Directory)}.");
+                                    plans.Add(() => new(value, false, Code: "invalid_argument",
+                                        Hint: $"Remove duplicate ID {value} targeting {destinations.GetValueOrDefault(value, Directory)}."));
+                                    continue;
                                 }
-                                catch (SelectionError error) { return new(value, false, Code: error.Code, MountChange: error.MountChange); }
-                                catch (OperationCanceledException) { return new(value, false, Code: "canceled"); }
-                                catch (Exception) { return new(value, false, Code: "decode_failed"); }
-                            });
+                                var destination = destinations.GetValueOrDefault(value, Directory);
+                                if (Batch && !Flat && Format == "raw" && !ResourceId.Parse(value).IsPackage)
+                                    destination = Path.GetDirectoryName(destination)!;
+                                Func<Artifact> Plan() => AssetExport.Plan(profile, mount, resources, [value], destination, Overwrite, Format, Quality, token, batch, Lod, Mip, Sockets, Nanite, Morphs, StreamingLevel, AudioFormat, Materials, MediaIndex).Single();
+                                if (Manifest == null && isolated && !sharedRoots.Contains(destination) && !sharedRoots.Contains(Path.GetDirectoryName(destination)!))
+                                {
+                                    resources.Resolve(value);
+                                    plans.Add(() =>
+                                    {
+                                        try
+                                        {
+                                            var publish = Plan();
+                                            return publish();
+                                        }
+                                        catch (SelectionError error) { return new(value, false, Code: error.Code, MountChange: error.MountChange); }
+                                        catch (OperationCanceledException) { return new(value, false, Code: "canceled"); }
+                                        catch (Exception) { return new(value, false, Code: "decode_failed"); }
+                                    });
+                                }
+                                else plans.Add(Plan());
+                            }
+                            catch (SelectionError error)
+                            {
+                                if (error.Code == "invalid_argument" && error.Sources.Count == 0)
+                                    return new(Error: error.Code, Hint: $"Check ID {value}, options and destination {destinations.GetValueOrDefault(value, Directory)}. Use a fresh valid output path.");
+                                if (error.Code == "invalid_argument" || Strict) throw;
+                                plans.Add(() => new(value, false, Code: error.Code, MountChange: error.MountChange));
+                            }
+                            catch (InvalidSetting) { throw; }
+                            catch (Exception) when (!token.IsCancellationRequested)
+                            {
+                                if (Strict) return new(Error: "decode_failed");
+                                plans.Add(() => new(value, false, Code: "decode_failed"));
+                            }
                         }
-                        else plans.Add(Plan());
-                    }
-                    catch (SelectionError error)
-                    {
-                        if (error.Code == "invalid_argument" || Strict) throw;
-                        plans.Add(() => new(value, false, Code: error.Code, MountChange: error.MountChange));
-                    }
-                    catch (InvalidSetting) { throw; }
-                    catch (Exception) when (!token.IsCancellationRequested)
-                    {
-                        if (Strict) return new(Error: "decode_failed");
-                        plans.Add(() => new(value, false, Code: "decode_failed"));
+                        if (Manifest != null && batch.FileBlockingManifest(Manifest) is { } file)
+                            return new(Error: "invalid_argument", Hint: $"Move --manifest outside the planned file {file}.");
+                        if (pass == 0) continue;
+                        foreach (var publish in plans)
+                        {
+                            if (token.IsCancellationRequested) break;
+                            receipts.Add(publish());
+                            progress?.Invoke(receipts.Count);
+                        }
                     }
                 }
-                var receipts = new List<Artifact>();
-                foreach (var publish in plans)
+                if (Manifest != null)
                 {
-                    if (token.IsCancellationRequested) break;
-                    receipts.Add(publish());
-                    progress?.Invoke(receipts.Count);
+                    var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+                    var lines = values.Select((id, i) => JsonSerializer.Serialize(ConversionError.Receipt(
+                        i < receipts.Count ? receipts[i] : new Artifact(id, false, Code: "canceled"), Format), options));
+                    try { AssetExport.WriteManifest(profile, Manifest, Overwrite, lines); }
+                    catch (Exception) when (receipts.Count > 0)
+                    {
+                        return new(receipts.ToArray(), Error: "io_error", Hint: $"Could not publish {Manifest}. Check permissions and reconcile the returned receipts.");
+                    }
                 }
                 if (receipts.Count == 0 && token.IsCancellationRequested && progress == null)
                     return new(Error: "canceled");
                 return new(receipts.ToArray(), Unavailable: mount.Info.Partial ? mount.Info.Unavailable : null);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return new(Error: "canceled"); }
-            catch (SelectionError error) { return new(Error: error.Code, MountChange: error.MountChange); }
+            catch (SelectionError error)
+            {
+                var hint = error.Code == "invalid_argument" && error.Sources.Count == 3
+                    ? $"IDs {error.Sources[0]} and {error.Sources[1]} target {error.Sources[2]}. Use --ids-file to preserve directories or separate output roots."
+                    : null;
+                return new(Error: error.Code, MountChange: error.MountChange, Hint: hint);
+            }
+            catch (PathTooLongException) { return new(Error: "io_error", Hint: "Path too long. Shorten --output or --manifest."); }
             catch (InvalidSetting) { return new(Error: "invalid_argument"); }
             catch (Exception) { return new(Error: "io_error"); }
         }
@@ -212,12 +275,13 @@ internal static class Export
                     package = new { formats = new[] { "metadata", "json", "raw", "embedded", "cpp" } },
                     file = new { formats = new[] { "raw", "json", "media", "audio", "wav", "png", "jpeg", "webp", "tga" }, when = "Check --format description for supported file types. No --mip." },
                     @object = new { formats = ObjectFormats(), common = new[] { "json", "embedded" }, explicitOnly = "SplineMeshComponent", cpp = "UClass objects" },
-                    selection = new { exactlyOne = new[] { "id", "--ids-file", "--folder" }, folder = "Excludes media", asyncConflict = "--no-daemon", destination = "--output outside the data root", batch = "1-20 positional IDs or up to 100 manifest or folder results" },
+                    selection = new { exactlyOne = new[] { "id", "--ids-file", "--folder" }, folder = "Excludes media", asyncConflict = "--no-daemon", destination = "--output outside the data root", batch = "1-20 positional IDs, 1-10000 IDs from --ids-file or 100 folder results" },
                     receipt = new { success = new[] { "id", "written", "path", "bytes" }, failure = new[] { "id", "written", "code", "message", "hint" },
                         artifacts = "Optional even on failure when members were published. Each requires role, path and bytes. Other fields depend on role." }
                 },
                 constraints = new Dictionary<string, string>
                 {
+                    ["--manifest"] = "Optional ordered JSONL receipt file outside game data. Use --overwrite to replace.",
                     ["--audio-format"] = "One positional SoundWave, audio or wav. Copy an audioFormats key from inspect.",
                     ["--streaming-level"] = "One positional World, usda, direct streaming object ID",
                     ["--media-index"] = mediaIndex.Description!,
@@ -234,13 +298,13 @@ internal static class Export
             Conversions = Formats,
             Errors = ["invalid_argument", "stale_id", "not_found", "ambiguous_source", "profile_required", "mount_failed",
                 "mapping_required", "missing_skeleton", "codec_unavailable", "vgmstream_missing", "radadec_missing", "decoder_timeout", "unsupported", "decode_failed", "io_error", "output_exists", "daemon_unavailable", "partial"],
-            Cost = "1–20 positional IDs or up to 100 batch items. Folder conversions scan up to 100 packages in mounted order and select matching object IDs in slot order. Default synchronous.",
+            Cost = "1–20 positional IDs or up to 10000 IDs from file. Folder conversions scan up to 100 packages in mounted order and select matching object IDs in slot order. Default synchronous.",
             Recovery = "Check code and hint on stderr and failed items. Check info for mount_failed. Retry failed IDs only."
         };
         var folder = new Option<string>("--folder") { Description = "VERSION:mounted/path, recursive raw, embedded, json, metadata or matching package objects except media. Narrow to 100 packages and 100 results. Use a fresh output directory." };
         var strict = new Option<bool>("--strict") { Arity = ArgumentArity.Zero, Description = "Require complete mounts and valid selections before writing. Runtime failures may leave published files." };
         command.Add(strict);
-        var manifest = new Option<string>("--ids-file") { Description = "UTF-8 file with 1–100 exact IDs, one per line. Batch output uses one directory per mounted path." };
+        var manifest = new Option<string>("--ids-file") { Description = "UTF-8 file with 1–10000 exact IDs, one per line (4 MiB). Standalone raw files mirror mounted paths." };
         var background = new Option<bool>("--async") { Arity = ArgumentArity.Zero, Description = "Queue export and page receipts with jobs result." };
         command.Add(folder);
         command.Add(manifest);
@@ -257,6 +321,8 @@ internal static class Export
         command.Add(mip);
         command.Add(mediaIndex);
         command.Add(quality);
+        var report = new Option<string>("--manifest") { Description = "Write ordered JSONL receipts outside game data. Existing files require --overwrite." };
+        command.Add(report);
         command.Add(output);
         command.Add(overwrite);
         command.Add(profile);
@@ -304,9 +370,8 @@ internal static class Export
                 return Output.Invalid("Use --media-index with one positional Wwise BNK/PCK file ID and --format media. Copy a nonnegative media row index from inspect.");
             if (file != null)
             {
-                try { values = File.ReadLines(file).Take(101).ToArray(); }
-                catch (Exception) { return Output.Invalid("Cannot read ID file."); }
-                if (values.Length is < 1 or > 100) return Output.Invalid("Supply 1–100 IDs.");
+                if (BatchInput.Read(file) is not { } input) return Output.Invalid("Supply 1–10000 UTF-8 IDs within 4 MiB.");
+                values = input;
             }
             try
             {
@@ -343,7 +408,12 @@ internal static class Export
             if (string.IsNullOrWhiteSpace(selection))
                 return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile or set CUE4X_PROFILE.");
             string directory;
-            try { directory = LocalProfile.Resolve(p.GetValue(output)!, Environment.CurrentDirectory, "output"); }
+            string? reportPath = null;
+            try
+            {
+                directory = LocalProfile.Resolve(p.GetValue(output)!, Environment.CurrentDirectory, "output");
+                if (p.GetValue(report) is { } path) reportPath = LocalProfile.Resolve(path, Environment.CurrentDirectory, "manifest");
+            }
             catch (InvalidSetting) { return Output.Invalid("Invalid output path."); }
             if (scope != null && target == "media")
                 return Output.Invalid("--folder conflicts with --format media. Select media banks by file ID.");
@@ -353,14 +423,21 @@ internal static class Export
             var settings = Profiles.Read(selection);
             try
             {
-                var query = new Query(values, directory, p.GetValue(overwrite), target, level, scope, file != null || scope != null || p.GetValue(background), file == null && scope == null, meshLod, mipSelection, includeSockets, geometry, p.GetValue(morphs), p.GetValue(streaming), p.GetValue(audioFormat), p.GetValue(materials), row, p.GetValue(strict));
+                var query = new Query(values, directory, p.GetValue(overwrite), target, level, scope, file != null || scope != null || p.GetValue(background), file == null && scope == null, meshLod, mipSelection, includeSockets, geometry, p.GetValue(morphs), p.GetValue(streaming), p.GetValue(audioFormat), p.GetValue(materials), row, p.GetValue(strict), reportPath);
                 if (p.GetValue(background))
                     return Jobs.Call(() => Daemon.Jobs("submit", cancellation, selection: selection, export: query));
                 var result = Daemon.Query(selection, settings, p.GetValue(independent), null, cancellation, export: query).Export!;
-                if (result.Error != null) return Failure(result.Error, result.Unavailable, result.MountChange);
+                if (result.Error != null && result.Items == null && result.Hint != null)
+                    return (ConversionError.Describe(result.Error, target) with { Hint = result.Hint }).Write(Class(result.Error));
+                if (result.Error != null && result.Items == null) return Failure(result.Error, result.Unavailable, result.MountChange);
                 var items = result.Items!;
                 var failures = items.Where(item => !item.Written).ToArray();
                 var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+                if (result.Error != null)
+                {
+                    Console.WriteLine(JsonSerializer.Serialize(new { partial = true, result.Unavailable, items = items.Select(item => ConversionError.Receipt(item, target!)) }, options));
+                    return (ConversionError.Describe(result.Error, target) with { Hint = result.Hint! }).Write(Exit.Partial);
+                }
                 if (failures.Length == items.Length)
                 {
                     foreach (var item in items)
