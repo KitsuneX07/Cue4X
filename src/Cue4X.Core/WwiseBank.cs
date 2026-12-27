@@ -38,12 +38,18 @@ internal sealed class WwiseBank : MediaBank
     private int records;
     internal int RecordCount => records;
 
-    internal WwiseBank(GameFile file, ResourceIndex? index = null, bool crossBank = false) : base(file)
+    internal WwiseBank(GameFile file, ResourceIndex? index = null, bool crossBank = false, Inspection.Batch? batch = null) : base(file)
     {
         mount = index;
+        streamOwner = batch?.Owner;
         inspect = index != null;
         Parse(file.Extension);
-        if (crossBank) lookup = new WwiseLookup(index!, file, this);
+        if (crossBank) lookup = batch?.Lookup ?? new WwiseLookup(index!, file, this, batch != null);
+        if (batch != null)
+        {
+            batch.Owner ??= this;
+            batch.Lookup ??= lookup;
+        }
     }
 
     internal WwiseBank(byte[] bytes) : base(bytes)
