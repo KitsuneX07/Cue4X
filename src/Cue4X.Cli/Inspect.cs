@@ -33,7 +33,7 @@ internal static partial class Inspect
         var columns = new Option<string>("--columns") { Description = "SQLite only. Comma-separated exact column names (1–16) for --table or --find. Preview defaults to the first 16." };
         var where = new Option<string>("--where") { Description = "SQLite --table only. COLUMN=VALUE matches exact text or invariant numeric spelling. No SQL. Excludes --find." };
         var find = new Option<string>("--find") { Description = "SQLite only. Literal case-insensitive substring in TEXT cells across this database. Narrow with --table and --columns." };
-        var blobStrings = new Option<bool>("--blob-strings") { Arity = ArgumentArity.Zero, Description = "SQLite --table only. Heuristic printable ASCII runs with byte offsets in the first 1024 BLOB bytes." };
+        var blobStrings = new Option<bool>("--blob-strings") { Arity = ArgumentArity.Zero, Description = "SQLite --table only. Up to 8 heuristic readable UTF-8 runs (4+ bytes, 64 scalars each) with byte offsets in the first 1024 BLOB bytes." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
         var command = new CliCommand("inspect", "Inspect Wwise v140 and v172 event associations or SoundWave audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, plain text such as txt, ini, csv, tsv, yaml, yml, xml, md, log, cfg, json5, verse, usda, uproject, uplugin, py, js, html, css, cs, sql and other pinned FModel text types, lua, luac (optional Lua 5.3 pseudocode via CUE4X_UNLUAC), json, locres, locmeta, AssetRegistry.bin (UE4.27 v6 or UE5.8/UE6.0 cooked v24), BinaryConfig.ini (ten branches), GlobalShaderCache.bin (header only, declared resource count), stinfo, ushaderbytecode, ushadercode, upipelinecache, GameFeatureVersePaths.bin (Verse path lookup), udic (Oodle dictionary header)).",
@@ -51,7 +51,7 @@ internal static partial class Inspect
                     {
                         required = new[] { "items", "database", "next" },
                         schema = "Mounted .db .db3 .sqlite .sqlite3 SQLite 3 files. Rows give table, withoutRowid and columns (name, type, primaryKey ordinal or 0).",
-                        preview = "--table NAME [--columns C1,C2] [--where COLUMN=VALUE] [--blob-strings]. Rows give table, row (zero-based scoped ordinal), values. BLOB bytes, hex, truncated and heuristicStrings (offset, text, truncated).",
+                        preview = "--table NAME [--columns C1,C2] [--where COLUMN=VALUE] [--blob-strings]. Rows give table, row (zero-based scoped ordinal), values. BLOB bytes, hex, truncated and heuristicStrings (UTF-8, byte offset, text, truncated at 64 scalars or the 1024-byte scan boundary).",
                         find = "--find TEXT [--table NAME] [--columns C1,C2]. Items include matches (TEXT column names). Use next even on empty pages.",
                         database = "tables, scanned, next (internal resume position), stoppedAt, reason (page or budget), truncated. A budget stop gives partial and exit 6."
                     },

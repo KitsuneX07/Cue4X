@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -251,21 +252,38 @@ public static class DatabaseInspection
                 var length = Math.Min(blob.Length, 64);
                 truncated |= blob.Length > length;
                 return new { bytes = blob.Length, hex = Convert.ToHexString(blob[..length]), truncated = blob.Length > length,
-                    heuristicStrings = strings ? Strings(blob[..Math.Min(1024, blob.Length)]) : null };
+                    heuristicStrings = strings ? Strings(blob) : null };
         }
     }
 
-    private static object[] Strings(ReadOnlySpan<byte> data)
+    private static object[] Strings(ReadOnlySpan<byte> blob)
     {
+        var data = blob[..Math.Min(1024, blob.Length)];
         var result = new List<object>();
-        for (var i = 0; i < data.Length && result.Count < 8;)
+        var start = 0;
+        var end = 0;
+        var count = 0;
+        for (var i = 0; result.Count < 8;)
         {
-            var start = i;
-            while (i < data.Length && data[i] is >= 32 and < 127) i++;
+            var status = Rune.DecodeFromUtf8(data[i..], out var rune, out var consumed);
+            if (status == OperationStatus.Done && Rune.GetUnicodeCategory(rune) is not
+                (UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or
+                 UnicodeCategory.ParagraphSeparator or UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse))
+            {
+                i += consumed;
+                if (++count <= 64) end = i;
+                continue;
+            }
+
+            // A partial scalar at the scan boundary is not evidence of a terminator.
+            var boundary = status == OperationStatus.NeedMoreData;
             if (i - start >= 4)
-                result.Add(new { offset = start, text = Encoding.ASCII.GetString(data.Slice(start, Math.Min(64, i - start))),
-                    truncated = i - start > 64 || i == data.Length });
-            i++;
+                result.Add(new { offset = start, text = Utf8.GetString(data[start..end]),
+                    truncated = count > 64 || boundary && data.Length < blob.Length });
+            if (boundary) break;
+            i += consumed;
+            start = i;
+            count = 0;
         }
         return result.ToArray();
     }

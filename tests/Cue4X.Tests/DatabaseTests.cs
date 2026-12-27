@@ -129,6 +129,44 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
     }
 
     [Fact]
+    public void BlobStringsRespectUtf8ScalarAndByteBoundaries()
+    {
+        byte[][] blobs =
+        [
+            [0xff, 0, .. "中文Theme🎵"u8, 0xc0, 0xaf, .. "ABCD"u8, 0x0a, .. "终曲"u8],
+            [.. Encoding.UTF8.GetBytes(new string('声', 63)), .. "🚀尾"u8],
+            [.. new byte[1020], .. "stop"u8],
+            [.. new byte[1020], .. "stop!"u8],
+            [.. new byte[1019], .. "abcd音"u8],
+            [.. "done"u8, 0xe4, 0xb8],
+            [.. "abcd"u8, 0xc2, 0x85, .. "last"u8]
+        ];
+        var image = Fixture("CREATE TABLE clips(data BLOB);" + string.Concat(blobs.Select(bytes =>
+            $"INSERT INTO clips VALUES(x'{Convert.ToHexString(bytes)}');")));
+        var page = DatabaseInspection.Read(new Mounted("clips.db", image), new("clips", BlobStrings: true), 0, 10);
+        JsonElement Runs(int row) => JsonSerializer.SerializeToElement(page.Items[row]["values"]).GetProperty("data").GetProperty("heuristicStrings");
+        void Check(int row, int slot, int offset, string text, bool truncated)
+        {
+            var run = Runs(row)[slot];
+            Assert.Equal(offset, run.GetProperty("offset").GetInt32());
+            Assert.Equal(text, run.GetProperty("text").GetString());
+            Assert.Equal(truncated, run.GetProperty("truncated").GetBoolean());
+        }
+
+        Assert.Equal(3, Runs(0).GetArrayLength());
+        Check(0, 0, 2, "中文Theme🎵", false);
+        Check(0, 1, 19, "ABCD", false);
+        Check(0, 2, 24, "终曲", false);
+        Check(1, 0, 0, new string('声', 63) + "🚀", true);
+        Check(2, 0, 1020, "stop", false);
+        Check(3, 0, 1020, "stop", true);
+        Check(4, 0, 1019, "abcd", true);
+        Check(5, 0, 0, "done", false);
+        Check(6, 0, 0, "abcd", false);
+        Check(6, 1, 6, "last", false);
+    }
+
+    [Fact]
     public void ReadOnlySchemaPreviewAndSearchPreserveDynamicStorageTypes()
     {
         var image = Fixture("""
