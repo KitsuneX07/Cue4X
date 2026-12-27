@@ -21,7 +21,7 @@ internal static partial class Inspect
     public static Command Create()
     {
         var target = new Argument<string>("id") { Arity = ArgumentArity.ZeroOrOne, Description = "Standalone file ID or package ID from search or object ID from a package page." };
-        var manifest = new Option<string>("--ids-file") { Description = "Inspect root pages for 1–10000 UTF-8 IDs in order. --limit and --cursor page inputs. Excludes ID, --entry, --at, --fields, --offset and --length." };
+        var manifest = new Option<string>("--ids-file") { Description = "Inspect root pages for 1–10000 UTF-8 IDs in order. --limit and --cursor page inputs. Mixed failures or incomplete coverage exit 6. All failed on a complete mount use the first error exit. Read stdout even on failure. Excludes ID, --entry, --at, --fields, --offset and --length." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
         var entry = new Option<int?>("--entry") { Description = "Copy index from a text hit on a table object. StringTable /0 key, /1 value. DataTable returns rowName and accepts row-relative --at." };
         var at = new Option<string>("--at") { Description = "Object or file child ordinals, e.g. /1/0. Copy at from a row." };
@@ -35,7 +35,7 @@ internal static partial class Inspect
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
-                constraints = new { batch = "Use --ids-file alone or with --cross-bank for banks. Each items row has id and result (root items and next or selected and nextOffset) or error.code. Continue inner next with the positional ID. Oversized results return result_too_large.", entry = "Optional zero-based object table index. DataTable children include rowName (256 scalar preview) at the response root. Keep --entry for paging and selection.", package = "Excludes --at, --offset and --length", selector = "--at uses 1-256 slash-prefixed zero-based ordinals", projection = "--fields retains id on package rows or at on other rows. Missing name is omitted. Projected type may be null." },
+                constraints = new { batch = "Use --ids-file alone or with --cross-bank for banks. Keep stdout and next on item failures. Mixed results or incomplete coverage exit 6 with partial. All failed on a complete mount use the first code. Each items row has id and result (root items and next or selected and nextOffset) or error.code. Continue inner next with the positional ID. Oversized results return result_too_large.", entry = "Optional zero-based object table index. DataTable children include rowName (256 scalar preview) at the response root. Keep --entry for paging and selection.", package = "Excludes --at, --offset and --length", selector = "--at uses 1-256 slash-prefixed zero-based ordinals", projection = "--fields retains id on package rows or at on other rows. Missing name is omitted. Projected type may be null." },
                 required = new[] { "partial", "coverage" },
                 modes = new
                 {
@@ -71,7 +71,7 @@ internal static partial class Inspect
         {
             Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. Text decoding is strict UTF-8 or BOM-marked UTF-16, rejects NUL bytes and never executes code or resolves links. Plain Lua source is inert text; compiled Lua bytecode (standard Lua 5.3 x64) needs a trusted absolute CUE4X_UNLUAC path to unluac.dll on Windows x64 for a read-only pseudocode preview (30 seconds, 8 MiB output). Shader, pipeline-cache, Verse path lookup and Oodle dictionary header readers expose metadata only; they never decode shader code, decompress dictionaries, execute content or load native libraries.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
-                "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
+                "result_too_large", "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
             Recovery = "Search again after data changes. Check mappings and payloads if decoding fails.",
             Fields = SelectableFields
         };
@@ -169,15 +169,7 @@ internal static partial class Inspect
             catch (Daemon.Unavailable) { return Daemon.Error(); }
             catch (SelectionError error)
             {
-                var exit = error.Code switch
-                {
-                    "not_found" => Exit.NotFound,
-                    "ambiguous_source" => Exit.Conflict,
-                    "invalid_argument" => Exit.InvalidRequest,
-                    _ => Exit.Unavailable
-                };
-                return Output.Error(exit, error.Code, "Cannot inspect this selection.",
-                    "Check the ID and selector, then repeat search for current IDs.");
+                return SelectionFailure(error.Code);
             }
             catch (Exception)
             {
@@ -187,10 +179,23 @@ internal static partial class Inspect
         return command;
     }
 
+    private static int SelectionFailure(string code)
+    {
+        var exit = code switch
+        {
+            "not_found" => Exit.NotFound,
+            "ambiguous_source" => Exit.Conflict,
+            "invalid_argument" => Exit.InvalidRequest,
+            _ => Exit.Unavailable
+        };
+        return Output.Error(exit, code, "Cannot inspect this selection.",
+            "Check the ID and selector, then repeat search for current IDs.");
+    }
+
     internal sealed record Page(Dictionary<string, object?>[]? Items = null, bool More = false,
         Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null, string? Scope = null, int Outside = 0, int Failed = 0, string? Source = null);
 
-    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null, string[]? Targets = null)
+    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null, string[]? Targets = null, string? CursorVersion = null)
     {
         public Page Read(GameMount mount, Func<ResourceIndex> index, CancellationToken cancellation = default, string? indexFile = null, Inspection.Batch? batch = null)
         {
@@ -198,6 +203,8 @@ internal static partial class Inspect
             {
                 if (Position < 0 || Size is < 1 or > 100 || Start < 0 || Length is < 1 or > 4096)
                     return new(Error: "invalid_argument");
+                if (Targets != null && CursorVersion is { Length: > 0 } && CursorVersion != mount.Info.Version)
+                    return new(Error: "stale_cursor");
                 if (Targets != null) return Roots(mount, index(), Targets, CrossBank, cancellation);
                 var id = ResourceId.Parse(Target);
                 if (Entry < 0 || Entry != null && (id.Slot == null || Incoming || CrossBank) ||

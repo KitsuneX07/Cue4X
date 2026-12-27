@@ -20,14 +20,26 @@ internal static partial class Inspect
             return Output.Error(Exit.Unavailable, "profile_required", "A profile is required.", "Pass --profile or set CUE4X_PROFILE.");
 
         var targets = ids[position..Math.Min(position + size, ids.Length)];
-        var query = new Query("", [], 0, size, [], null, null, CrossBank: scan, Targets: targets);
+        var query = new Query("", [], 0, size, [], null, null, CrossBank: scan, Targets: targets, CursorVersion: version);
         var (info, _, page, _, _) = Daemon.Query(selection, Profiles.Read(selection), independent, null, cancellation, query);
         var paging = new Paging("inspect-batch", info.Version, key);
         if (paging.Validate(size, token, out _, mounted: true) is int invalid) return invalid;
         var coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable };
         var next = paging.Next(position + targets.Length < ids.Length, position + targets.Length);
-        Output.Json(new { items = page!.Items, next, partial = info.Partial, coverage });
-        return info.Partial ? Partial() : 0;
+        var result = page!;
+        Output.Json(new { items = result.Items, next, partial = info.Partial || result.Failed > 0, coverage });
+        if (info.Partial) return Partial();
+        if (result.Failed == 0) return 0;
+        if (result.Failed < targets.Length)
+            return Output.Error(Exit.Partial, "partial", "Some IDs could not be inspected.",
+                "Check each error.code in stdout and continue with next.");
+        var code = result.Error!;
+        if (code == "stale_id")
+        {
+            var previous = ResourceId.Parse(targets[0]).Version;
+            return ConversionError.Describe(code, change: new(previous, info.Version)).Write(Exit.Conflict);
+        }
+        return SelectionFailure(code);
     }
 
     private static Page Roots(GameMount mount, ResourceIndex index, string[] targets, bool scan, CancellationToken cancellation)
@@ -36,12 +48,15 @@ internal static partial class Inspect
         var batch = new Inspection.Batch();
         var items = new List<Dictionary<string, object?>>();
         var cache = new Dictionary<string, Dictionary<string, object?>>();
+        var failed = 0;
+        string? firstError = null;
         foreach (var target in targets)
         {
             cancellation.ThrowIfCancellationRequested();
             if (!cache.TryGetValue(target, out var row))
             {
                 row = new() { ["id"] = target };
+                string? code = null;
                 try
                 {
                     var id = ResourceId.Parse(target);
@@ -50,20 +65,23 @@ internal static partial class Inspect
                     var query = new Query(id.ToString(), [], 0, 20, fields, null, null, CrossBank: cross);
                     var page = query.Read(mount, () => index, cancellation, batch: batch);
                     if (page.Error != null)
-                        row["error"] = new { code = page.Error == "not_found" && mount.Info.Partial ? "partial" : page.Error };
+                        code = page.Error == "not_found" && mount.Info.Partial ? "partial" : page.Error;
                     else
                         row["result"] = RootResult(query, page, id.Version);
                 }
-                catch (SelectionError error) { row["error"] = new { code = error.Code }; }
-                catch (JsonException)
+                catch (SelectionError error) { code = error.Code; }
+                catch (JsonException) { code = "decode_failed"; }
+                if (code != null)
                 {
-                    row["error"] = new { code = "decode_failed" };
+                    firstError ??= code;
+                    row["error"] = new { code };
                 }
                 cache.Add(target, row);
             }
+            if (row.ContainsKey("error")) failed++;
             items.Add(row);
         }
-        return new(items.ToArray());
+        return new(items.ToArray(), Failed: failed, Error: firstError);
     }
 
     private static JsonElement RootResult(Query query, Page page, string version)

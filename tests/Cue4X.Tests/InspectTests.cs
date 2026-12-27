@@ -36,8 +36,15 @@ public sealed class InspectTests(CliHost host) : CliTestBase(host)
                     Assert.Empty(result.Stderr);
                     return JsonLine(result.Stdout);
                 }
+                var diagnostic = JsonLine(result.Stderr);
+                Assert.Equal(code, diagnostic.GetProperty("code").GetString());
+                if (args.Contains("--ids-file") && code is "partial" or "stale_id" or "not_found")
+                {
+                    var receipt = JsonLine(result.Stdout);
+                    Assert.True(receipt.GetProperty("partial").GetBoolean());
+                    return receipt;
+                }
                 Assert.Empty(result.Stdout);
-                Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
                 return default;
             }
 
@@ -133,12 +140,15 @@ public sealed class InspectTests(CliHost host) : CliTestBase(host)
             await Check(2, "invalid_argument", [..batch, package]);
             File.WriteAllLines(list, ["bad", id, id]);
             await Check(2, "invalid_cursor", [..batch, "--cursor", continuationId]);
-            var mixed = (await Check(0, null, "inspect", "--ids-file", list)).GetProperty("items");
+            var mixed = (await Check(6, "partial", "inspect", "--ids-file", list)).GetProperty("items");
             Assert.Equal("invalid_argument", mixed[0].GetProperty("error").GetProperty("code").GetString());
             Assert.Equal(mixed[1].GetRawText(), mixed[2].GetRawText());
             Assert.True(mixed[1].GetProperty("result").GetProperty("items").GetArrayLength() > 0);
             File.WriteAllLines(list, Enumerable.Repeat(package, 10000));
-            Assert.Equal(2, (await Check(0, null, batch)).GetProperty("items").GetArrayLength());
+            var boundary = await Check(0, null, batch);
+            Assert.Equal(2, boundary.GetProperty("items").GetArrayLength());
+            Assert.False(boundary.GetProperty("partial").GetBoolean());
+            var beforeChange = boundary.GetProperty("next").GetString()!;
             File.AppendAllLines(list, [id]);
             await Check(2, "invalid_argument", batch);
             var outgoing = await Check(0, null, "inspect", id, "--at", "/2");
@@ -161,12 +171,21 @@ public sealed class InspectTests(CliHost host) : CliTestBase(host)
             await Check(4, "stale_id", "inspect", id);
             await Check(4, "stale_cursor", "inspect", package, "--cursor", token);
             File.WriteAllLines(list, Enumerable.Repeat(package, 10000));
-            var old = (await Check(0, null, batch)).GetProperty("items");
+            await Check(4, "stale_cursor", [..batch, "--cursor", beforeChange]);
+            var old = (await Check(4, "stale_id", batch)).GetProperty("items");
             Assert.Equal("stale_id", old[0].GetProperty("error").GetProperty("code").GetString());
             var current = (await Check(0, null, "search", "Wide.json", "--kind", "file")).GetProperty("items")[0].GetProperty("id").GetString()!;
+            File.WriteAllLines(list, [id, "bad", current]);
+            var failedPage = await Check(4, "stale_id", batch);
+            Assert.Equal("invalid_argument", failedPage.GetProperty("items")[1].GetProperty("error").GetProperty("code").GetString());
+            var resumed = await Check(0, null, [..batch, "--cursor", failedPage.GetProperty("next").GetString()!]);
+            Assert.False(resumed.GetProperty("partial").GetBoolean());
+            Assert.Equal(current, resumed.GetProperty("items")[0].GetProperty("id").GetString());
+            File.WriteAllLines(list, [current.Replace("Wide.json", "Absent.json"), "bad", current]);
+            Assert.True((await Check(3, "not_found", batch)).GetProperty("next").ValueKind == JsonValueKind.String);
             var textId = current.Replace("Wide.json", "Changed.ini");
             File.WriteAllLines(list, [current, textId, current.Replace("Wide.json", "Huge.bnk"), current]);
-            var oversized = (await Check(0, null, "inspect", "--ids-file", list)).GetProperty("items");
+            var oversized = (await Check(6, "partial", "inspect", "--ids-file", list)).GetProperty("items");
             Assert.Equal("result_too_large", oversized[2].GetProperty("error").GetProperty("code").GetString());
             Assert.True(oversized[3].TryGetProperty("result", out _));
             var documents = (await Check(0, null, batch)).GetProperty("items");
@@ -175,10 +194,8 @@ public sealed class InspectTests(CliHost host) : CliTestBase(host)
             Assert.Equal(25, document.GetProperty("items").GetArrayLength() + follow.GetProperty("items").GetArrayLength());
             Assert.Equal(256, documents[1].GetProperty("result").GetProperty("selected").GetProperty("nextOffset").GetInt32());
             File.WriteAllText(profile, """{"game":"GAME_UE4_27","roots":["data","missing"]}""");
-            var partial = await Run([..batch, "--no-daemon"], profile: profile);
-            Assert.Equal(6, partial.Exit);
-            Assert.Equal("partial", JsonLine(partial.Stderr).GetProperty("code").GetString());
-            Assert.True(JsonLine(partial.Stdout).GetProperty("partial").GetBoolean());
+            var partial = await Check(6, "partial", batch);
+            Assert.True(partial.GetProperty("coverage").GetProperty("skipped").GetInt32() > 0);
         }
         finally
         {

@@ -599,7 +599,7 @@ public sealed class BankTests(CliHost host) : CliTestBase(host)
             Assert.Equal(Track("Answer.bnk"), hit.GetProperty("targetFileId").GetString());
             var manifest = Path.Combine(directory.FullName, "inspect.txt");
             File.WriteAllLines(manifest, [Track("Links.bnk"), question, Track("Damaged.bnk"), question, Track("43.wem")]);
-            var inspected = await Check(0, null, "inspect", "--ids-file", manifest, "--cross-bank");
+            var inspected = await Check(6, "partial", "inspect", "--ids-file", manifest, "--cross-bank");
             Assert.True(JsonElement.DeepEquals(links, inspected[0].GetProperty("result").GetProperty("items")[0].GetProperty("value").GetProperty("association")));
             Assert.True(JsonElement.DeepEquals(evidence, inspected[1].GetProperty("result").GetProperty("items")[0].GetProperty("value").GetProperty("association")));
             Assert.Equal("decode_failed", inspected[2].GetProperty("error").GetProperty("code").GetString());
