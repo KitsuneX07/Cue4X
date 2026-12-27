@@ -87,23 +87,43 @@ function Get-DependencyWarnings($Audit) {
     }
 }
 
+function Get-ReleaseDraft([string]$Endpoint, [string]$Tag, $ExpectedAssets) {
+    # Repeat reads only. A failed write may already have reached GitHub.
+    foreach ($delay in 0, 1, 2, 4) {
+        if ($delay) { Start-Sleep -Seconds $delay }
+        try { $response = gh api $Endpoint }
+        catch {
+            if ($delay -eq 4) { throw }
+            continue
+        }
+        $draft = $response | ConvertFrom-Json
+        if ($draft.tag_name -cne $Tag) { throw 'Draft targets a different tag' }
+        if ($ExpectedAssets -and (Get-PendingAsset $draft $env:GITHUB_SHA $ExpectedAssets)) { continue }
+        return $draft
+    }
+    throw 'Incomplete upload'
+}
+
 function Publish-Cue4X([string]$Tag, [string]$Directory) {
     $repo = "repos/$env:GITHUB_REPOSITORY"
     Assert-ReleaseSource $Tag
     $digests = Get-ReleaseDigests $Directory
     $id = gh api "$repo/releases" --paginate --jq ".[] | select(.tag_name == `"$Tag`") | .id"
     if (!$id) {
-        gh release create $Tag --target $env:GITHUB_SHA --draft --title "Cue4X $Tag for Windows x64" --generate-notes --notes-file "$Directory/notes.md" | Out-Host
-        $id = gh api "$repo/releases" --jq ".[] | select(.tag_name == `"$Tag`") | .id"
+        # The new draft may not appear in the release list yet.
+        $id = gh api "$repo/releases" --method POST -F draft=true -f "tag_name=$Tag" -f "target_commitish=$env:GITHUB_SHA" `
+            -f "name=Cue4X $Tag for Windows x64" -F generate_release_notes=true -F "body=@$Directory/notes.md" --jq .id
     }
-    if (!$id) { throw 'Cannot verify draft' }
+    if ($id -isnot [string] -or $id -notmatch '^[1-9][0-9]*$') { throw 'Cannot verify draft' }
     $endpoint = "$repo/releases/$id"
-    $draft = gh api $endpoint | ConvertFrom-Json
+    $draft = Get-ReleaseDraft $endpoint $Tag
+    $uploadUrl = $draft.upload_url.Split('{')[0]
+    if ($uploadUrl -cne "https://uploads.github.com/$endpoint/assets") { throw 'Unexpected draft upload URL' }
     foreach ($name in Get-PendingAsset $draft $env:GITHUB_SHA $digests) {
-        gh release upload $Tag "$Directory/$name"
+        $type = if ($name.EndsWith('.zip')) { 'application/zip' } else { 'application/octet-stream' }
+        gh api "${uploadUrl}?name=$name" --method POST -H "Content-Type: $type" --input "$Directory/$name" --silent
     }
-    $draft = gh api $endpoint | ConvertFrom-Json
-    if (Get-PendingAsset $draft $env:GITHUB_SHA $digests) { throw 'Incomplete upload' }
+    $null = Get-ReleaseDraft $endpoint $Tag $digests
     Assert-ReleaseSource $Tag
     gh api --method PATCH $endpoint -F draft=false -f make_latest=true --jq .html_url
 }
