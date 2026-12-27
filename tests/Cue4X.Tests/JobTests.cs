@@ -207,6 +207,19 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
             Assert.Contains(ids[0], flat.Hint);
             Assert.Contains(ids[^1], flat.Hint);
             Assert.Contains("voice.txt", flat.Hint);
+            var ambiguous = (query with { Strict = true }).Run(settings, mount,
+                () => throw new SelectionError("ambiguous_source", ["first.pak", "second.pak", "third.pak"]));
+            Assert.Equal("ambiguous_source", ambiguous.Error);
+            Assert.Null(ambiguous.Hint);
+            var target = Path.Combine(output, ResourceId.Parse(ids[^1]).Path.Replace('/', Path.DirectorySeparatorChar));
+            foreach (var blocked in new[] { target, Path.Combine(target, "rows.jsonl"), Path.GetDirectoryName(target)! })
+            {
+                var rejected = (query with { Manifest = blocked, Overwrite = true }).Run(settings, mount, () => index);
+                Assert.Equal("invalid_argument", rejected.Error);
+                Assert.False(Directory.Exists(output));
+            }
+            report = Path.Combine(Path.GetDirectoryName(target)!, "rows.jsonl");
+            query = query with { Manifest = report };
             var strict = (query with { Ids = [.. ids, ids[0]], Strict = true }).Run(settings, mount, () => index);
             Assert.Equal("invalid_argument", strict.Error);
             Assert.False(Directory.Exists(output));

@@ -194,6 +194,8 @@ internal static class Export
                                 plans.Add(() => new(value, false, Code: "decode_failed"));
                             }
                         }
+                        if (Manifest != null && batch.FileBlockingManifest(Manifest) is { } file)
+                            return new(Error: "invalid_argument", Hint: $"Move --manifest outside the planned file {file}.");
                         if (pass == 0) continue;
                         foreach (var publish in plans)
                         {
@@ -221,7 +223,7 @@ internal static class Export
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return new(Error: "canceled"); }
             catch (SelectionError error)
             {
-                var hint = error.Sources.Count == 3
+                var hint = error.Code == "invalid_argument" && error.Sources.Count == 3
                     ? $"IDs {error.Sources[0]} and {error.Sources[1]} target {error.Sources[2]}. Use --ids-file to preserve directories or separate output roots."
                     : null;
                 return new(Error: error.Code, MountChange: error.MountChange, Hint: hint);

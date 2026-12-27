@@ -89,6 +89,13 @@ public static class AssetExport
         internal readonly Dictionary<string, string> RawOwners = new(StringComparer.OrdinalIgnoreCase);
 
         public void ReserveDirectory(string directory) => Paths.Add(directory);
+
+        public string? FileBlockingManifest(string manifest)
+        {
+            for (var parent = Path.GetDirectoryName(manifest); parent != null; parent = Path.GetDirectoryName(parent))
+                if (Paths.Contains(parent)) return parent;
+            return null;
+        }
     }
 
     public static Func<Artifact>[] Plan(LocalProfile profile, GameMount mount, ResourceIndex index,
