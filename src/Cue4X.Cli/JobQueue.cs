@@ -5,21 +5,23 @@ namespace Cue4X.Cli;
 
 internal sealed class JobQueue : IDisposable
 {
-    internal sealed class SearchFailure(string code, int? unavailable = null, MountChange? change = null) : Exception
+    internal sealed class SearchFailure(string code, int? unavailable = null, MountChange? change = null, string? hint = null) : Exception
     {
+        public string? Hint => hint;
         public string Code => code;
         public int? Unavailable => unavailable;
         public MountChange? MountChange => change;
     }
     internal sealed record Status(string Id, string State, int Succeeded, int Failed, string? Error, int PackagesRead = 0);
     internal sealed record Result(MountInfo? Info = null, Search.Page? Page = null, string[]? Fields = null,
-        string? Key = null, int Offset = 0, int Size = 0, Versions.Receipt? Snapshot = null, Versions.Page? Diff = null, Cue4X.Core.Artifact[]? Receipts = null, int? Skipped = null);
-    internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null, int? Unavailable = null, string? ExportFormat = null, MountChange? MountChange = null);
+        string? Key = null, int Offset = 0, int Size = 0, Versions.Receipt? Snapshot = null, Versions.Page? Diff = null, Cue4X.Core.Artifact[]? Receipts = null, int? Skipped = null, string? ReceiptError = null, string? ReceiptHint = null);
+    internal sealed record Response(Status? Job = null, Status[]? Items = null, Result? Data = null, string? Error = null, int? Unavailable = null, string? ExportFormat = null, MountChange? MountChange = null, string? Hint = null);
 
     private sealed class Job
     {
         public Status Status = new(Guid.NewGuid().ToString("N"), "queued", 0, 0, null);
         public readonly CancellationTokenSource Stop = new();
+        public string? Hint;
         public string? ExportFormat;
         public int? Unavailable;
         public MountChange? MountChange;
@@ -86,7 +88,7 @@ internal sealed class JobQueue : IDisposable
                         lock (pending)
                             work.Job.Status = work.Job.Status with { PackagesRead = count };
                     });
-                if (JsonSerializer.SerializeToUtf8Bytes(data).Length > 8 * 1024 * 1024)
+                if (data.Receipts == null && JsonSerializer.SerializeToUtf8Bytes(data).Length > 8 * 1024 * 1024)
                     error = "result_too_large";
             }
             catch (SearchFailure failure)
@@ -94,6 +96,7 @@ internal sealed class JobQueue : IDisposable
                 error = failure.Code;
                 unavailable = failure.Unavailable;
                 change = failure.MountChange;
+                work.Job.Hint = failure.Hint;
             }
             catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { error = "invalid_argument"; }
             catch (Exception) { error = "mount_failed"; }
@@ -104,6 +107,8 @@ internal sealed class JobQueue : IDisposable
                 if (data?.Receipts != null) job.Data = data;
                 if (job.Stop.IsCancellationRequested)
                     Finish(job, "canceled");
+                else if (data?.ReceiptError != null)
+                    Finish(job, "failed", data.ReceiptError);
                 else if (error != null)
                 {
                     job.Unavailable = unavailable;
@@ -162,8 +167,8 @@ internal sealed class JobQueue : IDisposable
                 }
             }
             if (action != "result") return new(job.Status);
-            if (job.Data?.Receipts != null) return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Data.Skipped, Error: job.Status.State == "canceled" ? "job_canceled" : null);
-            return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Unavailable, MountChange: job.MountChange, Error: job.Status.State switch
+            if (job.Data?.Receipts != null) return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Data.Skipped, Hint: job.Data.ReceiptHint, Error: job.Status.State == "canceled" ? "job_canceled" : job.Data.ReceiptError);
+            return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Unavailable, MountChange: job.MountChange, Hint: job.Hint, Error: job.Status.State switch
             {
                 "completed" => null,
                 "failed" => job.Status.Error,

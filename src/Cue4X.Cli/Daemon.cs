@@ -330,8 +330,8 @@ internal static class Daemon
                 return background.Use(profile, (mount, index) =>
                 {
                     var result = exportQuery.Run(profile, mount, index, token, progress);
-                    if (result.Error != null) throw new JobQueue.SearchFailure(result.Error, result.Unavailable, result.MountChange);
-                    return new JobQueue.Result(Receipts: result.Items, Skipped: result.Unavailable);
+                    if (result.Error != null && result.Items == null) throw new JobQueue.SearchFailure(result.Error, result.Unavailable, result.MountChange, result.Hint);
+                    return new JobQueue.Result(Receipts: result.Items, Skipped: result.Unavailable, ReceiptError: result.Error, ReceiptHint: result.Hint);
                 }, token);
             }, exportQuery.Format));
         if (request.Action is "submit" or "inventory" && request.Inventory is { } query)

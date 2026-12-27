@@ -99,13 +99,13 @@ internal static class Jobs
             if (start > 0 && start >= items.Length) return Paging.InvalidCursor();
             var format = response.ExportFormat ?? "unknown";
             var page = items.Skip(start).Take(count).Select(item => ConversionError.Receipt(item, format)).ToArray();
-            var partial = response.Unavailable != null || response.Error == "job_canceled" || items.Any(i => !i.Written);
+            var partial = response.Unavailable != null || response.Error != null || items.Any(i => !i.Written);
             Output.Json(new { partial, response.Unavailable, items = page, resultNext = snapshot?.Next(start + count < items.Length, start + count) });
             if (!partial) return 0;
             var failure = response.Error ?? (items.All(i => !i.Written) ? items[0].Code! : "partial");
             var change = failure == "stale_id" ? items[0].MountChange : null;
-            return ConversionError.Describe(failure, format, response.Unavailable, change: change)
-                .Write(failure == "job_canceled" ? Exit.Conflict : Export.Class(failure));
+            var diagnostic = ConversionError.Describe(failure, format, response.Unavailable, change: change);
+            return (diagnostic with { Hint = response.Hint ?? diagnostic.Hint }).Write(failure == "job_canceled" ? Exit.Conflict : Export.Class(failure));
         }
         if (response.Data is { Snapshot: not null } or { Diff: not null })
         {
@@ -121,7 +121,10 @@ internal static class Jobs
         var code = response.Error!;
         if (code == "stale_cursor") return Paging.StaleCursor(response.MountChange);
         if (response.ExportFormat != null && code is not ("job_pending" or "job_canceled" or "result_too_large"))
-            return ConversionError.Describe(code, response.ExportFormat, response.Unavailable, change: response.MountChange).Write(Export.Class(code));
+        {
+            var diagnostic = ConversionError.Describe(code, response.ExportFormat, response.Unavailable, change: response.MountChange);
+            return (diagnostic with { Hint = response.Hint ?? diagnostic.Hint }).Write(Export.Class(code));
+        }
         if (code is "invalid_snapshot" or "incompatible_snapshot" or "partial" or "ambiguous_source" or "output_exists" or "io_error" or "missing_source")
             return Versions.Error(code);
         var exit = code switch
