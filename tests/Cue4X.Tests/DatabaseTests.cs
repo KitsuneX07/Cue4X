@@ -10,8 +10,96 @@ using Xunit;
 
 namespace Cue4X.Tests;
 
-public sealed class DatabaseTests
+public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InspectMountedDatabaseAndMixedRootBatch(bool independent)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var profile = Path.Combine(directory.FullName, "demo.json");
+        var config = directory.CreateSubdirectory("config").FullName;
+        var root = directory.CreateSubdirectory("data");
+        async Task<JsonElement> Check(int exit, string? code, params string[] args)
+        {
+            var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
+            Assert.True(result.Exit == exit, result.Stderr);
+            if (code == null) Assert.Empty(result.Stderr);
+            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            if (exit is 0 or 6) return JsonLine(result.Stdout);
+            Assert.Empty(result.Stdout);
+            return default;
+        }
+
+        try
+        {
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "documents/Text.pak"), Path.Combine(root.FullName, "Text.pak"));
+            var path = Path.Combine(root.FullName, "Terms.sqlite");
+            Create(path, """
+                CREATE TABLE terms(id INTEGER PRIMARY KEY, language TEXT, label TEXT, bytes BLOB);
+                INSERT INTO terms VALUES (5, 'en', 'hello', x'004455434b'), (7, 'zh', '你好', zeroblob(80));
+                CREATE TABLE tags(name TEXT);
+                INSERT INTO tags VALUES ('Hello');
+                """);
+            var original = File.ReadAllBytes(path);
+            Create(Path.Combine(root.FullName, "Many.db3"), string.Join(" ", Enumerable.Range(0, 21)
+                .Select(i => $"CREATE TABLE t{i:D2}(k INTEGER PRIMARY KEY);")));
+            File.WriteAllBytes(Path.Combine(root.FullName, "Bad.db"), new byte[512]);
+            var files = (await Check(0, null, "search", "--kind", "file", "--limit", "100")).GetProperty("items").EnumerateArray()
+                .ToDictionary(item => Path.GetFileName(item.GetProperty("path").GetString()!), item => item.GetProperty("id").GetString()!);
+            var id = files["Terms.sqlite"];
+            Assert.Contains("--blob-strings", await Success("inspect", "--help"));
+            Assert.True(JsonLine(await Success("schema", "inspect")).GetProperty("result").GetProperty("modes").TryGetProperty("sqlite", out _));
+            var schema = await Check(0, null, "inspect", id);
+            Assert.Equal(2, schema.GetProperty("database").GetProperty("tables").GetInt32());
+            Assert.Equal("tags", schema.GetProperty("items")[0].GetProperty("table").GetString());
+            var detail = schema.GetProperty("items")[1].GetProperty("columns")[0];
+            Assert.Equal(1, detail.GetProperty("primaryKey").GetInt32());
+            string[] preview = ["inspect", id, "--table", "terms", "--columns", "id,label", "--limit", "1"];
+            var first = await Check(0, null, preview);
+            var cursor = first.GetProperty("next").GetString()!;
+            var next = await Check(0, null, [.. preview, "--cursor", cursor]);
+            Assert.Equal("你好", next.GetProperty("items")[0].GetProperty("values").GetProperty("label").GetString());
+            Assert.Equal(JsonValueKind.Null, next.GetProperty("next").ValueKind);
+            var filtered = await Check(0, null, "inspect", id, "--table", "terms", "--where", "language=en", "--blob-strings");
+            var sample = filtered.GetProperty("items")[0].GetProperty("values").GetProperty("bytes");
+            Assert.Equal("DUCK", sample.GetProperty("heuristicStrings")[0].GetProperty("text").GetString());
+            Assert.Equal(1, sample.GetProperty("heuristicStrings")[0].GetProperty("offset").GetInt32());
+            var hits = await Check(0, null, "inspect", id, "--find", "hello");
+            Assert.Equal(2, hits.GetProperty("items").GetArrayLength());
+            var narrowed = await Check(0, null, "inspect", id, "--find", "hello", "--table", "terms", "--columns", "label");
+            Assert.Equal("label", narrowed.GetProperty("items")[0].GetProperty("matches")[0].GetString());
+            await Check(2, "invalid_cursor", "inspect", id, "--table", "terms", "--limit", "1", "--cursor", cursor);
+            await Check(2, "invalid_argument", "inspect", id, "--at", "/0");
+            await Check(2, "invalid_argument", "inspect", files["Readme.md"], "--table", "terms");
+            await Check(2, "invalid_field", "inspect", id, "--table", "terms", "--columns", "secret");
+            await Check(3, "not_found", "inspect", id, "--table", "other");
+            await Check(5, "decode_failed", "inspect", files["Bad.db"]);
+            var list = Path.Combine(directory.FullName, "ids.txt");
+            File.WriteAllLines(list, [id, files["Readme.md"], files["Bad.db"]]);
+            var mixed = (await Check(6, "partial", "inspect", "--ids-file", list)).GetProperty("items");
+            Assert.Equal("tags", mixed[0].GetProperty("result").GetProperty("items")[0].GetProperty("table").GetString());
+            Assert.Equal(2, mixed[0].GetProperty("result").GetProperty("database").GetProperty("tables").GetInt32());
+            Assert.True(mixed[1].GetProperty("result").TryGetProperty("selected", out _));
+            Assert.Equal("decode_failed", mixed[2].GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(original, File.ReadAllBytes(path));
+            File.WriteAllLines(list, [files["Many.db3"], files["Readme.md"]]);
+            var roots = (await Check(0, null, "inspect", "--ids-file", list)).GetProperty("items");
+            var inner = roots[0].GetProperty("result");
+            Assert.Equal(20, inner.GetProperty("items").GetArrayLength());
+            var remaining = await Check(0, null, "inspect", files["Many.db3"], "--cursor", inner.GetProperty("next").GetString()!);
+            Assert.Equal("t20", remaining.GetProperty("items")[0].GetProperty("table").GetString());
+            Assert.Equal(4, root.GetFiles().Length);
+        }
+        finally
+        {
+            if (!independent && OperatingSystem.IsWindows()) await Run(["daemon", "stop"], config: config);
+            directory.Delete(true);
+        }
+    }
+
     private sealed class Mounted(string path, byte[] data, long? size = null) : GameFile(path, size ?? data.Length)
     {
         public override bool IsEncrypted => false;

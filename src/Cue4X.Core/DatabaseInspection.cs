@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json.Serialization;
 using CUE4Parse.FileProvider.Objects;
 using SQLitePCL;
 using static SQLitePCL.raw;
@@ -10,18 +11,24 @@ namespace Cue4X.Core;
 public sealed record DatabaseOptions(string? Table = null, string[]? Columns = null, string? Where = null,
     string? Find = null, bool BlobStrings = false);
 
-public sealed record DatabaseColumn(string Name, string Type, int PrimaryKey);
-public sealed record DatabaseTable(string Name, DatabaseColumn[] Columns, bool WithoutRowid);
+public sealed record DatabaseColumn([property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("type")] string Type, [property: JsonPropertyName("primaryKey")] int PrimaryKey);
 public sealed record DatabaseCoverage(int Tables, int Scanned, int? Next, string? StoppedAt = null,
     string? Reason = null, bool Truncated = false);
 public sealed record DatabasePage(Dictionary<string, object?>[] Items, DatabaseCoverage Coverage);
 
 public static class DatabaseInspection
 {
+    private sealed record DatabaseTable(string Name, DatabaseColumn[] Columns, bool WithoutRowid);
+
     private const int MaxBytes = 64 * 1024 * 1024;
     private const int MaxRows = 500_000;
     private static readonly UTF8Encoding Utf8 = new(false, true);
-    private static readonly Lazy<bool> Runtime = new(() => { Batteries_V2.Init(); return true; });
+    private static readonly Lazy<bool> Runtime = new(() =>
+    {
+        Batteries_V2.Init();
+        return true;
+    });
 
     public static bool Supports(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".db" or ".db3" or ".sqlite" or ".sqlite3";
@@ -30,7 +37,8 @@ public static class DatabaseInspection
         CancellationToken cancellation = default)
     {
         if (!Supports(file.Path) || file.IsUePackage) throw new SelectionError("unsupported");
-        if (file.Size is < 100 or > MaxBytes) throw new SelectionError("unsupported");
+        if (file.Size > MaxBytes) throw new SelectionError("unsupported");
+        if (file.Size < 100) throw new SelectionError("decode_failed");
         if (limit is < 1 or > 100 || position < 0 || options.Table is "" || options.Find is "" or { Length: > 256 } ||
             options.Columns is { Length: 0 or > 16 } || options.Columns?.Any(string.IsNullOrEmpty) == true ||
             options.Where is { } filter && (filter.Length > 1024 || filter.IndexOf('=') <= 0 || options.Find != null) ||
@@ -47,14 +55,17 @@ public static class DatabaseInspection
         var pinned = GCHandle.Alloc(image, GCHandleType.Pinned);
         try
         {
-            Check(sqlite3_open(":memory:", out var connection));
+            var status = sqlite3_open(":memory:", out var connection);
             using var db = connection;
+            Check(status);
             Check(sqlite3_deserialize(db, "main", pinned.AddrOfPinnedObject(), image.Length, image.Length, SQLITE_DESERIALIZE_READONLY));
             Check(sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, out _));
             Check(sqlite3_db_config(db, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, out _));
             sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 8 * 1024 * 1024);
             sqlite3_limit(db, SQLITE_LIMIT_COLUMN, 128);
             sqlite3_limit(db, SQLITE_LIMIT_ATTACHED, 0);
+            sqlite3_limit(db, SQLITE_LIMIT_EXPR_DEPTH, 64);
+            sqlite3_limit(db, SQLITE_LIMIT_SQL_LENGTH, 128 * 1024);
             Check(sqlite3_exec(db, "PRAGMA temp_store=MEMORY; PRAGMA query_only=ON; PRAGMA cell_size_check=ON;"));
             var budget = 30_000;
             sqlite3_progress_handler(db, 1000, _ => cancellation.IsCancellationRequested || --budget <= 0 ? 1 : 0, null);
@@ -80,6 +91,7 @@ public static class DatabaseInspection
         token.ThrowIfCancellationRequested();
         var code = sqlite3_step(statement);
         if (code == SQLITE_ROW) return true;
+        if (code == SQLITE_INTERRUPT) token.ThrowIfCancellationRequested();
         if (code != SQLITE_DONE) Check(code);
         return false;
     }
@@ -156,9 +168,14 @@ public static class DatabaseInspection
             if (columns.Length == 0) continue;
             if (names != null) columns = names.Where(columns.Contains).ToArray();
             if (condition != null && !table.Columns.Any(c => c.Name == condition[0])) throw new SelectionError("invalid_field");
+            var filterIndex = condition == null ? -1 : Array.IndexOf(columns, condition[0]);
             var projection = columns.Take(16).ToArray();
             var missingColumns = projection.Length < columns.Length;
-            if (condition != null && !columns.Contains(condition[0])) columns = [.. columns, condition[0]];
+            if (condition != null && filterIndex < 0)
+            {
+                filterIndex = columns.Length;
+                columns = [.. columns, condition[0]];
+            }
             // The immutable primary b-tree gives rowid or WITHOUT ROWID primary-key order.
             // Only identifiers from table_xinfo enter the statement. Values are compared as data.
             var sql = $"SELECT {string.Join(",", columns.Select(Quote))} FROM main.{Quote(table.Name)} NOT INDEXED";
@@ -171,18 +188,18 @@ public static class DatabaseInspection
                         items.Count == limit ? "page" : "budget", truncated));
                 scanned++;
                 ordinal++;
-                if (condition != null && !EqualsValue(statement, Array.IndexOf(columns, condition[0]), condition[1], ref bytes))
+                if (condition != null && !EqualsValue(statement, filterIndex, condition[1], ref bytes))
                     continue;
-                var matches = new List<string>();
+                List<string>? matches = null;
                 if (query.Find != null)
                 {
                     for (var i = 0; i < columns.Length; i++)
                     {
                         if (sqlite3_column_type(statement, i) != SQLITE_TEXT) continue;
                         var text = Text(statement, i, ref bytes);
-                        if (text.Contains(query.Find, StringComparison.OrdinalIgnoreCase)) matches.Add(columns[i]);
+                        if (text.Contains(query.Find, StringComparison.OrdinalIgnoreCase)) (matches ??= []).Add(columns[i]);
                     }
-                    if (matches.Count == 0) continue;
+                    if (matches == null) continue;
                 }
                 var values = new Dictionary<string, object?>();
                 for (var i = 0; i < projection.Length; i++)
