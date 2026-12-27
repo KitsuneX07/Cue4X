@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace Cue4X.Core;
 
 // One caller at a time. Keep the provider inside the lease.
@@ -5,7 +7,7 @@ public sealed class MountSession : IDisposable
 {
     private GameMount? current;
     private ResourceIndex? index;
-    private (string Token, string? Mapping) identity;
+    private (string Token, string? Mapping, string? Keys) identity;
     public int Opens { get; private set; }
     public int Hits { get; private set; }
 
@@ -14,8 +16,8 @@ public sealed class MountSession : IDisposable
         try
         {
             using var snapshot = GameMount.Scan(profile, cancellation);
-            var next = (snapshot.Token, profile.Mappings);
-            if (current == null || profile.HasKeys || identity != next)
+            var next = (snapshot.Token, profile.Mappings, KeyIdentity(snapshot.Keys));
+            if (current == null || identity != next)
             {
                 Dispose();
                 current = GameMount.Open(snapshot, cancellation);
@@ -25,10 +27,7 @@ public sealed class MountSession : IDisposable
             else
                 Hits++;
 
-            var result = query(current, () => index ??= new ResourceIndex(current));
-            if (current.Info.Partial || profile.HasKeys)
-                Dispose();
-            return result;
+            return query(current, () => index ??= new ResourceIndex(current));
         }
         catch
         {
@@ -37,9 +36,23 @@ public sealed class MountSession : IDisposable
         }
     }
 
+    // Keep this comparison private to the lease, separate from public mount versions.
+    private static string? KeyIdentity(Dictionary<Guid, string>? keys)
+    {
+        if (keys == null) return null;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var (id, key) in keys.OrderBy(pair => pair.Key))
+        {
+            hash.AppendData(id.ToByteArray());
+            hash.AppendData(Convert.FromHexString(key));
+        }
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
     public void Dispose()
     {
         var previous = current;
+        identity = default;
         index = null;
         current = null;
         previous?.Dispose();

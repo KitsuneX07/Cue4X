@@ -5,6 +5,52 @@ namespace Cue4X.Tests;
 
 public sealed class MountTests(CliHost host) : CliTestBase(host)
 {
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void ReuseValidatedMountAndIndex(bool keyed, bool partial)
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var root = folder.CreateSubdirectory("data");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Base.pak"), Path.Combine(root.FullName, "Base.pak"));
+            var file = Path.Combine(folder.FullName, "profile.json");
+            var keys = Path.Combine(folder.FullName, "keys.json");
+            var roots = partial ? """["data","missing"]""" : """["data"]""";
+            var source = keyed ? ",\"keysFile\":\"keys.json\"" : "";
+            File.WriteAllText(file, $$"""{"game":"GAME_UE4_27","roots":{{roots}}{{source}}}""");
+            void WriteKey(char digit) => File.WriteAllText(keys, $$"""{"mainKey":"{{new string(digit, 64)}}"}""");
+            if (keyed) WriteKey('a');
+            using var session = new MountSession();
+            ResourceIndex Read() => session.Use(LocalProfile.Read(file), (mount, index) =>
+            {
+                Assert.Equal(partial, mount.Info.Partial);
+                return index();
+            });
+            var first = Read();
+            if (keyed) WriteKey('A');
+            Assert.Same(first, Read());
+            Assert.Equal((1, 1), (session.Opens, session.Hits));
+            if (keyed)
+            {
+                WriteKey('b');
+                var rotated = Read();
+                Assert.NotSame(first, rotated);
+                Assert.Equal(first.Version, rotated.Version);
+                File.Delete(keys);
+                Assert.Throws<FileNotFoundException>(() => Read());
+                WriteKey('b');
+                Assert.NotSame(rotated, Read());
+                Assert.Equal((3, 1), (session.Opens, session.Hits));
+            }
+            File.WriteAllText(Path.Combine(root.FullName, "Extra.ubulk"), "new");
+            Assert.NotEqual(first.Version, Read().Version);
+        }
+        finally { folder.Delete(true); }
+    }
+
     [Fact]
     public async Task MultiRootPatchAndCoverage()
     {
