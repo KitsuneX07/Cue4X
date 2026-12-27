@@ -19,10 +19,10 @@ internal static class Inspect
         var fields = new Option<string>("--fields") { Description = $"Comma-separated {string.Join(',', PackageFields)} for package rows or {string.Join(',', ItemFields)} for object/file rows. Retains id or at." };
         var offset = new Option<int?>("--offset") { Description = "Selected string start in Unicode scalars (default 0)." };
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
-        var crossBank = new Option<bool>("--cross-bank") { Arity = ArgumentArity.Zero, Description = "BNK/PCK only. Scan mounted banks for v140 direct Play candidates by nonzero bank ID, Sound and media. Even one candidate cannot prove ownership." };
+        var crossBank = new Option<bool>("--cross-bank") { Arity = ArgumentArity.Zero, Description = "BNK/PCK only. Scan mounted banks for v140 and v172 direct Play candidates by nonzero bank ID, Sound and media. Even one candidate cannot prove ownership." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
-        var command = new CliCommand("inspect", "Inspect Wwise v140 event associations or SoundWave audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, plain text such as txt, ini, csv, tsv, yaml, yml, xml, md, log, cfg, json5, verse, usda, uproject, uplugin, py, js, html, css, cs, sql and other pinned FModel text types, lua, luac (optional Lua 5.3 pseudocode via CUE4X_UNLUAC), json, locres, locmeta, AssetRegistry.bin (UE4.27 v6 or UE5.8/UE6.0 cooked v24), BinaryConfig.ini (ten branches), GlobalShaderCache.bin (header only, declared resource count), stinfo, ushaderbytecode, ushadercode, upipelinecache, GameFeatureVersePaths.bin (Verse path lookup), udic (Oodle dictionary header)).",
+        var command = new CliCommand("inspect", "Inspect Wwise v140 and v172 event associations or SoundWave audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, plain text such as txt, ini, csv, tsv, yaml, yml, xml, md, log, cfg, json5, verse, usda, uproject, uplugin, py, js, html, css, cs, sql and other pinned FModel text types, lua, luac (optional Lua 5.3 pseudocode via CUE4X_UNLUAC), json, locres, locmeta, AssetRegistry.bin (UE4.27 v6 or UE5.8/UE6.0 cooked v24), BinaryConfig.ini (ten branches), GlobalShaderCache.bin (header only, declared resource count), stinfo, ushaderbytecode, ushadercode, upipelinecache, GameFeatureVersePaths.bin (Verse path lookup), udic (Oodle dictionary header)).",
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
@@ -43,10 +43,10 @@ internal static class Inspect
                         slice = "--offset or --length requires a selected string and excludes --cursor and explicit --limit" },
                     wwise = new
                     {
-                        when = "BNK/PCK event value.association on rows or selected leaves. --cross-bank expands v140 candidates only.",
+                        when = "BNK/PCK event value.association on rows or selected leaves. --cross-bank expands v140 and v172 candidates only.",
                         required = new[] { "version", "bankId", "eventId", "status", "complete", "links" },
                         linkRequired = new[] { "status" },
-                        candidate = "Cross-bank targetFileId, bankFolder and bankOffset are evidence only. Check complete before interpreting missing links."
+                        candidate = "A singleEventSingleSound (validated Sound, possibly missingMedia) or singleEventSingleMedia basis marks a heuristic candidate alongside the failed link. Cross-bank targetFileId, bankFolder and bankOffset are evidence only. Check complete before interpreting missing links."
                     }
                 },
                 failure = "Exit 6 can have only stderr when a missing target coincides with incomplete coverage.",
