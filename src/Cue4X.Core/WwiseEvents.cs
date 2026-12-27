@@ -14,12 +14,17 @@ internal sealed class WwiseEvents(uint version, uint bankId)
     private bool limited;
     private int eventCount;
     private int soundCount;
+    private Node onlySound;
     private bool Supported => version is 140 or 172;
 
     internal void Record(Node node)
     {
         if (node.Type == 4) eventCount++;
-        if (node.Type == 2) soundCount++;
+        if (node.Type == 2)
+        {
+            soundCount++;
+            onlySound = node;
+        }
         if (!nodes.TryGetValue(node.Id, out var list)) nodes[node.Id] = list = [];
         list.Add(node);
     }
@@ -90,6 +95,21 @@ internal sealed class WwiseEvents(uint version, uint bankId)
                 links.Add(link);
             }
         }
+        // A missing action leaves the Sound unreferenced. Validate it like a direct source.
+        if (eventCount == 1 && soundCount == 1 && links.Count == 1 && links[0].status == "missingAction" &&
+            onlySound.Id != 0 && nodes[onlySound.Id].Count == 1 && nodes[root.Id].Count == 1)
+        {
+            var source = new Link("candidate", soundId: onlySound.Id, candidate: true, basis: "singleEventSingleSound");
+            // A source can have a prefetch row and one stream. Duplicate rows or paths are ambiguous.
+            var files = Sources(onlySound, source, data, streams).Take(3).ToArray();
+            if (files.All(file => file.status is "matched" or "missingMedia") &&
+                files[0].mediaId is > 0 && (media.Count == 0 || media.Count == 1 && files[0].index.HasValue && files[0].scope != "stream"))
+            {
+                foreach (var file in files)
+                    links.Add(file.status == "matched" ? file with { status = "candidate" } : file);
+                return Result("candidate");
+            }
+        }
         // Keep the failed reference intact. DIDX supplies a separate, weaker lead.
         if (eventCount == 1 && soundCount == 0 && media.Count == 1 && links.Count == 1 &&
             links[0].status is "missingAction" or "missingSound")
@@ -147,8 +167,8 @@ internal sealed class WwiseEvents(uint version, uint bankId)
                 }
                 var bank = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(end - 4));
                 link = link with { targetBankId = bank };
-                if (bank != bankId && lookup == null) yield return link with { status = "crossBank" };
-                else if (bank == 0 && lookup != null) yield return link with { status = "invalidBank" };
+                if (bank == 0) yield return link with { status = "invalidBank" };
+                else if (bank != bankId && lookup == null) yield return link with { status = "crossBank" };
                 else if (bank != bankId)
                 {
                     foreach (var result in lookup!.Find(bank, target, link, actions.Count > 1))

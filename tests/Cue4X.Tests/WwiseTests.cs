@@ -66,6 +66,40 @@ public sealed class WwiseTests
         Assert.Equal("unsupportedVersion", Association(bank).GetProperty("status").GetString());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SingleSoundEvidence(bool modern)
+    {
+        byte[] Build(params byte[][] records) => modern ? Modern([8,0,0,0], records) : Bank([8,0,0,0], records);
+        byte[] Source(byte mode) => modern ? ModernSound(mode) : Sound(10, 42, mode);
+        var embedded = Association(Build(Source(0))).GetProperty("links");
+        Assert.Equal("missingAction", embedded[0].GetProperty("status").GetString());
+        Assert.Equal("candidate", embedded[1].GetProperty("status").GetString());
+        Assert.Equal(1, embedded[1].GetProperty("index").GetInt32());
+        var stream = Build(Source(2));
+        var result = Association(stream[..^30]);
+        Assert.Equal("candidate", result.GetProperty("status").GetString());
+        var lead = result.GetProperty("links")[1];
+        Assert.True(lead.GetProperty("candidate").GetBoolean());
+        Assert.Equal("singleEventSingleSound", lead.GetProperty("basis").GetString());
+        Assert.Equal(10, lead.GetProperty("soundId").GetInt32());
+        Assert.Equal(42, lead.GetProperty("mediaId").GetInt32());
+        Assert.Equal("missingMedia", lead.GetProperty("status").GetString());
+
+        void NoGuess(byte[] bank) => Assert.Single(Association(bank).GetProperty("links").EnumerateArray());
+        NoGuess(stream);
+        NoGuess(Build(Source(0), Source(0)));
+        NoGuess(Build([2,4,0,0,0,10,0,0,0]));
+        var external = Source(0);
+        external[^1] |= 4;
+        NoGuess(Build(external));
+        NoGuess(Build(modern ? ModernPlay(2) : Play(8, 10, 2), Source(0)));
+        var zero = Build(modern ? ModernPlay(0) : Play(8, 10, 0), Source(0));
+        zero[12] = 0;
+        Assert.Equal("invalidBank", Association(zero).GetProperty("links")[0].GetProperty("status").GetString());
+    }
+
     [Fact]
     public void ModernPaths()
     {

@@ -46,7 +46,7 @@ internal static class Inspect
                         when = "BNK/PCK event value.association on rows or selected leaves. --cross-bank expands v140 and v172 candidates only.",
                         required = new[] { "version", "bankId", "eventId", "status", "complete", "links" },
                         linkRequired = new[] { "status" },
-                        candidate = "A singleEventSingleMedia basis marks a heuristic candidate alongside the failed link. Cross-bank targetFileId, bankFolder and bankOffset are evidence only. Check complete before interpreting missing links."
+                        candidate = "A singleEventSingleSound (validated Sound, possibly missingMedia) or singleEventSingleMedia basis marks a heuristic candidate alongside the failed link. Cross-bank targetFileId, bankFolder and bankOffset are evidence only. Check complete before interpreting missing links."
                     }
                 },
                 failure = "Exit 6 can have only stderr when a missing target coincides with incomplete coverage.",
