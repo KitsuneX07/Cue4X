@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
     <PackageReference Include="Svg.Skia" />
     <InternalsVisibleTo Include="Cue4X.Tests" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
