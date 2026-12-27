@@ -444,6 +444,10 @@ Test through the executable with independent stdout, stderr and exit assertions.
 
 ### Search filters
 
+Use `cue4x search --paths-file paths.txt` to check a list of virtual paths. Supply 1–10,000 UTF-8 lines (up to 4 MiB). Include the extension and preserve case and forward slashes. Omit search text, filters, fields, grouping and scans. Each page keeps the input order and duplicates. Repeat with the same list and `--cursor` until `next` is null. Changing a line invalidates the cursor.
+
+Each row includes `input` and `status`. Only `found` provides a usable ID, canonical path and kind. A unique alternative spelling returns `candidate`, its path and reason `case`. Check that spelling explicitly. A miss returns `not_found` within complete profile coverage or `unknown` on partial mounts. An invalid path returns `invalid_argument` on that row. A tied source returns `ambiguous_source` with the path and source names. Inspect all rows even on exit 4 for conflicts or 6 for incomplete mounting. A completed check can include misses or malformed paths.
+
 ### Search distributions and object scans
 
 Use `--group directory` (immediate containing path, empty for root) or `--group size` (keys `<1KiB`, `1KiB..<1MiB`, `>=1MiB`) with package or file paths. Both read the index. Count each effective entry once and sum its indexed logical file size in bytes, excluding separate payloads, archive compression and decoded memory. Groups have fixed fields `group,count,bytes` and reject --fields. Stop at the first new key beyond 10,000 groups and report partial coverage.
