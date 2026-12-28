@@ -84,6 +84,9 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
             var sample = filtered.GetProperty("items")[0].GetProperty("values").GetProperty("bytes");
             Assert.Equal("DUCK", sample.GetProperty("heuristicStrings")[0].GetProperty("text").GetString());
             Assert.Equal(1, sample.GetProperty("heuristicStrings")[0].GetProperty("offset").GetInt32());
+            var binary = await Check(0, null, "inspect", id, "--find-blob", "DUCK");
+            Assert.Equal(1, binary.GetProperty("items")[0].GetProperty("blobMatches")[0].GetProperty("offset").GetInt32());
+            await Check(2, "invalid_argument", "inspect", id, "--find-blob", "x", "--find", "hello");
             var hits = await Check(0, null, "inspect", id, "--find", "hello");
             Assert.Equal(2, hits.GetProperty("items").GetArrayLength());
             var narrowed = await Check(0, null, "inspect", id, "--find", "hello", "--table", "terms", "--columns", "label");
@@ -271,13 +274,26 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
             CREATE TABLE docs(id INTEGER PRIMARY KEY, body);
             WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500001)
             INSERT INTO docs SELECT i, CASE WHEN i=500001 THEN 'target' ELSE 'x' END FROM n;
+            INSERT INTO docs(body) VALUES (CAST(zeroblob(1100) || '目标目标目标目标目标目标目标目标目标目标' AS BLOB)),
+                (CAST('目标目标' AS BLOB));
             """);
         var file = new Mounted("large.db3", image);
+        var binary = new DatabaseOptions(Columns: ["body"], FindBlob: "目标目标");
+        var empty = DatabaseInspection.Read(file, binary, 0, 1);
+        Assert.Empty(empty.Items);
+        Assert.Equal("budget", empty.Coverage.Reason);
+        var resumed = DatabaseInspection.Read(file, binary, empty.Coverage.Next!.Value, 1);
+        var matches = JsonSerializer.SerializeToElement(Assert.Single(resumed.Items)["blobMatches"]);
+        Assert.Equal(8, matches.GetArrayLength());
+        Assert.Equal(1106, matches[1].GetProperty("offset").GetInt32());
+        Assert.True(resumed.Coverage.Truncated);
+        var last = DatabaseInspection.Read(file, binary, resumed.Coverage.Next!.Value, 1);
+        Assert.Equal(500002, Assert.Single(last.Items)["row"]);
         var partial = DatabaseInspection.Read(file, new(Find: "target"), 0, 1);
         Assert.Empty(partial.Items);
         Assert.Equal("budget", partial.Coverage.Reason);
         Assert.Equal("docs", partial.Coverage.StoppedAt);
-        var next = DatabaseInspection.Read(file, new(Find: "target"), partial.Coverage.Next!.Value, 1);
+        var next = DatabaseInspection.Read(file, new(Find: "target"), partial.Coverage.Next!.Value, 2);
         Assert.Equal(500000, Assert.Single(next.Items)["row"]);
         Assert.Null(next.Coverage.Next);
     }
