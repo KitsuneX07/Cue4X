@@ -6,6 +6,43 @@ namespace Cue4X.Tests;
 public sealed class MountTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
+    public async Task IgnoreOnlyConfirmedForeignArchives()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var root = directory.CreateSubdirectory("data");
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Base.pak"), Path.Combine(root.FullName, "Base.pak"));
+            var path = Path.Combine(root.FullName, "other.pak");
+            using (var zip = new System.IO.Compression.ZipArchive(File.Create(path), System.IO.Compression.ZipArchiveMode.Create))
+                zip.CreateEntry("readme.txt").Open().Dispose();
+            var complete = await Run(["info", "--explain"], profile: profile);
+            Assert.Equal(0, complete.Exit);
+            Assert.Empty(complete.Stderr);
+            var data = JsonLine(complete.Stdout);
+            Assert.Equal(1, data.GetProperty("ignored").GetInt32());
+            Assert.Equal(1, data.GetProperty("mounted").GetInt32());
+            Assert.Equal(0, data.GetProperty("unavailable").GetInt32());
+            Assert.False(data.GetProperty("partial").GetBoolean());
+            File.WriteAllBytes(Path.Combine(root.FullName, "truncated.pak"), File.ReadAllBytes(path)[..^1]);
+            File.WriteAllBytes(Path.Combine(root.FullName, "unknown.pak"), new byte[512]);
+            foreach (var command in new[] { "info", "search" })
+            {
+                var partial = await Run([command], profile: profile);
+                Assert.Equal(partial, await Run([command, "--no-daemon"], profile: profile));
+                Assert.Equal(6, partial.Exit);
+                Assert.Equal("partial", JsonLine(partial.Stderr).GetProperty("code").GetString());
+                var coverage = JsonLine(partial.Stdout).GetProperty("coverage");
+                Assert.Equal(1, coverage.GetProperty("ignored").GetInt32());
+                Assert.Equal(2, coverage.GetProperty("skipped").GetInt32());
+            }
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
     public async Task ExplainPagesUnavailableSourcesEvenWithoutAUsableMount()
     {
         await Failure(2, "invalid_argument", "info", "--limit", "1");

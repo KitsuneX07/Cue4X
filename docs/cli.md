@@ -139,6 +139,12 @@ For info and search, `coverage.sourceScope` is `profile-root`. Only recognized s
 
 Coverage counts sources. Each mounted archive and each indexed loose file contributes one to `scanned`. Each unavailable archive contributes one to `skipped`. A companion .ucas file belongs to its .utoc source. A loaded mapping sets `mappings` to true. Check individual properties separately. If no archive mounts and no loose package is available, expect `mount_failed`. Use `profile check` to diagnose missing local inputs.
 
+Info and search count confirmed foreign archives in `coverage.ignored`. They contribute
+to neither `scanned` nor `skipped`. An unregistered file with a ZIP local header,
+an end record and a readable central directory can be ignored. This bounded check
+covers standard ZIPs without comments (up to 4,096 entries and a 1 MiB directory).
+It does not extract files or verify payloads. Inconclusive checks still affect coverage.
+
 Run `cue4x info --explain` to count unavailable sources by reason and read `items` in pages.
 Match each `rootN` to the one-based position in the profile. Paths are relative to that directory,
 with `.` for a directory scan failure. A missing companion means the reader requested a file

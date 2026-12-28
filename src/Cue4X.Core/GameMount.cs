@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CUE4Parse.Encryption.Aes;
@@ -18,6 +20,7 @@ public sealed record SourcePage(bool Usable, Dictionary<string, int> Reasons, So
 public sealed record MountInfo(string Version, int Mounted, int Unavailable, int LooseFiles, bool Mappings)
 {
     public SourcePage? Explanation { get; init; }
+    public int Ignored { get; init; }
     public string[] UnavailableRoots { get; init; } = [];
     public bool GlobalConflict => GlobalSources.Length > 1;
     public string[] GlobalSources { get; init; } = [];
@@ -186,7 +189,7 @@ public sealed class GameMount : IDisposable
             .ToDictionary(group => group.Key, group => group.Count(), Provider.PathComparer);
         foreach (var missing in snapshot.Missing)
             issues.Add(new(missing, ".", "scan", "access_failed"));
-        var registered = new List<(string Path, SourceIssue Source)>();
+        var registered = new List<(FArchive Stream, SourceIssue Source)>();
         foreach (var (file, ext, archive, root, prefix, number) in snapshot.Sources)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -219,7 +222,7 @@ public sealed class GameMount : IDisposable
                             throw;
                         }
                     });
-                    registered.Add((stream.Name, source));
+                    registered.Add((stream, source));
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
                 {
@@ -272,12 +275,14 @@ public sealed class GameMount : IDisposable
                 mounted.Add(globals[0].Path);
         }
         var unloaded = Provider.UnloadedVfs.ToDictionary(reader => reader.Path, StringComparer.Ordinal);
-        foreach (var (path, source) in registered)
+        var ignored = 0;
+        foreach (var (stream, source) in registered)
         {
-            if (mounted.Contains(path)) continue;
-            if (!unloaded.TryGetValue(path, out var reader))
+            if (mounted.Contains(stream.Name)) continue;
+            if (!unloaded.TryGetValue(stream.Name, out var reader))
             {
-                issues.Add(source);
+                if (source.Reason == "unknown" && IsZip(stream)) ignored++;
+                else issues.Add(source);
                 continue;
             }
             var missingKey = reader.IsEncrypted && Provider.CustomEncryption == null &&
@@ -288,9 +293,36 @@ public sealed class GameMount : IDisposable
         return new MountInfo(Convert.ToHexString(hash.GetHashAndReset()), mounted.Count, issues.Count,
             loose.Count, Provider.MappingsContainer?.MappingsForGame != null)
         {
-            UnavailableRoots = snapshot.Missing,
+            Ignored = ignored, UnavailableRoots = snapshot.Missing,
             GlobalSources = globalConflict ? candidates.Select(source => $"root{source.Number + 1}/{source.File.Name}").ToArray() : []
         };
+    }
+
+    // Probe only unregistered sources. Bound directory parsing and never inflate entries.
+    private static bool IsZip(FArchive stream)
+    {
+        try
+        {
+            if (stream.Length < 22) return false;
+            Span<byte> footer = stackalloc byte[22];
+            stream.Position = 0;
+            stream.ReadExactly(footer[..4]);
+            if (!footer[..4].SequenceEqual("PK\x03\x04"u8)) return false;
+            stream.Position = stream.Length - footer.Length;
+            stream.ReadExactly(footer);
+            if (!footer[..4].SequenceEqual("PK\x05\x06"u8)) return false;
+            var count = BinaryPrimitives.ReadUInt16LittleEndian(footer[10..]);
+            var size = BinaryPrimitives.ReadUInt32LittleEndian(footer[12..]);
+            var offset = BinaryPrimitives.ReadUInt32LittleEndian(footer[16..]);
+            if (count is 0 or > 4096 || size > 1024 * 1024 || (long)offset + size != stream.Length - footer.Length)
+                return false;
+            using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+            return zip.Entries.Count == count;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     private void ResolveSources(Snapshot snapshot, List<GameFile> loose)
