@@ -12,6 +12,45 @@ namespace Cue4X.Tests;
 
 public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
 {
+    [Fact]
+    public async Task PartialMountDistinguishesMissingTableFromInvisibleFile()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","roots":["data","missing"]}""");
+            var root = directory.CreateSubdirectory("data");
+            File.WriteAllBytes(Path.Combine(root.FullName, "stub.uasset"), [0]);
+            Create(Path.Combine(root.FullName, "Text.db"), "CREATE TABLE terms(id); INSERT INTO terms VALUES(7);");
+            var search = await Run(["search", "--kind", "file", "--ext", "db"], profile: profile);
+            var id = JsonLine(search.Stdout).GetProperty("items")[0].GetProperty("id").GetString()!;
+            foreach (var table in new[] { "terms", "Terms", "other", "invisible" })
+            {
+                var target = table == "invisible" ? id.Replace("Text.db", "Other.db") : id;
+                string[] args = ["inspect", target, "--table", table];
+                var result = await Run(args, profile: profile);
+                Assert.Equal(result, await Run([.. args, "--no-daemon"], profile: profile));
+                Assert.Equal(6, result.Exit);
+                var diagnostic = JsonLine(result.Stderr);
+                Assert.Equal("partial", diagnostic.GetProperty("code").GetString());
+                if (table == "terms")
+                    Assert.Equal(7, JsonLine(result.Stdout).GetProperty("items")[0].GetProperty("values").GetProperty("id").GetInt32());
+                else Assert.Empty(result.Stdout);
+                if (table is "terms" or "invisible")
+                    Assert.False(diagnostic.TryGetProperty("cause", out _));
+                else
+                {
+                    var cause = diagnostic.GetProperty("cause");
+                    Assert.Equal("not_found", cause.GetProperty("code").GetString());
+                    Assert.Equal("--table", cause.GetProperty("field").GetString());
+                    Assert.Equal(1, diagnostic.GetProperty("coverage").GetProperty("skipped").GetInt32());
+                }
+            }
+        }
+        finally { directory.Delete(true); }
+    }
+
     [Theory]
     [InlineData("--where")]
     [InlineData("--where", "id=1", "--where")]
@@ -40,7 +79,17 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
             var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
             Assert.True(result.Exit == exit, result.Stderr);
             if (code == null) Assert.Empty(result.Stderr);
-            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            else
+            {
+                var diagnostic = JsonLine(result.Stderr);
+                Assert.Equal(code, diagnostic.GetProperty("code").GetString());
+                if (code == "database_too_large")
+                {
+                    Assert.Equal(67108865, diagnostic.GetProperty("actualBytes").GetInt64());
+                    Assert.Equal(67108864, diagnostic.GetProperty("maxBytes").GetInt64());
+                    Assert.Contains("--format raw", diagnostic.GetProperty("hint").GetString());
+                }
+            }
             if (exit is 0 or 6) return JsonLine(result.Stdout);
             Assert.Empty(result.Stdout);
             return default;
@@ -100,7 +149,7 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
             await Check(3, "not_found", "inspect", id, "--table", "other");
             await Check(5, "decode_failed", "inspect", files["Bad.db"]);
             var list = Path.Combine(directory.FullName, "ids.txt");
-            await Check(5, "database_too_large", "inspect", files["Large.db"]);
+            await Check(5, "database_too_large", "inspect", files["Large.db"], "--table", "missing");
             File.WriteAllLines(list, [id, files["Large.db"]]);
             var oversized = (await Check(6, "partial", "inspect", "--ids-file", list)).GetProperty("items")[1].GetProperty("error");
             Assert.Equal("database_too_large", oversized.GetProperty("code").GetString());

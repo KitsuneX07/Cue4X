@@ -1,5 +1,7 @@
 # SQLite equality filters
 
+On exit 6 check stderr for `cause.field`. For `--table` use `cue4x inspect "$db"` and copy the exact case from the returned schema. If the file is unavailable, table existence stays unknown.
+
 To retrieve several IDs in one scan, repeat the same column. Results follow table order.
 
 ```sh

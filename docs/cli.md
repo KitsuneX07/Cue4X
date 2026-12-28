@@ -153,6 +153,13 @@ Use `--limit` and repeat with `--cursor` from `next` until null. Counts cover al
 Exit 6 means partial coverage. On exit 5, check stdout for diagnostics even when no mount
 was usable. Failures before source discovery can leave stdout empty. Run mapping probes separately.
 
+When configured, `profile check` and a successful endpoint refresh report `keys.main`
+(presence) and `keys.dynamic` (valid non-main entries). With no source, `keys` is null.
+`keysFile` keeps its offline availability meaning. In `info --explain`, `keys.required`
+counts registered sources needing an external key for their index. `matched` counts
+those with a corresponding configuration and `missing` counts the rest. A match
+does not establish that the archive opened successfully.
+
 ### Mapping evidence
 
 Use `cue4x profile check ./demo.json` for offline availability and parsing. In `cue4x info`, `mappings:true` confirms that the mount loaded a table. To investigate actual use, run `cue4x info --profile ./demo.json --probe-mappings`. Only this option adds `mappingProbe`. It uses local inputs and up to two additional isolated mounts shared across the sample. A broken configured mapping still fails the mount. A skipped archive still gives partial output and exit 6.
@@ -221,6 +228,11 @@ For example, `search Shield --fields type` exits 2 with empty stdout and this di
 
 For preview, export and export receipts from jobs result, use the diagnostic code to decide how to recover. Failed items include a message and hint alongside code and the original item identity. A known stage may appear as `stage` (`mount`, `selection` or `decode`). A mount diagnostic may include `unavailable`, the integer archive count reported by that mount. Check coverage with info. For partial results, read failed items even when the summary covers more than the current page. Only `vgmstream_missing` and `radadec_missing` indicate the corresponding missing decoder. Obtain explicit user approval before installing tools.
 - When only part of the mount is available, return useful discovery results with `partial:true`, `coverage` counts (`scanned`, `skipped`) and exit 6, even for an empty page. With no usable mount, fail with exit 5. Never turn incomplete coverage into a definitive absence.
+
+For a table missing from an opened SQLite database, check the exact spelling with
+`inspect ID`. Complete mounts return `not_found` with `field:"--table"`. Partial mounts
+keep exit 6 and `partial` with `coverage` and a `cause` carrying that code and field on stderr.
+An invisible file cannot establish whether a table exists.
 
 ### Preview
 
