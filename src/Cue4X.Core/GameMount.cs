@@ -15,7 +15,11 @@ using CUE4Parse.UE4.Readers;
 namespace Cue4X.Core;
 
 public sealed record SourceIssue(string Root, string Path, string Stage, string Reason);
-public sealed record SourcePage(bool Usable, Dictionary<string, int> Reasons, SourceIssue[] Items);
+public sealed record KeyCoverage(int Required, int Matched)
+{
+    public int Missing => Required - Matched;
+}
+public sealed record SourcePage(bool Usable, Dictionary<string, int> Reasons, SourceIssue[] Items, KeyCoverage Keys);
 
 public sealed record MountInfo(string Version, int Mounted, int Unavailable, int LooseFiles, bool Mappings)
 {
@@ -40,11 +44,12 @@ public sealed class GameMount : IDisposable
     public MountInfo Info { get; private set; } = null!;
     internal bool Usable { get; private set; }
     private readonly List<SourceIssue> issues = [];
+    private KeyCoverage keyCoverage = new(0, 0);
 
     internal MountInfo Explain(int start, int count) => Info with
     {
         Explanation = new(Usable, issues.CountBy(issue => issue.Reason).ToDictionary(),
-            issues.Skip(start).Take(count).ToArray())
+            issues.Skip(start).Take(count).ToArray(), keyCoverage)
     };
 
     internal List<SourceConflict> Conflicts { get; } = [];
@@ -275,6 +280,11 @@ public sealed class GameMount : IDisposable
                 mounted.Add(globals[0].Path);
         }
         var unloaded = Provider.UnloadedVfs.ToDictionary(reader => reader.Path, StringComparer.Ordinal);
+        var required = Provider.MountedVfs.Concat(Provider.UnloadedVfs)
+            .Where(reader => reader.IsEncrypted && reader.CustomEncryption == null).ToArray();
+        bool Matched(IAesVfsReader reader) =>
+            snapshot.Keys?.ContainsKey(Guid.Parse(reader.EncryptionKeyGuid.ToString())) == true;
+        keyCoverage = new(required.Length, required.Count(Matched));
         var ignored = 0;
         foreach (var (stream, source) in registered)
         {
@@ -285,8 +295,7 @@ public sealed class GameMount : IDisposable
                 else issues.Add(source);
                 continue;
             }
-            var missingKey = reader.IsEncrypted && Provider.CustomEncryption == null &&
-                snapshot.Keys?.ContainsKey(Guid.Parse(reader.EncryptionKeyGuid.ToString())) != true;
+            var missingKey = reader.IsEncrypted && reader.CustomEncryption == null && !Matched(reader);
             issues.Add(source with { Stage = "mount", Reason = missingKey ? "missing_key" :
                 !reader.HasDirectoryIndex ? "unsupported" : "unknown" });
         }

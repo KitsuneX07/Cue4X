@@ -33,6 +33,8 @@ For preview, export and jobs result, check each failed item's code and hint, inc
 
 Report `coverage.ignored` (confirmed other formats) separately from skipped sources. For unavailable sources run `cue4x info --explain` with the same profile. Match each root number to the ordered directories. Check `reasons` and follow `next` with `--cursor` even on exit 5 or 6. Keep unknown causes unresolved.
 
+Compare configured key counts from `profile check` with source counts from `info --explain`. A match alone does not establish that a source mounted. Never report key values.
+
 ## Narrow the selection
 
 Read `cue4x schema search` for required fields by mode. Search defaults to packages. Browse with `cue4x search --children --kind all`, then reuse a directory path with --under and choose the resource kind. For a group repeat without --group to get IDs. Combine alternatives that share a scope, for example `cue4x search '(Guide[.]ini|Options[.]json)$' --match regex --kind file --under Fixture/Content`. Literal, glob and regex discovery ignore case. Literal matches substrings, glob matches the entire path (`*` and `?` can cross /), and regex searches anywhere unless anchored. Keep exact spelling for path verification.
