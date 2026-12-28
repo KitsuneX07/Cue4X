@@ -23,8 +23,8 @@ internal static class Output
         return (int)Exit.Success;
     }
 
-    public static int Invalid(string message) =>
-        Error(Exit.InvalidRequest, "invalid_argument", message, "Run cue4x --help to see available commands.");
+    public static int Invalid(string message, string? hint = null, string? field = null) =>
+        Error(Exit.InvalidRequest, "invalid_argument", message, hint ?? "Run cue4x --help to see available commands.", field);
 
     public static int Error(Exit exit, string code, string message, string hint, string? field = null)
     {

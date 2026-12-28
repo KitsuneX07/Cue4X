@@ -138,7 +138,9 @@ internal static partial class Inspect
                         return FindBatch(file, selection, options, size, token, p.GetValue(independent), cancellation);
                     return ReadBatch(file, selection, scan, size, token, p.GetValue(independent), cancellation);
                 }
-                if (p.GetValue(target) is not { } input) return Output.Invalid("Supply an ID or --ids-file.");
+                if (p.GetValue(target) is not { } input)
+                    return Output.Invalid("Supply an ID or --ids-file.",
+                        "Example: cue4x inspect <id> or cue4x inspect --ids-file <file>.", "id");
                 var id = ResourceId.Parse(input);
                 if (scan && (id.IsPackage || System.IO.Path.GetExtension(id.Path).ToLowerInvariant() is not (".bnk" or ".pck")))
                     throw new SelectionError("invalid_argument");

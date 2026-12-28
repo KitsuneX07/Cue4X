@@ -1,3 +1,4 @@
+using System.Text.Json;
 using CUE4Parse.Compression;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.FileProvider.Vfs;
@@ -45,6 +46,99 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
             throw new Daemon.Unavailable();
         }
         Assert.Throws<Daemon.Unavailable>(() => Jobs.ReadResult(Read, TimeSpan.FromMilliseconds(50), default));
+    }
+
+    [Fact]
+    public void JobFailureHintsVerifyReceiptsAndKeepPendingOnSameJob()
+    {
+        var stdout = Console.Out;
+        var stderr = Console.Error;
+        using var output = new StringWriter();
+        using var errors = new StringWriter();
+        try
+        {
+            Console.SetOut(output);
+            Console.SetError(errors);
+            JsonElement Capture(int exit, JobQueue.Response response, bool waiting = false)
+            {
+                output.GetStringBuilder().Clear();
+                errors.GetStringBuilder().Clear();
+                Assert.Equal(exit, Jobs.Call(() => response, waiting: waiting));
+                if (response.Data?.Receipts == null) Assert.Empty(output.ToString());
+                var diagnostic = JsonLine(errors.ToString());
+                Assert.Equal(response.Error, diagnostic.GetProperty("code").GetString());
+                return diagnostic;
+            }
+
+            var pending = Capture((int)Exit.Conflict, new JobQueue.Response(
+                Error: "job_pending", Job: new JobQueue.Status("job-abc", "running", 0, 0, null)));
+            var pendingHint = pending.GetProperty("hint").GetString()!;
+            Assert.Contains("job-abc", pendingHint);
+            Assert.Contains("jobs status", pendingHint);
+            Assert.Contains("--wait", pendingHint);
+            Assert.DoesNotContain("Resubmit", pendingHint);
+
+            var timeout = Capture((int)Exit.Conflict, new JobQueue.Response(
+                Error: "job_pending", Job: new JobQueue.Status("job-abc", "running", 0, 0, null)), waiting: true);
+            Assert.Equal("Timed out waiting for the job.", timeout.GetProperty("message").GetString());
+            Assert.Equal("job-abc", timeout.GetProperty("job").GetProperty("id").GetString());
+            Assert.Contains("--wait", timeout.GetProperty("hint").GetString());
+            Assert.DoesNotContain("Resubmit", timeout.GetProperty("hint").GetString());
+
+            foreach (var canceled in new[]
+            {
+                new JobQueue.Response(Error: "job_canceled", ExportFormat: "raw",
+                    Data: new JobQueue.Result(Receipts: [new("first", true, "published", 42)]), Total: 1, Succeeded: 1),
+                new JobQueue.Response(Error: "job_canceled", ExportFormat: "raw")
+            })
+            {
+                var diagnostic = Capture((int)Exit.Conflict, canceled);
+                var hint = diagnostic.GetProperty("hint").GetString()!;
+                Assert.Contains("existing receipts", hint);
+                Assert.Contains("--manifest", hint);
+                Assert.Contains("written files", hint);
+                Assert.Contains("failed or unexecuted", hint);
+                Assert.DoesNotContain("original command", hint);
+            }
+
+            var lost = Capture((int)Exit.NotFound, new JobQueue.Response(Error: "not_found"));
+            Assert.Equal("Job not found.", lost.GetProperty("message").GetString());
+            var lostHint = lost.GetProperty("hint").GetString()!;
+            Assert.Contains("expire", lostHint);
+            Assert.Contains("jobs list", lostHint);
+            Assert.Contains("existing receipts", lostHint);
+            Assert.Contains("--manifest", lostHint);
+            Assert.Contains("written files", lostHint);
+            Assert.Contains("failed or unexecuted", lostHint);
+            Assert.DoesNotContain("Resubmit", lostHint);
+        }
+        finally
+        {
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+        }
+    }
+
+    [Fact]
+    public async Task MissingJobIdAndLostJobHintsNameRecovery()
+    {
+        var missing = await Run(["jobs", "result"]);
+        Assert.Equal(2, missing.Exit);
+        Assert.Empty(missing.Stdout);
+        var missingDiagnostic = JsonLine(missing.Stderr);
+        Assert.Equal("invalid_argument", missingDiagnostic.GetProperty("code").GetString());
+        Assert.Equal("id", missingDiagnostic.GetProperty("field").GetString());
+        Assert.Contains("cue4x jobs result <id>", missingDiagnostic.GetProperty("hint").GetString());
+        if (!Daemon.Supported) return;
+        var lost = await Run(["jobs", "result", "unknown"]);
+        Assert.Equal(3, lost.Exit);
+        Assert.Empty(lost.Stdout);
+        var lostDiagnostic = JsonLine(lost.Stderr);
+        Assert.Equal("not_found", lostDiagnostic.GetProperty("code").GetString());
+        var hint = lostDiagnostic.GetProperty("hint").GetString()!;
+        Assert.Contains("expire", hint);
+        Assert.Contains("written files", hint);
+        Assert.DoesNotContain("Resubmit", hint);
     }
 
     [Theory]

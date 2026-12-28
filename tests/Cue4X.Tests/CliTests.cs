@@ -62,6 +62,39 @@ public sealed class CliTests(CliHost host) : CliTestBase(host)
     }
 
     [Fact]
+    public async Task MissingIdAndOutputHintsNameParameterAndSyntax()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), "cue4x-missing-" + Guid.NewGuid().ToString("N") + ".txt");
+        async Task Check(string field, string expected, params string[] args)
+        {
+            var result = await Run(args);
+            Assert.Equal(2, result.Exit);
+            Assert.Empty(result.Stdout);
+            var diagnostic = JsonLine(result.Stderr);
+            Assert.Equal("invalid_argument", diagnostic.GetProperty("code").GetString());
+            Assert.Equal(field, diagnostic.GetProperty("field").GetString());
+            Assert.Contains(expected, diagnostic.GetProperty("hint").GetString());
+        }
+
+        await Check("id", "cue4x inspect <id>", "inspect");
+        await Check("id", "cue4x export <id> --format <format> --output <dir>",
+            "export", "--format", "raw", "--output", "out");
+        await Check("--output", "cue4x export <id> --format <format> --output <dir>",
+            "export", "pkg:" + new string('A', 64) + ":Fixture/Content/Shield.uasset", "--format", "raw");
+        await Check("--ids-file", "cue4x inspect --ids-file <file>", "inspect", "--ids-file", missing);
+        await Check("--ids-file", "cue4x export --ids-file <file> --format <format> --output <dir>",
+            "export", "--ids-file", missing, "--format", "raw", "--output", "out");
+        await Check("id", "cue4x export <id> --format <format> --output <dir>",
+            "export", "--summary", "--manifest", "rows.jsonl", "--format", "raw", "--output", "out");
+        var summary = await Run(["export", "--summary", "--format", "raw", "--output", "out"]);
+        Assert.Equal(2, summary.Exit);
+        Assert.Empty(summary.Stdout);
+        var summaryDiagnostic = JsonLine(summary.Stderr);
+        Assert.Equal("invalid_argument", summaryDiagnostic.GetProperty("code").GetString());
+        Assert.Equal("Use --summary with --manifest on a synchronous export.", summaryDiagnostic.GetProperty("message").GetString());
+    }
+
+    [Fact]
     public async Task SchemaDescribesOnlyAvailableCommands()
     {
         var index = JsonLine(await Success("schema"));

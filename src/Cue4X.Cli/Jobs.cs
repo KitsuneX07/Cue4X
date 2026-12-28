@@ -10,7 +10,7 @@ internal static class Jobs
         packagesRead = "integer (packages, text file attempts, inventory resources or export attempts)", succeeded = "integer (pages or written items)", failed = "integer (attempts)", error = "string|null (failure code when failed)"
     };
 
-    internal const string Workflow = "With --async read top-level id from stdout. Poll cue4x jobs status <id>, then cue4x jobs result <id>. Jobs take no --profile. Wait and retry queue_full.";
+    internal const string Workflow = "With --async read top-level id from stdout. Poll cue4x jobs status <id>, then cue4x jobs result <id>. Jobs take no --profile. Keep the same ID while pending; do not resubmit. Wait and retry queue_full.";
     internal static readonly object Submission = new
     {
         when = "--async accepted",
@@ -64,7 +64,7 @@ internal static class Jobs
             })
             {
                 Cost = "Reads daemon memory without --profile. Terminal jobs expire after five minutes, eviction or daemon exit.",
-                Recovery = "Wait on job_pending. For failed jobs correct error before resubmission. Restart invalid_cursor or stale_cursor without --cursor. Reduce the submitted page on result_too_large. For not_found or job_canceled reconcile writes before resubmitting. Check profile settings for mount failures.",
+                Recovery = "Wait on job_pending with the same ID and cursor. For failed jobs correct error before resubmission. Restart invalid_cursor or stale_cursor without --cursor. Reduce the submitted page on result_too_large. For not_found or job_canceled check existing receipts, --manifest and written files, then retry only failed or unexecuted IDs. Check profile settings for mount failures.",
                 Errors = ["invalid_argument", "invalid_cursor", "daemon_unavailable", "not_found", "job_pending", "job_canceled",
                     "stale_id", "mapping_required", "missing_skeleton", "codec_unavailable", "vgmstream_missing",
                     "radadec_missing", "decoder_timeout", "unsupported", "decode_failed", "stale_cursor", "mount_failed", "result_too_large", "partial", "ambiguous_source", "invalid_snapshot", "incompatible_snapshot", "missing_source", "output_exists", "io_error", "internal"]
@@ -135,7 +135,7 @@ internal static class Jobs
             return Output.Diagnostic(Exit.Conflict, new
             {
                 code = response.Error, message = "Timed out waiting for the job.",
-                hint = "Retry jobs result with the same ID and cursor.", job = response.Job
+                hint = PendingHint(response), job = response.Job
             });
         if (response.Job != null && response.Error == null) return Output.Json(response.Job);
         if (response.Data?.Receipts is { } items)
@@ -178,9 +178,18 @@ internal static class Jobs
             "invalid_cursor" or "invalid_argument" => Exit.InvalidRequest,
             _ => Exit.Unavailable
         };
-        return Output.Error(exit, code, "Job unavailable.", code switch
+        var message = code switch
         {
-            "job_pending" => "Poll jobs status and retry after completion.",
+            "job_pending" => "Job is still pending.",
+            "job_canceled" => "Job was canceled.",
+            "not_found" => "Job not found.",
+            _ => "Job unavailable."
+        };
+        return Output.Error(exit, code, message, code switch
+        {
+            "job_pending" => PendingHint(response),
+            "job_canceled" => ConversionError.ReceiptRecovery,
+            "not_found" => "Jobs expire after five minutes, eviction or daemon restart. Check cue4x jobs list, existing receipts, --manifest and written files before retrying only failed or unexecuted IDs.",
             "queue_full" => "Wait for a free slot and retry.",
             "result_too_large" => "Reduce --limit and resubmit.",
             "mount_failed" => "Run profile check and resubmit.",
@@ -190,4 +199,8 @@ internal static class Jobs
             _ => "Resubmit the original command with --async."
         });
     }
+
+    private static string PendingHint(JobQueue.Response response) => response.Job is { } job
+        ? $"Poll cue4x jobs status {job.Id} or cue4x jobs result {job.Id} --wait with the same cursor; do not resubmit."
+        : "Poll cue4x jobs status <id> or cue4x jobs result <id> --wait with the same cursor; do not resubmit.";
 }

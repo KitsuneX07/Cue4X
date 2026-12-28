@@ -371,7 +371,11 @@ internal static class Export
             var file = p.GetValue(manifest);
             if (p.GetValue(summary) && (p.GetValue(report) == null || p.GetValue(background)))
                 return Output.Invalid("Use --summary with --manifest on a synchronous export.");
-            if ((values.Length > 0 ? 1 : 0) + (scope != null ? 1 : 0) + (file != null ? 1 : 0) != 1)
+            var selections = (values.Length > 0 ? 1 : 0) + (scope != null ? 1 : 0) + (file != null ? 1 : 0);
+            if (selections == 0)
+                return Output.Invalid("Supply an ID, --folder or --ids-file.",
+                    "Example: cue4x export <id> --format <format> --output <dir>.", "id");
+            if (selections > 1)
                 return Output.Invalid("Choose exactly one of positional IDs, --folder or --ids-file.");
             if (p.GetValue(background) && p.GetValue(independent))
                 return Output.Invalid("--async conflicts with --no-daemon. Omit one of them.");
@@ -380,7 +384,9 @@ internal static class Export
                 return Output.Invalid("Use --media-index with one positional Wwise BNK/PCK file ID and --format media. Copy a nonnegative media row index from inspect.");
             if (file != null)
             {
-                if (BatchInput.Read(file) is not { } input) return Output.Invalid("Supply 1–10000 UTF-8 IDs within 4 MiB.");
+                if (BatchInput.Read(file) is not { } input)
+                    return Output.Invalid("Invalid --ids-file: supply 1–10000 UTF-8 IDs, one per line, up to 4 MiB.",
+                        "Write 1–10000 UTF-8 IDs to a file, then run cue4x export --ids-file <file> --format <format> --output <dir>.", "--ids-file");
                 values = input;
             }
             try
