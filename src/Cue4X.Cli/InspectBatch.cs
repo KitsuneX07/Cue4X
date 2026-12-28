@@ -10,7 +10,9 @@ internal static partial class Inspect
         bool independent, CancellationToken cancellation)
     {
         var ids = BatchInput.Read(file);
-        if (ids == null) return Output.Invalid("Supply 1–10000 UTF-8 IDs, one per line, up to 4 MiB.");
+        if (ids == null)
+            return Output.Invalid("Invalid --ids-file: supply 1–10000 UTF-8 IDs, one per line, up to 4 MiB.",
+                "Write 1–10000 UTF-8 IDs to a file, then run cue4x inspect --ids-file <file>.", "--ids-file");
         var key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { ids, scan })));
         var version = token?.Split('.')[0] ?? "";
         if (token != null && !ResourceId.ValidVersion(version)) return Paging.InvalidCursor();
@@ -56,6 +58,7 @@ internal static partial class Inspect
             if (!cache.TryGetValue(target, out var row))
             {
                 row = new() { ["id"] = target };
+                long? actualBytes = null;
                 string? code = null;
                 try
                 {
@@ -64,6 +67,7 @@ internal static partial class Inspect
                     var cross = scan && !id.IsPackage && Path.GetExtension(id.Path).ToLowerInvariant() is ".bnk" or ".pck";
                     var query = new Query(id.ToString(), [], 0, 20, fields, null, null, CrossBank: cross);
                     var page = query.Read(mount, () => index, cancellation, batch: batch);
+                    actualBytes = page.ActualBytes;
                     if (page.Error != null)
                         code = page.Error == "not_found" && mount.Info.Partial ? "partial" : page.Error;
                     else
@@ -74,7 +78,9 @@ internal static partial class Inspect
                 if (code != null)
                 {
                     firstError ??= code;
-                    row["error"] = new { code };
+                    row["error"] = actualBytes.HasValue
+                        ? new { code, actualBytes, maxBytes = DatabaseInspection.MaxBytes, hint = RawHint }
+                        : new { code };
                 }
                 cache.Add(target, row);
             }

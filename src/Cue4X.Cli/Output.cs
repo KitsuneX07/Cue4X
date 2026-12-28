@@ -23,12 +23,17 @@ internal static class Output
         return (int)Exit.Success;
     }
 
-    public static int Invalid(string message) =>
-        Error(Exit.InvalidRequest, "invalid_argument", message, "Run cue4x --help to see available commands.");
+    public static int Invalid(string message, string? hint = null, string? field = null) =>
+        Error(Exit.InvalidRequest, "invalid_argument", message, hint ?? "Run cue4x --help to see available commands.", field);
 
     public static int Error(Exit exit, string code, string message, string hint, string? field = null)
     {
         object diagnostic = field is null ? new { code, message, hint } : new { code, message, hint, field };
+        return Diagnostic(exit, diagnostic);
+    }
+
+    public static int Diagnostic(Exit exit, object diagnostic)
+    {
         Console.Error.WriteLine(JsonSerializer.Serialize(diagnostic, JsonOptions));
         return (int)exit;
     }

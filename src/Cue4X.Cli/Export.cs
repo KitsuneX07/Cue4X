@@ -213,7 +213,7 @@ internal static class Export
                     try { AssetExport.WriteManifest(profile, Manifest, Overwrite, lines); }
                     catch (Exception) when (receipts.Count > 0)
                     {
-                        return new(receipts.ToArray(), Error: "io_error", Hint: $"Could not publish {Manifest}. Check permissions and reconcile the returned receipts.");
+                        return new(receipts.ToArray(), Error: "io_error", Unavailable: mount.Info.Partial ? mount.Info.Unavailable : null, Hint: $"Could not publish {Manifest}. Check permissions and reconcile the returned receipts.");
                     }
                 }
                 if (receipts.Count == 0 && token.IsCancellationRequested && progress == null)
@@ -268,7 +268,13 @@ internal static class Export
             "cue4x export 'obj:<version>:Fixture/Content/Shield.uasset#1' --format png --output ./out",
             new Func<object>(() => new
             {
-                required = new[] { "partial", "items" },
+                required = new[] { "partial" },
+                summary = new
+                {
+                    when = "--summary with published --manifest. Otherwise items is required. All failed: one stderr diagnostic for the first error and summary on stdout.",
+                    succeeded = "integer", failed = "integer", errors = "counts by code", bytes = "integer across published members",
+                    manifest = "absolute path", partial = "boolean", unavailable = "optional inaccessible source count"
+                },
                 when = "Synchronous only. For --async follow submission then schema jobs result result.modes.export.",
                 modes = new
                 {
@@ -322,6 +328,8 @@ internal static class Export
         command.Add(mediaIndex);
         command.Add(quality);
         var report = new Option<string>("--manifest") { Description = "Write ordered JSONL receipts outside game data. Existing files require --overwrite." };
+        var summary = new Option<bool>("--summary") { Arity = ArgumentArity.Zero, Description = "With --manifest return counts, errors by code, published bytes, path and coverage. Synchronous only. Manifest publication failure returns receipts." };
+        command.Add(summary);
         command.Add(report);
         command.Add(output);
         command.Add(overwrite);
@@ -361,7 +369,13 @@ internal static class Export
                 return Output.Invalid("Select one World ID with --streaming-level.");
             var scope = p.GetValue(folder);
             var file = p.GetValue(manifest);
-            if ((values.Length > 0 ? 1 : 0) + (scope != null ? 1 : 0) + (file != null ? 1 : 0) != 1)
+            if (p.GetValue(summary) && (p.GetValue(report) == null || p.GetValue(background)))
+                return Output.Invalid("Use --summary with --manifest on a synchronous export.");
+            var selections = (values.Length > 0 ? 1 : 0) + (scope != null ? 1 : 0) + (file != null ? 1 : 0);
+            if (selections == 0)
+                return Output.Invalid("Supply an ID, --folder or --ids-file.",
+                    "Example: cue4x export <id> --format <format> --output <dir>.", "id");
+            if (selections > 1)
                 return Output.Invalid("Choose exactly one of positional IDs, --folder or --ids-file.");
             if (p.GetValue(background) && p.GetValue(independent))
                 return Output.Invalid("--async conflicts with --no-daemon. Omit one of them.");
@@ -370,7 +384,9 @@ internal static class Export
                 return Output.Invalid("Use --media-index with one positional Wwise BNK/PCK file ID and --format media. Copy a nonnegative media row index from inspect.");
             if (file != null)
             {
-                if (BatchInput.Read(file) is not { } input) return Output.Invalid("Supply 1–10000 UTF-8 IDs within 4 MiB.");
+                if (BatchInput.Read(file) is not { } input)
+                    return Output.Invalid("Invalid --ids-file: supply 1–10000 UTF-8 IDs, one per line, up to 4 MiB.",
+                        "Write 1–10000 UTF-8 IDs to a file, then run cue4x export --ids-file <file> --format <format> --output <dir>.", "--ids-file");
                 values = input;
             }
             try
@@ -437,6 +453,19 @@ internal static class Export
                 {
                     Console.WriteLine(JsonSerializer.Serialize(new { partial = true, result.Unavailable, items = items.Select(item => ConversionError.Receipt(item, target!)) }, options));
                     return (ConversionError.Describe(result.Error, target) with { Hint = result.Hint! }).Write(Exit.Partial);
+                }
+                if (p.GetValue(summary))
+                {
+                    var errors = failures.GroupBy(item => item.Code!).ToDictionary(group => group.Key, group => group.Count());
+                    var bytes = items.Sum(item => item.Artifacts?.Sum(member => member.Bytes) ?? item.Bytes ?? 0);
+                    var partial = failures.Length > 0 || result.Unavailable != null;
+                    Console.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        succeeded = items.Length - failures.Length, failed = failures.Length, errors, bytes,
+                        manifest = reportPath, partial, result.Unavailable
+                    }, options));
+                    if (failures.Length == items.Length) return Failure(items[0].Code!, result.Unavailable, items[0].MountChange);
+                    return partial ? Failure("partial", result.Unavailable) : 0;
                 }
                 if (failures.Length == items.Length)
                 {

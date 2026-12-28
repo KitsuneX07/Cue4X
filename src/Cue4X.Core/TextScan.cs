@@ -7,8 +7,9 @@ namespace Cue4X.Core;
 
 public sealed record TextHit(string Source, string Context, string? At, int? Index, int? Offset = null);
 
-public sealed class TextScan(string query, CancellationToken token)
+public sealed class TextScan(string query, CancellationToken token, int skipNodes = 0)
 {
+    private bool replay;
     public int Visited { get; private set; }
     public int Matches { get; private set; }
     public int Unsupported { get; private set; }
@@ -88,6 +89,13 @@ public sealed class TextScan(string query, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (Limit != null) return false;
+        // Re-enter the current tree without counting or emitting its visited prefix.
+        replay = skipNodes > 0;
+        if (replay)
+        {
+            skipNodes--;
+            return true;
+        }
         if (Visited == 100000)
         {
             Limit = "nodes";
@@ -107,12 +115,13 @@ public sealed class TextScan(string query, CancellationToken token)
         }
         else if (node.Value is string value && !node.NumericDisplay)
             Match(value, row == null ? "property" : "dataTable.field", node.At, row, emit);
-        else if (node.Value is UnsupportedValue)
+        else if (!replay && node.Value is UnsupportedValue)
             Unsupported++;
     }
 
     private void Match(string value, string source, string? at, int? index, Action<TextHit> emit)
     {
+        if (replay) return;
         var start = value.IndexOf(query, StringComparison.OrdinalIgnoreCase);
         if (start < 0) return;
         Matches++;

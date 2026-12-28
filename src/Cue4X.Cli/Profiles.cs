@@ -33,6 +33,7 @@ internal static class Profiles
             required = new[] { "url", "path" },
             url = "string (authorized HTTPS)",
             path = "string (selection expression)",
+            keysEndpointPath = new { root = "$", nested = "$.inputs[0]", selects = "exactly one keysFile object" },
             refresh = "Only profile update NAME without --from contacts configured endpoints. Requires at least one endpoint."
         } : null
     };
@@ -41,7 +42,7 @@ internal static class Profiles
     {
         var file = new Argument<string>("name-or-file") { Description = "Saved name or local .json file. Resolve inputs beside it. Require game and either root or a nonempty roots array. mappingsEndpoint and keysEndpoint require a saved name. See schema profile check." };
         var check = new CliCommand("check", "Validate every configured directory and local input offline.", Example,
-            new { game = "string", root = "boolean", mappings = "boolean|null", keysFile = "boolean|null" })
+            new { game = "string", root = "boolean", mappings = "boolean|null", keysFile = "boolean|null", keys = "null or {main: boolean, dynamic: integer}" })
         {
             ProfileInput = Input(false),
             Cost = "Local reads only, no mount or network.",
@@ -75,7 +76,7 @@ internal static class Profiles
             ? "Refresh mappingsEndpoint and keysEndpoint over HTTPS or replace settings offline with --from."
             : "Save a new profile.";
         object result = update
-            ? new { name = "string", game = "string", changed = "string[] (mappings, keysFile on refresh)" }
+            ? new { name = "string", game = "string", changed = "string[] (mappings, keysFile on refresh)", keys = "on refresh: null or {main: boolean, dynamic: integer}" }
             : new { name = "string", game = "string" };
         var command = new CliCommand(verb, description, $"cue4x profile {verb} demo --from ./demo.json", result)
         {
@@ -188,7 +189,7 @@ internal static class Profiles
         try
         {
             var changed = MappingEndpoint.RefreshInputs(profile);
-            return Output.Json(new { name, profile.Game, changed });
+            return Output.Json(new { name, profile.Game, changed, keys = ProfileCheck.CountKeys(profile) });
         }
         catch (Exception)
         {

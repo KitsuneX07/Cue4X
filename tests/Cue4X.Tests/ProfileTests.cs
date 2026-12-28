@@ -47,6 +47,35 @@ public sealed class ProfileTests(CliHost host) : CliTestBase(host)
             var valid = await Success("profile", "check", file);
             Assert.DoesNotContain(secret, valid);
             Assert.True(JsonLine(valid).GetProperty("mappings").GetBoolean());
+            var configured = JsonLine(valid).GetProperty("keys");
+            Assert.True(configured.GetProperty("main").GetBoolean());
+            Assert.Equal(1, configured.GetProperty("dynamic").GetInt32());
+
+            var archive = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Base.pak"));
+            var magic = archive.AsSpan().LastIndexOf(new byte[] { 0xe1, 0x12, 0x6f, 0x5a });
+            Assert.True(magic > 0);
+            // Version 4 adds an encrypted-index flag immediately before the magic.
+            archive[magic + 4] = 4;
+            archive = [.. archive[..magic], 1, .. archive[magic..]];
+            File.WriteAllBytes(Path.Combine(folder, "protected.pak"), archive);
+            File.WriteAllBytes(Path.Combine(folder, "stub.uasset"), [0]);
+            foreach (var supplied in new[] { true, false })
+            {
+                if (!supplied) File.WriteAllText(file, """{"root":".","game":"GAME_UE4_26"}""");
+                var explain = await Run(["info", "--explain"], profile: file);
+                Assert.Equal(6, explain.Exit);
+                Assert.DoesNotContain(secret, explain.Stdout + explain.Stderr);
+                var keys = JsonLine(explain.Stdout).GetProperty("keys");
+                Assert.Equal(1, keys.GetProperty("required").GetInt32());
+                Assert.Equal(supplied ? 1 : 0, keys.GetProperty("matched").GetInt32());
+                Assert.Equal(supplied ? 0 : 1, keys.GetProperty("missing").GetInt32());
+            }
+            File.WriteAllText(file, """{"root":".","game":"GAME_UE4_26","keysFile":"keys.json","mappings":"demo.usmap"}""");
+            foreach (var json in new[] { "{}", $$$"""{"mainKey":"{{{secret}}}","mainKey":"{{{secret}}}"}""" })
+            {
+                File.WriteAllText(Path.Combine(folder, "keys.json"), json);
+                await Failure(5, "io_error", "profile", "check", file);
+            }
 
             File.WriteAllText(mapping, "bad");
             File.WriteAllText(Path.Combine(folder, "keys.json"), secret);
@@ -73,6 +102,12 @@ public sealed class ProfileTests(CliHost host) : CliTestBase(host)
             Assert.True(fields.TryGetProperty("root", out _));
             Assert.Equal(verb != "check", fields.TryGetProperty("mappingsEndpoint", out _));
             Assert.Equal(verb != "check", fields.TryGetProperty("keysEndpoint", out _));
+            if (verb != "check")
+            {
+                var path = input.GetProperty("endpoints").GetProperty("keysEndpointPath");
+                Assert.Equal("$", path.GetProperty("root").GetString());
+                Assert.Equal("$.inputs[0]", path.GetProperty("nested").GetString());
+            }
             Assert.Contains("mappingsEndpoint", await Success("help", "profile", verb));
         }
     }

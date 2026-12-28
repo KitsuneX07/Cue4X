@@ -74,6 +74,10 @@ jobs:
         if: steps.scope.outputs.regression == 'true' && steps.prior.outputs.reuse != 'true'
         run: dotnet test tests/Cue4X.Tests -c Release --no-restore --logger "trx;LogFileName=release.trx" --results-directory artifacts/results
 
+      - name: Check agent workflows when packaging without a fresh regression
+        if: steps.scope.outputs.package == 'true' && (steps.scope.outputs.regression != 'true' || steps.prior.outputs.reuse == 'true')
+        run: dotnet test tests/Cue4X.Tests -c Release --no-restore --filter FullyQualifiedName~AgentBudgetTests
+
       - name: Test both installer bundles in a disposable profile
         if: steps.scope.outputs.package == 'true'
         run: |

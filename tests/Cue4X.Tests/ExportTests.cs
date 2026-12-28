@@ -43,6 +43,21 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             var receipt = result.Items[1];
             Assert.True(receipt.Written);
             Assert.True(File.Exists(receipt.Path));
+
+            using var interrupt = new CancellationTokenSource();
+            var report = Path.Combine(directory.FullName, "report.jsonl");
+            var interrupted = (manifest with { Manifest = report, Directory = output + "-interrupted", Ids = [id, id] })
+                .Run(profile, mount, () => index, interrupt.Token, _ => interrupt.Cancel());
+            Assert.Single(interrupted.Items!);
+            var lines = File.ReadAllLines(report);
+            Assert.Equal(2, lines.Length);
+            Assert.Equal("canceled", JsonSerializer.Deserialize<JsonElement>(lines[1]).GetProperty("code").GetString());
+            var blocked = Path.Combine(directory.FullName, "blocked.jsonl");
+            var lost = (manifest with { Manifest = blocked, Directory = output + "-lost" })
+                .Run(profile, mount, () => index, default, _ => Directory.CreateDirectory(blocked));
+            Assert.Equal("io_error", lost.Error);
+            Assert.True(File.Exists(Assert.Single(lost.Items!).Path));
+
         }
         finally
         {
@@ -168,6 +183,16 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
                 Assert.Equal(20, rest.GetArrayLength());
                 Assert.Equal("invalid_argument", rest[0].GetProperty("code").GetString());
                 Assert.Contains("duplicate", rest[0].GetProperty("hint").GetString());
+                var filtered = await Run(["jobs", "result", job, "--failed", "--limit", "7"], directory.FullName, config, profile);
+                Assert.Equal(6, filtered.Exit);
+                Assert.Equal("partial", JsonLine(filtered.Stderr).GetProperty("code").GetString());
+                var failures = JsonLine(filtered.Stdout);
+                Assert.True(failures.GetProperty("partial").GetBoolean());
+                var next = failures.GetProperty("resultNext").GetString()!;
+                await Check(2, "invalid_cursor", "jobs", "result", job, "--cursor", next);
+                var tail = await Check(6, "partial", "jobs", "result", job, "--failed", "--cursor", next);
+                Assert.Equal(rest.EnumerateArray().Select(item => item.GetRawText()),
+                    failures.GetProperty("items").EnumerateArray().Concat(tail.EnumerateArray()).Select(item => item.GetRawText()));
             }
             var limit = Path.Combine(directory.FullName, "limit.txt");
             File.WriteAllLines(limit, Enumerable.Repeat(package, 100));
@@ -182,6 +207,25 @@ public sealed class ExportTests(CliHost host) : CliTestBase(host)
             Assert.Equal(package, manifestRows[0].GetProperty("id").GetString());
             Assert.True(File.Exists(manifestRows[0].GetProperty("path").GetString()));
             Assert.Equal("invalid_argument", manifestRows[^1].GetProperty("code").GetString());
+            string[] compactArgs = ["export", "--ids-file", "limit.txt", "--format", "json", "--output", "compact",
+                "--manifest", "compact.jsonl", "--summary"];
+            if (independent) compactArgs = [.. compactArgs, "--no-daemon"];
+            var compact = await Run(compactArgs, directory.FullName, config, profile);
+            Assert.Equal(6, compact.Exit);
+            Assert.Equal("partial", JsonLine(compact.Stderr).GetProperty("code").GetString());
+            var summary = JsonLine(compact.Stdout);
+            Assert.Equal(1, summary.GetProperty("succeeded").GetInt32());
+            Assert.Equal(430, summary.GetProperty("failed").GetInt32());
+            Assert.Equal(430, summary.GetProperty("errors").GetProperty("invalid_argument").GetInt32());
+            var compactRows = File.ReadAllLines(summary.GetProperty("manifest").GetString()!);
+            Assert.Equal(431, compactRows.Length);
+            Assert.Equal(new FileInfo(JsonSerializer.Deserialize<JsonElement>(compactRows[0]).GetProperty("path").GetString()!).Length, summary.GetProperty("bytes").GetInt64());
+            var rejected = await Run(["export", "--ids-file", "limit.txt", "--format", "json", "--output", "bulk", "--manifest", "retry.jsonl",
+                "--summary", "--no-daemon"], directory.FullName, config, profile);
+            Assert.Equal(4, rejected.Exit);
+            Assert.Equal("output_exists", JsonLine(rejected.Stderr).GetProperty("code").GetString());
+            Assert.Equal(431, JsonLine(rejected.Stdout).GetProperty("failed").GetInt32());
+            await Check(2, "invalid_argument", "export", package, "--format", "json", "--output", "blocked", "--summary");
             await Check(4, "output_exists", "export", package, "--format", "json", "--output", "blocked", "--manifest", "rows.jsonl");
             Assert.False(Directory.Exists(Path.Combine(directory.FullName, "blocked")));
             await Check(2, "invalid_argument", "export", package, "--format", "json", "--output", "blocked", "--manifest", "data/unsafe.jsonl");

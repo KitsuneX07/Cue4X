@@ -11,6 +11,85 @@ namespace Cue4X.Tests;
 public sealed class TextScanTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
+    public async Task TextScopeExplainsExcludedDatabases()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            var root = directory.CreateSubdirectory("data");
+            File.WriteAllBytes(Path.Combine(root.FullName, "stub.uasset"), [0]);
+            File.WriteAllBytes(Path.Combine(root.FullName, "invalid.db"), [0]);
+            foreach (var extension in new[] { "db", "ini" })
+            {
+                var result = await Run(["search", "word", "--scan", "text", "--kind", "file", "--ext", extension], profile: profile);
+                Assert.Equal(0, result.Exit);
+                Assert.Empty(result.Stderr);
+                var scan = JsonLine(result.Stdout).GetProperty("scan");
+                Assert.Equal(0, scan.GetProperty("text").GetProperty("files").GetInt32());
+                Assert.Contains(extension == "db" ? "--find" : "--kind", scan.GetProperty("hint").GetString());
+            }
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("nodes")]
+    [InlineData("files")]
+    [InlineData("fileBytes")]
+    public async Task EmptyTextScanContinuesAtBudget(string reason)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"AAA"}""");
+            var root = directory.CreateSubdirectory("AAA");
+            File.WriteAllBytes(Path.Combine(root.FullName, "stub.uasset"), [0]);
+            var prefix = reason == "nodes" ? string.Concat(Enumerable.Repeat("0,", 99999)) : "";
+            TitleMediaTests.Pak(Path.Combine(root.FullName, "Hits.pak"), "hits.json",
+                System.Text.Encoding.UTF8.GetBytes("[" + prefix + "\"hit\",\"hit\"]"));
+            if (reason != "nodes")
+            {
+                var value = reason == "files" ? "x" : new string('x', 8 * 1024 * 1024);
+                for (var i = 0; i < (reason == "files" ? 100 : 4); i++)
+                    File.WriteAllText(Path.Combine(root.FullName, $"{i:D3}.ini"), value);
+            }
+            string[] args = ["search", "hit", "--kind", "file", "--scan", "text", "--limit", "1"];
+            var result = await Run(args, profile: profile);
+            Assert.Equal(6, result.Exit);
+            Assert.Equal("partial", JsonLine(result.Stderr).GetProperty("code").GetString());
+            var first = JsonLine(result.Stdout);
+            Assert.Empty(first.GetProperty("items").EnumerateArray());
+            Assert.Equal(reason, first.GetProperty("scan").GetProperty("text").GetProperty("limit").GetString());
+            var resume = first.GetProperty("next").GetString()!;
+            Assert.NotNull(resume);
+            var cursor = resume;
+            var selectors = new List<string>();
+            for (var i = 0; i < 2; i++)
+            {
+                var next = await Run([.. args, "--cursor", cursor!], profile: profile);
+                Assert.True(next.Exit == 0, next.Stderr);
+                Assert.Empty(next.Stderr);
+                var page = JsonLine(next.Stdout);
+                selectors.Add(Assert.Single(page.GetProperty("items").EnumerateArray()).GetProperty("at").GetString()!);
+                cursor = page.GetProperty("next").GetString();
+            }
+            Assert.Null(cursor);
+            Assert.Equal(reason == "nodes" ? ["/99999", "/100000"] : new[] { "/0", "/1" }, selectors);
+            var changed = await Run([.. args, "--ext", "json", "--cursor", resume], profile: profile);
+            Assert.Equal(2, changed.Exit);
+            Assert.Empty(changed.Stdout);
+            File.WriteAllText(Path.Combine(root.FullName, "more.ini"), "hit");
+            var stale = await Run([.. args, "--cursor", resume], profile: profile);
+            Assert.Equal(4, stale.Exit);
+            Assert.Empty(stale.Stdout);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
     public void NestedTextKeepsSelectorsAndHonorsLimits()
     {
         var id = ResourceId.Parse($"obj:{new string('A', 64)}:Demo.uasset#0");

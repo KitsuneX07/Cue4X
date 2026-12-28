@@ -4,12 +4,21 @@ using Cue4X.Core;
 
 namespace Cue4X.Cli;
 
+internal sealed record ScanPosition(int Input, int Slot, int Nodes)
+{
+    public string Suffix() => $"/{Input}/{Slot}/{Nodes}";
+}
+
 internal sealed record ScanCoverage(int Packages, int Exports, int Failed, bool Truncated)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScanPosition? Resume { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Hint { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextCoverage? Text { get; init; }
     public bool Incomplete => Failed > 0 || Truncated || Text is { Unsupported: > 0 };
-    public static readonly object Shape = new { packages = "integer", exports = "integer", failed = "integer", truncated = "boolean", incomplete = "boolean", text = new { visited = "integer", matches = "integer", unsupported = "integer", mappingRequired = "integer", files = "integer", fileBytes = "integer", limit = "files|fileBytes|packages|exports|nodes|depth|null" } };
+    public static readonly object Shape = new { packages = "integer", exports = "integer", failed = "integer", truncated = "boolean", incomplete = "boolean", resume = "optional zero-based input, slot and skipped nodes at a budget stop", hint = "optional scope guidance", text = new { visited = "integer", matches = "integer", unsupported = "integer", mappingRequired = "integer", files = "integer", fileBytes = "integer", limit = "files|fileBytes|packages|exports|nodes|depth|null" } };
 }
 
 internal sealed record TextCoverage(int Visited, int Matches, int Unsupported, int MappingRequired, string? Limit, int Files, long FileBytes);
@@ -52,7 +61,12 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
         var exports = 0;
         var failed = 0;
         var truncated = false;
-        var text = Mode == "text" ? new TextScan(filter.Query, token) : null;
+        var start = filter.Resume ?? new ScanPosition(0, 0, 0);
+        var text = Mode == "text" ? new TextScan(filter.Query, token, start.Nodes) : null;
+        var input = -1;
+        var slot = 0;
+        var nodes = 0;
+        var sqlite = false;
         var mappingRequired = 0;
         var expected = Value == null ? default : JsonSerializer.Deserialize<JsonElement>(Value);
 
@@ -111,6 +125,9 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
         foreach (var row in filter.Compile().Find(index, token))
         {
             if (row.Id is not { } id) continue;
+            if (++input < start.Input) continue;
+            slot = input == start.Input ? start.Slot : 0;
+            nodes = input == start.Input ? start.Nodes : 0;
             var target = index.Resolve(id.ToString());
             if (Mode == null)
             {
@@ -124,7 +141,11 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
             if (text != null && !id.IsPackage)
             {
                 var file = target.File;
-                if (!TextScan.Candidate(file)) continue;
+                if (!TextScan.Candidate(file))
+                {
+                    sqlite |= DatabaseInspection.Supports(file.Path);
+                    continue;
+                }
                 if (files == 100 || file.Size is >= 0 and <= 8388608 && fileBytes + file.Size > 33554432)
                 {
                     fileLimit = files == 100 ? "files" : "fileBytes";
@@ -132,6 +153,7 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
                     break;
                 }
                 files++;
+                var before = text.Visited;
                 try
                 {
                     if (file.Size is >= 0 and <= 8388608) fileBytes += file.Size;
@@ -145,6 +167,7 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
                 catch (Exception ex) when (ex is not OperationCanceledException) { Failure(ex); }
                 progress?.Invoke(packages + files);
                 if (text.Limit == null) continue;
+                nodes += text.Visited - before;
                 truncated = true;
                 break;
             }
@@ -158,8 +181,10 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
             {
                 var package = Inspection.Load(mount, target);
                 var slots = Inspection.Describe(package, id, null).Children!;
-                for (var i = 0; i < slots.Count; i++)
+                for (var i = slot; i < slots.Count; i++)
                 {
+                    if (slot != i) nodes = 0;
+                    slot = i;
                     token.ThrowIfCancellationRequested();
                     if (exports == 10000)
                     {
@@ -179,9 +204,11 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
                         if (text != null)
                         {
                             var objectId = id.Object(i);
+                            var before = text.Visited;
                             text.Read(package, i, objectId, hit => Hit(objectId, type, hit.At, hit));
                             if (text.Limit != null)
                             {
+                                nodes += text.Visited - before;
                                 truncated = true;
                                 break;
                             }
@@ -203,8 +230,11 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
         return new(rows.ToArray(), index.Conflicts.Count, index.Conflicts.FirstOrDefault()?.Path,
             new(packages, exports, failed, truncated)
             {
+                Resume = text != null && truncated && text.Limit != "depth" ? new(input, slot, nodes) : null,
+                Hint = sqlite ? "SQLite excluded. Use inspect ID --find TEXT or inspect --ids-file FILE --find TEXT." :
+                    text != null && files + packages == 0 ? "No searchable inputs in scope. Check --kind, --under and --ext." : null,
                 Text = text == null ? null : new(text.Visited, text.Matches, text.Unsupported, mappingRequired,
                     text.Limit ?? fileLimit ?? (truncated ? exports == 10000 ? "exports" : "packages" : null), files, fileBytes)
-            });
+            }, Start: filter.Resume);
     }
 }

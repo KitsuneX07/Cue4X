@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.Text;
 using Cue4X.Cli;
 
@@ -29,8 +30,10 @@ static int Run(string[] args)
         Description = "Command path, one word per argument. Omit for the index."
     };
     var helpCommand = new CliCommand("help", "Show command help.", "cue4x help schema", "text") { target };
+    var schemaType = new Option<string>("--type") { Description = "Use schema export --type Texture2D. See schema export result.modes.object.formats for exact names." };
+    var schemaMode = new Option<string>("--mode") { Description = "Use schema search --mode properties. See schema COMMAND result.modes for exact names." };
     var schema = new CliCommand("schema", "Describe the CLI contract.", "cue4x schema help",
-        new { contractMajor = "integer", commands = "string[] (index)", command = "string (detail)" }) { target };
+        new { contractMajor = "integer", commands = "string[] (index)", command = "string (detail)" }) { target, schemaType, schemaMode };
     root.Add(helpCommand);
     root.Add(schema);
     root.Add(Storage.Paths());
@@ -51,7 +54,7 @@ static int Run(string[] args)
     root.Add(Daemon.Create());
     root.SetAction(_ => Discovery.Help(root));
     helpCommand.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], false));
-    schema.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], true));
+    schema.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], true, p.GetValue(schemaType), p.GetValue(schemaMode)));
 
     var parsed = root.Parse(args, new ParserConfiguration { ResponseFileTokenReplacer = null });
     if (parsed.GetValue(help) && parsed.CommandResult.Command is CliCommand command &&
@@ -60,8 +63,17 @@ static int Run(string[] args)
     if (parsed.Errors.Count > 0)
     {
         if (parsed.CommandResult.Command is CliCommand task)
+        {
+            var commandPath = Discovery.Path(task);
+            if (commandPath == "export" && MissingRequiredOption(parsed, "--output"))
+                return Output.Error(Exit.InvalidRequest, "invalid_argument", "Missing required option --output.",
+                    "Add --output <dir>. Example: cue4x export <id> --format <format> --output <dir>.", "--output");
+            if (commandPath.StartsWith("jobs ", StringComparison.Ordinal) && commandPath != "jobs list" && MissingRequiredArgument(parsed, "id"))
+                return Output.Error(Exit.InvalidRequest, "invalid_argument", "Missing required argument id.",
+                    $"Example: cue4x {commandPath} <id>. Use the top-level id from --async stdout.", "id");
             return Output.Error(Exit.InvalidRequest, "invalid_argument", "Invalid arguments.",
-                $"Run cue4x help {Discovery.Path(task)} for valid arguments.");
+                $"Run cue4x help {commandPath} for valid arguments.");
+        }
         return Output.Invalid("Unknown command or invalid arguments.");
     }
     if (parsed.GetValue(version))
@@ -76,3 +88,11 @@ static int Run(string[] args)
         return Discovery.Help(parsed.CommandResult.Command);
     return parsed.Invoke(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
 }
+
+static bool MissingRequiredOption(ParseResult parsed, string name) =>
+    parsed.Errors.Any(error => error.SymbolResult is OptionResult { Implicit: true } result &&
+        result.Option.Required && result.Option.Name == name);
+
+static bool MissingRequiredArgument(ParseResult parsed, string name) =>
+    parsed.Errors.Any(error => error.SymbolResult is ArgumentResult result &&
+        result.Argument.Arity.MinimumNumberOfValues > 0 && result.Argument.Name == name);

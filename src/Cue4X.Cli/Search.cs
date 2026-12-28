@@ -11,10 +11,10 @@ internal static class Search
     internal static readonly string[] SelectableFields = ["id", "path", "kind"];
 
     internal sealed record Row(string? Id, string Path, string Kind, string? Type = null, string? At = null, long? Count = null, long? Bytes = null, TextHit? Hit = null, PathCheck? Check = null);
-    internal sealed record Page(Row[] Rows, int Conflicts, string? FirstConflict, ScanCoverage? Scan = null, string? Scope = null, IReadOnlyList<string>? ConflictSources = null);
+    internal sealed record Page(Row[] Rows, int Conflicts, string? FirstConflict, ScanCoverage? Scan = null, string? Scope = null, IReadOnlyList<string>? ConflictSources = null, ScanPosition? Start = null);
 
     internal sealed record Filter(string Query, string Directory, string Kind, bool Direct, string? Extension,
-        string Match, int Offset, int Size, string Version, ScanOptions? Scan = null, string[]? Paths = null)
+        string Match, int Offset, int Size, string Version, ScanOptions? Scan = null, string[]? Paths = null, ScanPosition? Resume = null)
     {
         public ResourceSearch Compile() => new(Scan?.Mode == "text" ? "" : Query, Directory, Kind, Direct, Extension, Match);
 
@@ -69,7 +69,7 @@ internal static class Search
         var ext = new Option<string>("--ext") { Description = "Final file extension, e.g. uasset." };
         var mode = new Option<string>("--match") { Description = "Case-insensitive literal substring (default), full-path glob (* and ? cross /) or non-backtracking regex (use ^ and $ to anchor)." };
         var fields = new Option<string>("--fields") { Description = $"Comma-separated {string.Join(',', SelectableFields)}. Retains resource IDs and directory paths." };
-        var scan = new Option<string>("--scan") { Description = "exports reads class metadata, properties decodes top-level tags. text searches decoded strings, names, display text and table entries, plain text, Lua source, JSON strings and localization by ordinal case-insensitive substring. Use --under to narrow. Up to 100 packages plus 100 text files (8 MiB each, 32 MiB total)." };
+        var scan = new Option<string>("--scan") { Description = "exports reads class metadata, properties decodes top-level tags. text searches decoded strings, names, display text and table entries, plain text, Lua source, JSON strings and localization by ordinal case-insensitive substring. Use --under to narrow. Up to 100 packages plus 100 text files (8 MiB each, 32 MiB total). Follow next even on empty text pages at a budget stop." };
         var objectType = new Option<string>("--type") { Description = "Exact export class with --scan." };
         var property = new Option<string>("--property") { Description = "Exact top-level name with --scan properties. Each occurrence retains at." };
         var value = new Option<string>("--value") { Description = "JSON scalar with --property (quoted string, number, boolean or null)." };
@@ -118,7 +118,7 @@ internal static class Search
                     text = "Only text adds scan.text. visited counts nodes and table entries or rows. matches counts values before paging. unsupported counts unsupported values or tables. mappingRequired is part of failed. files counts attempts including oversized failures, fileBytes sums admitted sizes. Over 8 MiB fails and continues. Beyond 100 files or 32 MiB stops before admission. limit identifies truncation or is null."
                 },
                 items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property or document selector", source = "property|stringTable.key|stringTable.value|dataTable.name|dataTable.field|text|json.string|locres.namespace|locres.key|locres.translation|locmeta.nativeCulture|locmeta.nativeLocRes|locmeta.compiledCultures", offset = "Unicode scalar position in plain text", index = "zero-based table entry or row for inspect --entry with id and optional row-relative --at", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
-                scope = "present|missing|unknown", next = "string|null", partial = "boolean", coverage = new { sourceScope = "profile-root", unavailableRoots = "string[]", globalConflict = "boolean", globalSources = "string[]", gameCoverage = "unknown", mounted = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer", conflicts = "integer", conflictSources = "string[]|null" }
+                scope = "present|missing|unknown", next = "string|null", partial = "boolean", coverage = new { sourceScope = "profile-root", unavailableRoots = "string[]", globalConflict = "boolean", globalSources = "string[]", gameCoverage = "unknown", mounted = "integer", ignored = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer", conflicts = "integer", conflictSources = "string[]|null" }
             })
         {
             Cost = "Index only by default. --scan reads up to 100 packages and 10000 exports per page. Text and properties decode objects. Text visits 100000 nodes to depth 32. Incomplete scans exit 6.",
@@ -200,10 +200,23 @@ internal static class Search
             var key = filter.Key(projection);
             var size = p.GetValue(limit);
             var token = p.GetValue(cursor);
+            if (token?.Contains('/') == true)
+            {
+                var parts = token.Split('/');
+                if (options.Mode != "text" || parts.Length != 4 ||
+                    !int.TryParse(parts[1], out var input) || input < 0 ||
+                    !int.TryParse(parts[2], out var slot) || slot < 0 ||
+                    !int.TryParse(parts[3], out var nodes) || nodes < 0)
+                    return Paging.InvalidCursor();
+                filter = filter with { Resume = new(input, slot, nodes) };
+                token = parts[0];
+            }
             var version = token?.Split('.')[0] ?? "";
             if (token != null && !ResourceId.ValidVersion(version)) return Paging.InvalidCursor();
-            if (new Paging("search", version, key).Validate(size, token, out var offset) is int errorCode)
+            var cursorKey = key + filter.Resume?.Suffix();
+            if (new Paging("search", version, cursorKey).Validate(size, token, out var offset) is int errorCode)
                 return errorCode;
+            if (filter.Resume != null) offset--;
 
             var selection = p.GetValue(profile) ?? Environment.GetEnvironmentVariable("CUE4X_PROFILE");
             if (string.IsNullOrWhiteSpace(selection))
@@ -217,7 +230,7 @@ internal static class Search
                 var (info, result, _, _, _) = Daemon.Query(selection, settings, p.GetValue(independent),
                     filter with { Offset = offset, Version = version }, cancellation);
                 var paging = new Paging("search", info.Version, key);
-                if (paging.Validate(size, token, out _, mounted: true) is int failure) return failure;
+                if (token != null && version != info.Version) return Paging.StaleCursor(new(version, info.Version));
                 return Write(info, result!, projection, paging, offset, size);
             }
             catch (Daemon.Unavailable)
@@ -277,11 +290,18 @@ internal static class Search
             return item;
         });
         var conflicts = result.Conflicts;
+        var more = page.Length > size;
+        var next = paging.Next(more, offset + size);
+        if ((more ? result.Start : result.Scan?.Resume) is { } position)
+        {
+            var suffix = position.Suffix();
+            next = paging.WithSuffix(suffix).Next(true, more ? offset + size + 1 : 1) + suffix;
+        }
         var output = new
         {
-            items, scope = result.Scope, next = paging.Next(page.Length > size, offset + size),
+            items, scope = result.Scope, next,
             partial = info.Partial || conflicts > 0 || result.Scan?.Incomplete == true,
-            coverage = new { sourceScope = "profile-root", info.UnavailableRoots, info.GlobalConflict, info.GlobalSources, gameCoverage = "unknown", info.Mounted, info.LooseFiles, scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable, conflicts, result.ConflictSources }
+            coverage = new { sourceScope = "profile-root", info.UnavailableRoots, info.GlobalConflict, info.GlobalSources, gameCoverage = "unknown", info.Mounted, info.Ignored, info.LooseFiles, scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable, conflicts, result.ConflictSources }
         };
         if (result.Scan != null)
             Output.Json(new { items, output.scope, output.next, output.partial, output.coverage, scan = result.Scan,
@@ -289,7 +309,9 @@ internal static class Search
         else if (snapshot == null) Output.Json(output);
         else Output.Json(new { items, output.scope, output.next, output.partial, output.coverage, resultNext = snapshot.Next(Math.Min(page.Length, size) > start + count, start + count) });
         if (result.Scan?.Incomplete == true)
-            return Output.Error(Exit.Partial, "partial", "Scan coverage is incomplete.", "Narrow the scope and check mappings.");
+            return Output.Error(Exit.Partial, "partial", "Scan coverage is incomplete.",
+                result.Scan.Resume != null ? "Follow next with the original search and --cursor. For jobs, drain resultNext first." :
+                "Narrow the scope and check mappings.");
         if (info.Partial)
             return Output.Error(Exit.Partial, "partial", info.GlobalConflict ? "Conflicting global metadata prevents IoStore package decoding. Narrow the profile roots." : "Some sources are unavailable.", "Verify archive access and keys.");
         if (conflicts > 0)

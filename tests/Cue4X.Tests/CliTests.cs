@@ -5,6 +5,39 @@ namespace Cue4X.Tests;
 
 public sealed class CliTests(CliHost host) : CliTestBase(host)
 {
+    [Theory]
+    [InlineData("export", "--type", "Texture2D", "object")]
+    [InlineData("search", "--mode", "properties", "properties")]
+    public async Task FocusedSchemaMatchesFullContract(string command, string option, string value, string mode)
+    {
+        var full = await Success("schema", command);
+        var focused = await Success("schema", command, option, value);
+        Assert.True(focused.Length < full.Length);
+        var original = JsonLine(full).GetProperty("result");
+        var result = JsonLine(focused).GetProperty("result");
+        Assert.Equal(original.GetProperty("required").GetRawText(), result.GetProperty("required").GetRawText());
+        var selected = Assert.Single(result.GetProperty("modes").EnumerateObject());
+        Assert.Equal(mode, selected.Name);
+        var expected = original.GetProperty("modes").GetProperty(mode);
+        if (command == "export")
+        {
+            Assert.Equal(original.GetProperty("summary").GetRawText(), result.GetProperty("summary").GetRawText());
+            Assert.Equal(original.GetProperty("constraints").GetProperty("--manifest").GetString(),
+                result.GetProperty("constraints").GetProperty("--manifest").GetString());
+            var formats = Assert.Single(selected.Value.GetProperty("formats").EnumerateObject());
+            Assert.Equal(value, formats.Name);
+            Assert.Equal(expected.GetProperty("formats").GetProperty(value).GetRawText(), formats.Value.GetRawText());
+            Assert.Equal(expected.GetProperty("common").GetRawText(), selected.Value.GetProperty("common").GetRawText());
+            Assert.True(result.GetProperty("constraints").TryGetProperty("--mip", out _));
+            Assert.DoesNotContain("SkeletalMesh", focused);
+        }
+        else Assert.Equal(expected.GetRawText(), selected.Value.GetRawText());
+        var error = await Run(["schema", command, option, "missing"]);
+        Assert.Equal(2, error.Exit);
+        Assert.Empty(error.Stdout);
+        Assert.Equal("invalid_argument", JsonLine(error.Stderr).GetProperty("code").GetString());
+    }
+
     [Fact]
     public async Task HelpExplainsHowToDiscoverCommands()
     {
@@ -26,6 +59,39 @@ public sealed class CliTests(CliHost host) : CliTestBase(host)
     public async Task InvalidRequestsProduceOnlyADiagnostic(params string[] args)
     {
         await Failure(2, "invalid_argument", args);
+    }
+
+    [Fact]
+    public async Task MissingIdAndOutputHintsNameParameterAndSyntax()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), "cue4x-missing-" + Guid.NewGuid().ToString("N") + ".txt");
+        async Task Check(string field, string expected, params string[] args)
+        {
+            var result = await Run(args);
+            Assert.Equal(2, result.Exit);
+            Assert.Empty(result.Stdout);
+            var diagnostic = JsonLine(result.Stderr);
+            Assert.Equal("invalid_argument", diagnostic.GetProperty("code").GetString());
+            Assert.Equal(field, diagnostic.GetProperty("field").GetString());
+            Assert.Contains(expected, diagnostic.GetProperty("hint").GetString());
+        }
+
+        await Check("id", "cue4x inspect <id>", "inspect");
+        await Check("id", "cue4x export <id> --format <format> --output <dir>",
+            "export", "--format", "raw", "--output", "out");
+        await Check("--output", "cue4x export <id> --format <format> --output <dir>",
+            "export", "pkg:" + new string('A', 64) + ":Fixture/Content/Shield.uasset", "--format", "raw");
+        await Check("--ids-file", "cue4x inspect --ids-file <file>", "inspect", "--ids-file", missing);
+        await Check("--ids-file", "cue4x export --ids-file <file> --format <format> --output <dir>",
+            "export", "--ids-file", missing, "--format", "raw", "--output", "out");
+        await Check("id", "cue4x export <id> --format <format> --output <dir>",
+            "export", "--summary", "--manifest", "rows.jsonl", "--format", "raw", "--output", "out");
+        var summary = await Run(["export", "--summary", "--format", "raw", "--output", "out"]);
+        Assert.Equal(2, summary.Exit);
+        Assert.Empty(summary.Stdout);
+        var summaryDiagnostic = JsonLine(summary.Stderr);
+        Assert.Equal("invalid_argument", summaryDiagnostic.GetProperty("code").GetString());
+        Assert.Equal("Use --summary with --manifest on a synchronous export.", summaryDiagnostic.GetProperty("message").GetString());
     }
 
     [Fact]
@@ -58,7 +124,7 @@ public sealed class CliTests(CliHost host) : CliTestBase(host)
             }
             if (name == "jobs result")
             {
-                Assert.Equal(["--limit", "--cursor"], detail.GetProperty("options").EnumerateArray().Select(o => o.GetProperty("name").GetString()));
+                Assert.Equal(["--failed", "--wait", "--timeout", "--limit", "--cursor"], detail.GetProperty("options").EnumerateArray().Select(o => o.GetProperty("name").GetString()));
                 Assert.Equal(["search", "export", "snapshot", "diff"], detail.GetProperty("result").GetProperty("modes").EnumerateObject().Select(m => m.Name));
             }
             var example = detail.GetProperty("example").GetString()!;
