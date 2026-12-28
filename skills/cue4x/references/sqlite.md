@@ -1,4 +1,6 @@
-# SQLite equality filters
+# SQLite searches
+
+To locate text before exporting, gather the file IDs with `cue4x search --kind file --ext db --fields id` across pages. Save only the selected IDs as UTF-8, one per line. Run `cue4x inspect --ids-file databases.txt --find "target text"`. Check each status, keep hits from partial pages and repeat with the same list, text and `--cursor` from `next` until null. A failure or unstarted ID cannot establish absence. Follow up on the matching file ID with `--table` and `--find`.
 
 On exit 6 check stderr for `cause.field`. For `--table` use `cue4x inspect "$db"` and copy the exact case from the returned schema. If the file is unavailable, table existence stays unknown.
 
