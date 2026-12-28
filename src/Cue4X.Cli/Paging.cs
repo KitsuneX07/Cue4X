@@ -59,6 +59,8 @@ internal sealed class Paging(string command, string version, string text)
 
     public string? Next(bool more, int position) => more ? Cursor(version, text, position) : null;
 
+    public Paging WithSuffix(string suffix) => new(command, version, text + suffix);
+
     public static int InvalidCursor() =>
         Output.Error(Exit.InvalidRequest, "invalid_cursor", "Cursor does not match this query.",
             "Repeat the original query or omit --cursor.", "--cursor");
