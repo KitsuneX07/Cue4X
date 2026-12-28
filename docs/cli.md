@@ -153,6 +153,13 @@ Use `--limit` and repeat with `--cursor` from `next` until null. Counts cover al
 Exit 6 means partial coverage. On exit 5, check stdout for diagnostics even when no mount
 was usable. Failures before source discovery can leave stdout empty. Run mapping probes separately.
 
+When configured, `profile check` and a successful endpoint refresh report `keys.main`
+(presence) and `keys.dynamic` (valid non-main entries). With no source, `keys` is null.
+`keysFile` keeps its offline availability meaning. In `info --explain`, `keys.required`
+counts registered sources needing an external key for their index. `matched` counts
+those with a corresponding configuration and `missing` counts the rest. A match
+does not establish that the archive opened successfully.
+
 ### Mapping evidence
 
 Use `cue4x profile check ./demo.json` for offline availability and parsing. In `cue4x info`, `mappings:true` confirms that the mount loaded a table. To investigate actual use, run `cue4x info --profile ./demo.json --probe-mappings`. Only this option adds `mappingProbe`. It uses local inputs and up to two additional isolated mounts shared across the sample. A broken configured mapping still fails the mount. A skipped archive still gives partial output and exit 6.

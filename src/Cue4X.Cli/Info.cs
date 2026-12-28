@@ -19,6 +19,7 @@ internal static class Info
                 version = "string", mounted = "integer", ignored = "integer", unavailable = "integer", looseFiles = "integer",
                 mappings = "boolean", partial = "boolean",
                 reasons = "counts across unavailable sources (--explain)", next = "cursor|null",
+                keys = "source counts: required, matched (configured only), missing",
                 items = new[] { new { root = "rootN", path = "relative path", stage = "scan|open|register|companion|mount",
                     reason = "access_failed|global_conflict|cache_conflict|missing_companion|missing_key|unsupported|unknown" } },
                 mappingProbe = new
@@ -95,6 +96,7 @@ internal static class Info
             if (cursor != null && version != result.Version) return Paging.StaleCursor(new(version, result.Version));
             var output = JsonSerializer.SerializeToNode(summary, JsonSerializerOptions.Web)!;
             output["reasons"] = JsonSerializer.SerializeToNode(page.Reasons);
+            output["keys"] = JsonSerializer.SerializeToNode(page.Keys, JsonSerializerOptions.Web);
             output["items"] = JsonSerializer.SerializeToNode(page.Items, JsonSerializerOptions.Web);
             var position = start + page.Items.Length;
             output["next"] = new Paging("info", result.Version, "explain").Next(position < result.Unavailable, position);
