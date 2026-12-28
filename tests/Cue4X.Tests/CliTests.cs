@@ -21,6 +21,9 @@ public sealed class CliTests(CliHost host) : CliTestBase(host)
         var expected = original.GetProperty("modes").GetProperty(mode);
         if (command == "export")
         {
+            Assert.Equal(original.GetProperty("summary").GetRawText(), result.GetProperty("summary").GetRawText());
+            Assert.Equal(original.GetProperty("constraints").GetProperty("--manifest").GetString(),
+                result.GetProperty("constraints").GetProperty("--manifest").GetString());
             var formats = Assert.Single(selected.Value.GetProperty("formats").EnumerateObject());
             Assert.Equal(value, formats.Name);
             Assert.Equal(expected.GetProperty("formats").GetProperty(value).GetRawText(), formats.Value.GetRawText());

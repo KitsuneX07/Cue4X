@@ -29,8 +29,8 @@ static int Run(string[] args)
         Description = "Command path, one word per argument. Omit for the index."
     };
     var helpCommand = new CliCommand("help", "Show command help.", "cue4x help schema", "text") { target };
-    var schemaType = new Option<string>("--type") { Description = "Exact export object type, e.g. Texture2D." };
-    var schemaMode = new Option<string>("--mode") { Description = "Exact result mode, e.g. properties for search." };
+    var schemaType = new Option<string>("--type") { Description = "Use schema export --type Texture2D. See schema export result.modes.object.formats for exact names." };
+    var schemaMode = new Option<string>("--mode") { Description = "Use schema search --mode properties. See schema COMMAND result.modes for exact names." };
     var schema = new CliCommand("schema", "Describe the CLI contract.", "cue4x schema help",
         new { contractMajor = "integer", commands = "string[] (index)", command = "string (detail)" }) { target, schemaType, schemaMode };
     root.Add(helpCommand);
