@@ -15,6 +15,7 @@ Cue4X reads authorized Unreal Engine data through an offline C# CLI. This file c
 | Discovery, filtering, properties, references or path verification | [Search and inspect](references/search.md) |
 | SQLite files, find across IDs or BLOB lookup | [SQLite searches](references/sqlite.md) |
 | Slow searches, asynchronous exports or job polling | [Background jobs](references/jobs.md) |
+| Missing parameters, canceled or lost jobs | [Recovery](references/recovery.md) |
 | Waiting for an async page | [Wait for an async page](references/wait.md) |
 | Focused schema queries by object type or mode | [Focused schema queries](references/schema.md) |
 | Large export review, summary or failed job items | [Review a large export](references/export-summary.md) |
@@ -65,18 +66,14 @@ Compare configured key counts from `profile check` with source counts from `info
 
 ## Select the target
 
-Read `cue4x schema search` for required fields by mode, then [Search and inspect](references/search.md) for the selection and verification workflows: filters and scope, property and text scans, references and path verification. For a mounted SQLite file follow [SQLite searches](references/sqlite.md).
-
-Pick the shortest reliable path from what the user already knows:
-
-- Known object ID and format: export directly.
-- Known path list: verify or batch with `--paths-file` or `--ids-file`.
-- Known attribute and value: scan a narrow scope and confirm the returned `id` and `at`.
-- Wide scope with unknown names: narrow with the index first (`--under`, `--ext`, `--group` counts) before any scan.
+- With a current object ID and a known format, export directly to a fresh directory.
+- Verify exact virtual paths with `search --paths-file paths.txt`. Pass the returned IDs to batch commands with `--ids-file`.
+- With a known property and value, scan a narrow scope and confirm the returned `id` and `at`.
+- For broader searches, narrow candidates with the index first. See [Search and inspect](references/search.md) for filters, scans and path verification.
 
 Start narrow. Follow `next` with the same options and cursor until enough evidence is available. Pass each returned ID unchanged as one quoted argument. An empty result is evidence only when scope and scan coverage are complete.
 
-Two calls locate and confirm a property value, for example Shield with `Score = 51`:
+Two calls locate and confirm `Score = 51` in the synthetic Shield example.
 
 ```powershell
 $hit = & $exe search Shield --scan properties --property Score --value 51 | ConvertFrom-Json
@@ -95,16 +92,16 @@ do {
     if ($cursor) { $pageArgs += @('--cursor', $cursor) }
     & $exe @pageArgs > stdout.json 2> stderr.json
     $code = $LASTEXITCODE
-    if ($code -notin 0, 6) { Get-Content stderr.json -Raw; break }
+    if ($code -notin 0, 6) { throw (Get-Content stderr.json -Raw) }
     $page = Get-Content stdout.json -Raw | ConvertFrom-Json
     if ($page.items) { $ids.AddRange([string[]]$page.items.id) }
     if ($code -ne 0) { Get-Content stderr.json -Raw }
     $cursor = $page.next
 } while ($cursor)
-Set-Content ids.txt $ids
+if ($ids.Count) { Set-Content ids.txt -Value $ids.ToArray() -Encoding utf8 }
 ```
 
-An empty page still leaves `$page.items` unset, so only add IDs when items exist while `next` and `coverage` keep paging. Exit 6 keeps usable rows on stdout and diagnostics in stderr; report incomplete coverage before using the page. Pass `ids.txt` to `cue4x inspect --ids-file ids.txt --limit 10`. To search text across the discovered files, run `cue4x inspect --ids-file ids.txt --find "target text"`, then follow up with `--table` and `--find`; see [SQLite searches](references/sqlite.md).
+Follow `next` even on an empty page. Preserve usable rows on exit 6 and report incomplete coverage. If IDs were found, run `cue4x inspect --ids-file ids.txt --find "target text"`. Check each status and follow up with `--table` and `--find` on a matching ID. See [SQLite searches](references/sqlite.md).
 
 ## Choose the export
 

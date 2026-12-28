@@ -32,7 +32,7 @@ For properties supply text or `--under` and a top-level `--property`. In PowerSh
 When filenames and property names are unknown, try `cue4x search Farewell --scan text`. The literal searches decoded package and file values by ordinal case-insensitive substring. Narrow with `--under` or `--type`.
 
 - Check `scan.text`, `partial` and stderr even for empty pages (incomplete scans exit 6).
-- Follow `next` with the same query and options.
+- Follow `next` with the same query and options even on empty pages. When `scan.resume` is present, a budget stopped the scan. Drain `resultNext` on the job first. Use `scan.hint` to check scope or switch to SQLite inspection.
 - Inspect property hits by `id` and `at`. For table hits run `cue4x inspect "$id" --entry "$index"` to check the key and value or `rowName` and fields. Keep `--entry` and add `--at` from a DataTable field hit, or `/0` (key) or `/1` (value) for a long StringTable string.
 - Try `cue4x search 开始 --scan text --kind file --ext locres` for translations. Keep each file `id` and path to distinguish languages.
 - Pass `id` and `--at` to inspect for JSON and localization, or `id` and `--offset` for plain text and Lua source.

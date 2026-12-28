@@ -26,7 +26,7 @@ public sealed class AgentBudgetTests(CliHost host, ITestOutputHelper output) : C
     public void MainSkillFitsContext()
     {
         var size = Bytes(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SKILL.md")));
-        const int limit = 40000;
+        const int limit = 15500;
         Assert.True(size <= limit, $"SKILL.md: {size} bytes (+{size - limit})");
     }
 
