@@ -5,6 +5,63 @@ namespace Cue4X.Tests;
 
 public sealed class MountTests(CliHost host) : CliTestBase(host)
 {
+    [Fact]
+    public async Task ExplainPagesUnavailableSourcesEvenWithoutAUsableMount()
+    {
+        await Failure(2, "invalid_argument", "info", "--limit", "1");
+        await Failure(2, "invalid_argument", "info", "--explain", "--limit", "0");
+        await Failure(2, "invalid_cursor", "info", "--explain", "--cursor", "bad");
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE5_8","roots":["a","b","missing"]}""");
+            foreach (var name in new[] { "a", "b" })
+            {
+                var root = directory.CreateSubdirectory(name);
+                File.WriteAllBytes(Path.Combine(root.FullName, "same.pak"), [1]);
+            }
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "IoStore", "global.utoc"),
+                Path.Combine(directory.FullName, "b", "global.utoc"));
+
+            async Task<System.Text.Json.JsonElement> Check(int exit, string code, params string[] options)
+            {
+                string[] args = ["info", "--explain", .. options];
+                var result = await Run(args, profile: profile);
+                Assert.Equal(result, await Run([.. args, "--no-daemon"], profile: profile));
+                Assert.Equal(exit, result.Exit);
+                Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+                Assert.DoesNotContain(directory.Name, result.Stdout);
+                return JsonLine(result.Stdout);
+            }
+
+            var first = await Check(5, "mount_failed", "--limit", "2");
+            Assert.Equal(4, first.GetProperty("unavailable").GetInt32());
+            var reasons = first.GetProperty("reasons");
+            Assert.Equal(1, reasons.GetProperty("missing_companion").GetInt32());
+            Assert.Equal(1, reasons.GetProperty("access_failed").GetInt32());
+            Assert.Equal(2, reasons.GetProperty("unknown").GetInt32());
+            var cursor = first.GetProperty("next").GetString()!;
+            var second = await Check(5, "mount_failed", "--cursor", cursor);
+            Assert.Equal(reasons.GetRawText(), second.GetProperty("reasons").GetRawText());
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, second.GetProperty("next").ValueKind);
+            var rows = first.GetProperty("items").EnumerateArray().Concat(second.GetProperty("items").EnumerateArray()).ToArray();
+            Assert.Equal(4, rows.Length);
+            Assert.Equal(["root1", "root2"], rows.Where(row => row.GetProperty("path").GetString() == "same.pak")
+                .Select(row => row.GetProperty("root").GetString()));
+            Assert.All(rows, row => Assert.NotEmpty(row.GetProperty("stage").GetString()!));
+
+            File.WriteAllBytes(Path.Combine(directory.FullName, "a", "loose.uasset"), [0]);
+            var partial = await Check(6, "partial");
+            Assert.Equal(4, partial.GetProperty("items").GetArrayLength());
+            var stale = await Run(["info", "--explain", "--cursor", cursor], profile: profile);
+            Assert.Equal(4, stale.Exit);
+            Assert.Empty(stale.Stdout);
+            Assert.Equal("stale_cursor", JsonLine(stale.Stderr).GetProperty("code").GetString());
+        }
+        finally { directory.Delete(true); }
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(false, true)]
@@ -265,6 +322,10 @@ public sealed class MountTests(CliHost host) : CliTestBase(host)
             Assert.Equal(0, complete.Exit);
             Assert.Empty(complete.Stderr);
             Assert.Equal(2, JsonLine(complete.Stdout).GetProperty("mounted").GetInt32());
+            var explained = await Run(["info", "--explain"], profile: profile);
+            Assert.Equal(0, explained.Exit);
+            Assert.Empty(explained.Stderr);
+            Assert.Empty(JsonLine(explained.Stdout).GetProperty("items").EnumerateArray());
 
             File.Delete(Path.Combine(root.FullName, "global.ucas"));
             var partial = await Run(["info", "--no-daemon"], profile: profile);

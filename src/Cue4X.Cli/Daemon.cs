@@ -93,7 +93,7 @@ internal static class Daemon
     }
 
     public static (MountInfo Info, Search.Page? Page, Inspect.Page? Inspection, Export.Result? Export, Preview.Result? Preview) Query(string selection, LocalProfile settings,
-        bool independent, Search.Filter? filter, CancellationToken cancellation, Inspect.Query? inspection = null, Export.Query? export = null, Preview.Query? preview = null, bool probeMappings = false)
+        bool independent, Search.Filter? filter, CancellationToken cancellation, Inspect.Query? inspection = null, Export.Query? export = null, Preview.Query? preview = null, bool probeMappings = false, int explainStart = 0, int explainCount = 0)
     {
         var file = Profiles.Location(selection);
         var indexHome = inspection?.Incoming == true || settings.Game == "GAME_CrystalOfAtlan" ? Profiles.ConfigHome : null;
@@ -106,11 +106,13 @@ internal static class Daemon
                 Environment.CurrentDirectory = AppContext.BaseDirectory;
             }
             using var session = new MountSession();
+            if (explainCount > 0)
+                return (session.Explain(settings, explainStart, explainCount, cancellation), null, null, null, null);
             return session.Use(settings, (mount, index) => (probeMappings ? MappingProbe.Run(settings, mount.Info, cancellation) : mount.Info, filter?.Find(mount, index, cancellation), inspection?.Read(mount, index, cancellation, indexHome == null ? null : IndexBuild.Location(file, settings, indexHome)), export?.Run(settings, mount, index, cancellation), preview?.Run(settings, mount, index)), cancellation);
         }
 
         var saved = !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
-        var request = new Request(Build, preview != null ? "preview" : export != null ? "export" : inspection != null ? "inspect" : filter == null ? "info" : "search", file, saved, filter, inspection, Export: export, Preview: preview, ProbeMappings: probeMappings, IndexHome: indexHome);
+        var request = new Request(Build, preview != null ? "preview" : export != null ? "export" : inspection != null ? "inspect" : filter == null ? "info" : "search", file, saved, filter, inspection, Export: export, Preview: preview, ProbeMappings: probeMappings, IndexHome: indexHome, Start: explainStart, Count: explainCount);
         Reply reply;
         try
         {
@@ -433,7 +435,9 @@ internal static class Daemon
                     (request.Action == "export") != (request.Export != null) ||
                     (request.Action == "inspect") != (request.Inspection != null))
                     throw new InvalidDataException();
-                if (request.ProbeMappings && request.Action == "info")
+                if (request.Action == "info" && request.Count is > 0 and <= 100)
+                    info = mounts.Explain(profile, request.Start, request.Count, cancellation);
+                else if (request.ProbeMappings && request.Action == "info")
                 {
                     lock (jobs.SerializationGate)
                         info = mounts.Use(profile, (mount, _) => MappingProbe.Run(profile, mount.Info, cancellation), cancellation);

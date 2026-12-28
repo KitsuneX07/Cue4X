@@ -139,6 +139,14 @@ For info and search, `coverage.sourceScope` is `profile-root`. Only recognized s
 
 Coverage counts sources. Each mounted archive and each indexed loose file contributes one to `scanned`. Each unavailable archive contributes one to `skipped`. A companion .ucas file belongs to its .utoc source. A loaded mapping sets `mappings` to true. Check individual properties separately. If no archive mounts and no loose package is available, expect `mount_failed`. Use `profile check` to diagnose missing local inputs.
 
+Run `cue4x info --explain` to count unavailable sources by reason and read `items` in pages.
+Match each `rootN` to the one-based position in the profile. Paths are relative to that directory,
+with `.` for a directory scan failure. A missing companion means the reader requested a file
+that could not be found. An unreadable archive without specific evidence stays `unknown`.
+Use `--limit` and repeat with `--cursor` from `next` until null. Counts cover all pages.
+Exit 6 means partial coverage. On exit 5, check stdout for diagnostics even when no mount
+was usable. Failures before source discovery can leave stdout empty. Run mapping probes separately.
+
 ### Mapping evidence
 
 Use `cue4x profile check ./demo.json` for offline availability and parsing. In `cue4x info`, `mappings:true` confirms that the mount loaded a table. To investigate actual use, run `cue4x info --profile ./demo.json --probe-mappings`. Only this option adds `mappingProbe`. It uses local inputs and up to two additional isolated mounts shared across the sample. A broken configured mapping still fails the mount. A skipped archive still gives partial output and exit 6.
