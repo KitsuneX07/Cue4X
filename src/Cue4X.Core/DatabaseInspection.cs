@@ -34,12 +34,8 @@ public static class DatabaseInspection
     public static bool Supports(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".db" or ".db3" or ".sqlite" or ".sqlite3";
 
-    public static DatabasePage Read(GameFile file, DatabaseOptions options, int position, int limit,
-        CancellationToken cancellation = default)
+    public static (string? Column, HashSet<string> Values) Validate(DatabaseOptions options, int position, int limit)
     {
-        if (!Supports(file.Path) || file.IsUePackage) throw new SelectionError("unsupported");
-        if (file.Size > MaxBytes) throw new SelectionError("unsupported");
-        if (file.Size < 100) throw new SelectionError("decode_failed");
         if (limit is < 1 or > 100 || position < 0 || options.Table is "" || options.Find is "" or { Length: > 256 } ||
             options.Columns is { Length: 0 or > 16 } || options.Columns?.Any(string.IsNullOrEmpty) == true ||
             options.Where != null && (options.Where.Length == 0 || options.Find != null) ||
@@ -57,6 +53,17 @@ public static class DatabaseInspection
             if (column != filter[..separator]) throw new SelectionError("invalid_argument");
             values.Add(filter[(separator + 1)..]);
         }
+
+        return (column, values);
+    }
+
+    public static DatabasePage Read(GameFile file, DatabaseOptions options, int position, int limit,
+        CancellationToken cancellation = default)
+    {
+        if (!Supports(file.Path) || file.IsUePackage) throw new SelectionError("unsupported");
+        if (file.Size > MaxBytes) throw new SelectionError("unsupported");
+        if (file.Size < 100) throw new SelectionError("decode_failed");
+        var (column, values) = Validate(options, position, limit);
 
         cancellation.ThrowIfCancellationRequested();
         var image = file.Read();

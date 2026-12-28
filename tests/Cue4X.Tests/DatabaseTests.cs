@@ -13,6 +13,20 @@ namespace Cue4X.Tests;
 public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
 {
     [Theory]
+    [InlineData("--where")]
+    [InlineData("--where", "id=1", "--where")]
+    [InlineData("--where", "id")]
+    [InlineData("--where", "id=1", "--where", "name=a")]
+    public async Task RejectInvalidFiltersBeforeMount(params string[] filters)
+    {
+        var id = $"file:{new string('A', 64)}:Terms.sqlite";
+        var result = await Run(["inspect", id, "--table", "terms", .. filters], profile: Path.GetRandomFileName());
+        Assert.Equal(2, result.Exit);
+        Assert.Empty(result.Stdout);
+        Assert.Equal("invalid_argument", JsonLine(result.Stderr).GetProperty("code").GetString());
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task InspectMountedDatabaseAndMixedRootBatch(bool independent)
