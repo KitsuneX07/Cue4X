@@ -102,6 +102,12 @@ public sealed class ProfileTests(CliHost host) : CliTestBase(host)
             Assert.True(fields.TryGetProperty("root", out _));
             Assert.Equal(verb != "check", fields.TryGetProperty("mappingsEndpoint", out _));
             Assert.Equal(verb != "check", fields.TryGetProperty("keysEndpoint", out _));
+            if (verb != "check")
+            {
+                var path = input.GetProperty("endpoints").GetProperty("keysEndpointPath");
+                Assert.Equal("$", path.GetProperty("root").GetString());
+                Assert.Equal("$.inputs[0]", path.GetProperty("nested").GetString());
+            }
             Assert.Contains("mappingsEndpoint", await Success("help", "profile", verb));
         }
     }

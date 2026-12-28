@@ -33,6 +33,7 @@ internal static class Profiles
             required = new[] { "url", "path" },
             url = "string (authorized HTTPS)",
             path = "string (selection expression)",
+            keysEndpointPath = new { root = "$", nested = "$.inputs[0]", selects = "exactly one keysFile object" },
             refresh = "Only profile update NAME without --from contacts configured endpoints. Requires at least one endpoint."
         } : null
     };
