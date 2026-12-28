@@ -64,6 +64,9 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
             Assert.Equal("你好", next.GetProperty("items")[0].GetProperty("values").GetProperty("label").GetString());
             Assert.Equal(JsonValueKind.Null, next.GetProperty("next").ValueKind);
             var filtered = await Check(0, null, "inspect", id, "--table", "terms", "--where", "language=en", "--blob-strings");
+            var batch = await Check(0, null, "inspect", id, "--table", "terms", "--where", "label=你好", "--where", "label=你好");
+            Assert.Single(batch.GetProperty("items").EnumerateArray());
+            await Check(2, "invalid_argument", "inspect", id, "--table", "terms", "--where", "label=a", "--where", "id=2");
             var sample = filtered.GetProperty("items")[0].GetProperty("values").GetProperty("bytes");
             Assert.Equal("DUCK", sample.GetProperty("heuristicStrings")[0].GetProperty("text").GetString());
             Assert.Equal(1, sample.GetProperty("heuristicStrings")[0].GetProperty("offset").GetInt32());
@@ -114,6 +117,21 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
         Assert.Equal(raw.SQLITE_OK, raw.sqlite3_open(path, out var db));
         using (db)
             Assert.Equal(raw.SQLITE_OK, raw.sqlite3_exec(db, sql));
+    }
+
+    [Fact]
+    public void AlternativesCompareStoredValuesOnceInScanOrder()
+    {
+        var file = new Mounted("mixed.sqlite", Fixture("""
+            CREATE TABLE mixed(v COLLATE NOCASE);
+            INSERT INTO mixed VALUES (NULL), (x'31'), (1), (1.0), ('01'), ('A'), ('a'), (''), ('a=b'), ('1');
+            """));
+        var query = new DatabaseOptions("mixed", Where: ["v=a", "v=1", "v=", "v=a=b", "v=1"]);
+        var first = DatabaseInspection.Read(file, query, 0, 2);
+        Assert.Equal(new[] { 2, 3 }, first.Items.Select(item => (int)item["row"]!));
+        var rest = DatabaseInspection.Read(file, query, first.Coverage.Next!.Value, 10);
+        Assert.Equal(new[] { 6, 7, 8, 9 }, rest.Items.Select(item => (int)item["row"]!));
+        Assert.Empty(DatabaseInspection.Read(file, new("mixed", Where: ["v=1.0", "v=001"]), 0, 10).Items);
     }
 
     private static byte[] Fixture(string sql)
@@ -198,9 +216,9 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
         var last = Inspect(new("a\"b"), 2);
         Assert.True(last.Coverage.Truncated);
         Assert.Equal(128, JsonSerializer.SerializeToElement(last.Items[0]["values"]).GetProperty("data").GetProperty("hex").GetString()!.Length);
-        var filtered = Inspect(new("a\"b", ["value"], "select=3"));
+        var filtered = Inspect(new("a\"b", ["value"], ["select=3"]));
         Assert.Equal(1.5, Assert.Single(Assert.IsType<Dictionary<string, object?>>(Assert.Single(filtered.Items)["values"])).Value);
-        Assert.Empty(Inspect(new("second", Where: "k=a' OR 1=1")).Items);
+        Assert.Empty(Inspect(new("second", Where: ["k=a' OR 1=1"])).Items);
         var hits = Inspect(new(Find: "hello"), limit: 1);
         Assert.Equal("a\"b", Assert.Single(hits.Items)["table"]);
         var more = Inspect(new(Find: "hello"), hits.Coverage.Next!.Value, 1);
@@ -255,16 +273,23 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
     {
         var image = Fixture("""
             CREATE TABLE rows(id INTEGER PRIMARY KEY, title TEXT, payload BLOB);
-            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<365000)
-            INSERT INTO rows SELECT i, CASE WHEN i=365000 THEN 'last needle' ELSE 'item' END, zeroblob(116) FROM n;
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<365007)
+            INSERT INTO rows SELECT i, CASE WHEN i=365007 THEN 'last needle' ELSE 'item' END, zeroblob(116) FROM n;
             """);
         Assert.InRange(image.Length, 44 * 1024 * 1024, 60 * 1024 * 1024);
         var file = new Mounted("demo.sqlite", image);
+        string[] filters = ["id=1", "id=200", "id=365007", "id=365008"];
+        var singles = filters.Select(filter => DatabaseInspection.Read(file, new("rows", ["title"], [filter]), 0, 10)).ToArray();
+        var batch = DatabaseInspection.Read(file, new("rows", ["title"], [.. filters.Reverse(), "id=1"]), 0, 10);
+        Assert.Equal(1460028, singles.Sum(page => page.Coverage.Scanned));
+        Assert.Equal(365007, batch.Coverage.Scanned);
+        Assert.Equal(new[] { 0, 199, 365006 }, batch.Items.Select(item => (int)item["row"]!));
+        Assert.Equal(JsonSerializer.Serialize(singles.SelectMany(page => page.Items)), JsonSerializer.Serialize(batch.Items));
         var hit = DatabaseInspection.Read(file, new(Find: "needle"), 0, 1);
-        Assert.Equal(365000, hit.Coverage.Scanned);
+        Assert.Equal(365007, hit.Coverage.Scanned);
         Assert.Null(hit.Coverage.Next);
-        Assert.Equal(364999, Assert.Single(hit.Items)["row"]);
-        var page = DatabaseInspection.Read(file, new("rows", ["id"]), 364999, 1);
-        Assert.Equal(365000L, Assert.Single(Assert.IsType<Dictionary<string, object?>>(page.Items[0]["values"])).Value);
+        Assert.Equal(365006, Assert.Single(hit.Items)["row"]);
+        var page = DatabaseInspection.Read(file, new("rows", ["id"]), 365006, 1);
+        Assert.Equal(365007L, Assert.Single(Assert.IsType<Dictionary<string, object?>>(page.Items[0]["values"])).Value);
     }
 }

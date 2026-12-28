@@ -31,7 +31,7 @@ internal static partial class Inspect
         var crossBank = new Option<bool>("--cross-bank") { Arity = ArgumentArity.Zero, Description = "BNK/PCK only. Scan mounted banks for v140 and v172 direct Play candidates by nonzero bank ID, Sound and media. Even one candidate cannot prove ownership." };
         var table = new Option<string>("--table") { Description = "SQLite only. Exact table name for row preview or a narrower --find. Omit for schema." };
         var columns = new Option<string>("--columns") { Description = "SQLite only. Comma-separated exact column names (1–16) for --table or --find. Preview defaults to the first 16." };
-        var where = new Option<string>("--where") { Description = "SQLite --table only. COLUMN=VALUE matches exact text or invariant numeric spelling. No SQL. Excludes --find." };
+        var where = new Option<string[]>("--where") { Description = "SQLite --table only. COLUMN=VALUE matches exact text or invariant numeric spelling. Repeat for alternatives on one column. No SQL. Excludes --find." };
         var find = new Option<string>("--find") { Description = "SQLite only. Literal case-insensitive substring in TEXT cells across this database. Narrow with --table and --columns." };
         var blobStrings = new Option<bool>("--blob-strings") { Arity = ArgumentArity.Zero, Description = "SQLite --table only. Up to 8 heuristic readable UTF-8 runs (4+ bytes, 64 scalars each) with byte offsets in the first 1024 BLOB bytes." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
@@ -117,7 +117,7 @@ internal static partial class Inspect
             try
             {
                 var scan = p.GetValue(crossBank);
-                var options = new DatabaseOptions(p.GetValue(table), p.GetValue(columns)?.Split(','), p.GetValue(where),
+                var options = new DatabaseOptions(p.GetValue(table), p.GetValue(columns)?.Split(','), p.GetValue(where) is { Length: > 0 } filters ? filters : null,
                     p.GetValue(find), p.GetValue(blobStrings));
                 var databaseFlags = options != new DatabaseOptions();
                 if (p.GetValue(manifest) is { } file)
