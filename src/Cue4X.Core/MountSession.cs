@@ -11,7 +11,13 @@ public sealed class MountSession : IDisposable
     public int Opens { get; private set; }
     public int Hits { get; private set; }
 
-    public T Use<T>(LocalProfile profile, Func<GameMount, Func<ResourceIndex>, T> query, CancellationToken cancellation = default)
+    public MountInfo Explain(LocalProfile profile, int start, int count, CancellationToken cancellation) =>
+        Use(profile, (mount, _) => mount.Explain(start, count), cancellation, true);
+
+    public T Use<T>(LocalProfile profile, Func<GameMount, Func<ResourceIndex>, T> query, CancellationToken cancellation = default) =>
+        Use(profile, query, cancellation, false);
+
+    private T Use<T>(LocalProfile profile, Func<GameMount, Func<ResourceIndex>, T> query, CancellationToken cancellation, bool explain)
     {
         try
         {
@@ -20,7 +26,13 @@ public sealed class MountSession : IDisposable
             if (current == null || identity != next)
             {
                 Dispose();
-                current = GameMount.Open(snapshot, cancellation);
+                current = GameMount.Open(snapshot, cancellation, explain);
+                if (!current.Usable)
+                {
+                    var result = query(current, () => throw new InvalidOperationException());
+                    Dispose();
+                    return result;
+                }
                 identity = next;
                 Opens++;
             }

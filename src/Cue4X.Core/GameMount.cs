@@ -12,8 +12,12 @@ using CUE4Parse.UE4.Readers;
 
 namespace Cue4X.Core;
 
+public sealed record SourceIssue(string Root, string Path, string Stage, string Reason);
+public sealed record SourcePage(bool Usable, Dictionary<string, int> Reasons, SourceIssue[] Items);
+
 public sealed record MountInfo(string Version, int Mounted, int Unavailable, int LooseFiles, bool Mappings)
 {
+    public SourcePage? Explanation { get; init; }
     public string[] UnavailableRoots { get; init; } = [];
     public bool GlobalConflict => GlobalSources.Length > 1;
     public string[] GlobalSources { get; init; } = [];
@@ -31,6 +35,14 @@ public sealed class GameMount : IDisposable
     internal DefaultFileProvider Provider { get; }
     private readonly List<FArchive> streams = [];
     public MountInfo Info { get; private set; } = null!;
+    internal bool Usable { get; private set; }
+    private readonly List<SourceIssue> issues = [];
+
+    internal MountInfo Explain(int start, int count) => Info with
+    {
+        Explanation = new(Usable, issues.CountBy(issue => issue.Reason).ToDictionary(),
+            issues.Skip(start).Take(count).ToArray())
+    };
 
     internal List<SourceConflict> Conflicts { get; } = [];
     internal string[] ArchiveNames { get; private set; } = [];
@@ -54,12 +66,13 @@ public sealed class GameMount : IDisposable
         public void Dispose() => Hash.Dispose();
     }
 
-    internal static GameMount Open(Snapshot snapshot, CancellationToken cancellation)
+    internal static GameMount Open(Snapshot snapshot, CancellationToken cancellation, bool explain = false)
     {
         var mount = new GameMount(snapshot.Profile);
         try
         {
             mount.Info = mount.Initialize(snapshot, cancellation);
+            if (!mount.Usable && !explain) throw new InvalidDataException();
             return mount;
         }
         catch
@@ -134,7 +147,7 @@ public sealed class GameMount : IDisposable
                     sources.Add((file, ext, archive, root, prefix, number));
                 }
             }
-            catch (Exception error) when (profile.Roots.Count > 1 && error is IOException or UnauthorizedAccessException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 foreach (var source in sources.Skip(start)) seen.Remove(source.Item1.FullName);
                 sources.RemoveRange(start, sources.Count - start);
@@ -171,30 +184,52 @@ public sealed class GameMount : IDisposable
         var textureCaches = snapshot.Sources.Where(source => source.Extension == "TFC")
             .GroupBy(source => Path.GetFileNameWithoutExtension(source.File.Name), Provider.PathComparer)
             .ToDictionary(group => group.Key, group => group.Count(), Provider.PathComparer);
-        var archives = 0;
-        foreach (var (file, ext, archive, root, prefix, _) in snapshot.Sources)
+        foreach (var missing in snapshot.Missing)
+            issues.Add(new(missing, ".", "scan", "access_failed"));
+        var registered = new List<(string Path, SourceIssue Source)>();
+        foreach (var (file, ext, archive, root, prefix, number) in snapshot.Sources)
         {
             cancellation.ThrowIfCancellationRequested();
+            SourceIssue Issue(string stage, string reason) => new($"root{number + 1}",
+                Path.GetRelativePath(root.FullName, file.FullName).Replace('\\', '/'), stage, reason);
             if (archive)
             {
-                archives++;
                 // The upstream provider retains the first global reader. Do not register
                 // dependent containers against an arbitrary script table.
-                if (globalConflict && ext == "UTOC") continue;
+                if (globalConflict && ext == "UTOC")
+                {
+                    issues.Add(Issue("register", "global_conflict"));
+                    continue;
+                }
                 // Registration can fail before the provider takes ownership of the archive.
                 try
                 {
                     var stream = profile.Game == "GAME_CrystalOfAtlan" && ext == "PAK"
                         ? OpenIndexedPak(profile, file) : OpenStream(file.FullName);
-                    Provider.RegisterRandomAccessVfs(stream, (FArchive?)null, OpenStream);
+                    // The provider swallows reader construction errors. Capture companion
+                    // failures at the point where the reader actually requests the file.
+                    var source = Issue("register", "unknown");
+                    Provider.RegisterRandomAccessVfs(stream, (FArchive?)null, path =>
+                    {
+                        try { return OpenStream(path); }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                        {
+                            source = source with { Stage = "companion", Reason = error is FileNotFoundException or DirectoryNotFoundException
+                                ? "missing_companion" : "access_failed" };
+                            throw;
+                        }
+                    });
+                    registered.Add((stream.Name, source));
                 }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    issues.Add(Issue("open", "access_failed"));
+                }
             }
             else if (ext == "TFC")
             {
                 if (multi && textureCaches[Path.GetFileNameWithoutExtension(file.Name)] > 1)
-                    archives++;
+                    issues.Add(Issue("register", "cache_conflict"));
                 else
                     Provider.RegisterTextureCache(file);
             }
@@ -219,13 +254,12 @@ public sealed class GameMount : IDisposable
                 new FGuid(pair.Key.ToString("N")), new FAesKey(Convert.FromHexString(pair.Value)))));
         }
         cancellation.ThrowIfCancellationRequested();
-        if (Provider.MountedVfs.Count == 0 && !loose.Any(file => file.IsUePackage))
-            throw new InvalidDataException();
+        Usable = Provider.MountedVfs.Count > 0 || loose.Any(file => file.IsUePackage);
 
         if (multi) ResolveSources(snapshot, loose);
         foreach (var reader in Provider.MountedVfs.OrderBy(r => r.Path, StringComparer.Ordinal))
             hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { reader.Path, reader.MountPoint, reader.ReadOrder, reader.FileCount }));
-        var mounted = Provider.MountedVfs.Count;
+        var mounted = Provider.MountedVfs.Select(reader => reader.Path).ToHashSet(StringComparer.Ordinal);
         // CUE4Parse loads script metadata before skipping readers without a directory index.
         // GlobalData has no source identity, so only credit an unambiguous reader.
         if (Provider.GlobalData != null)
@@ -235,9 +269,23 @@ public sealed class GameMount : IDisposable
                                  reader.Name.Equals("global_console_win.utoc", StringComparison.OrdinalIgnoreCase))
                 .Take(2).ToArray();
             if (globals is [{ HasDirectoryIndex: false, TocResource.ChunkIds: [{ ChunkType: (byte)EIoChunkType5.ScriptObjects }] }])
-                mounted++;
+                mounted.Add(globals[0].Path);
         }
-        return new MountInfo(Convert.ToHexString(hash.GetHashAndReset()), mounted, archives - mounted + snapshot.Missing.Length,
+        var unloaded = Provider.UnloadedVfs.ToDictionary(reader => reader.Path, StringComparer.Ordinal);
+        foreach (var (path, source) in registered)
+        {
+            if (mounted.Contains(path)) continue;
+            if (!unloaded.TryGetValue(path, out var reader))
+            {
+                issues.Add(source);
+                continue;
+            }
+            var missingKey = reader.IsEncrypted && Provider.CustomEncryption == null &&
+                snapshot.Keys?.ContainsKey(Guid.Parse(reader.EncryptionKeyGuid.ToString())) != true;
+            issues.Add(source with { Stage = "mount", Reason = missingKey ? "missing_key" :
+                !reader.HasDirectoryIndex ? "unsupported" : "unknown" });
+        }
+        return new MountInfo(Convert.ToHexString(hash.GetHashAndReset()), mounted.Count, issues.Count,
             loose.Count, Provider.MappingsContainer?.MappingsForGame != null)
         {
             UnavailableRoots = snapshot.Missing,

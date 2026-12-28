@@ -32,11 +32,11 @@ public sealed class AgentBudgetTests(CliHost host, ITestOutputHelper output) : C
 
     [Theory]
     [InlineData("--help", 1250)]
-    [InlineData("info --help", 1300)]
+    [InlineData("info --help", 1600)]
     [InlineData("search --help", 3550)]
     [InlineData("inspect --help", 5050)]
     [InlineData("export --help", 7600)]
-    [InlineData("schema info", 2850)]
+    [InlineData("schema info", 3650)]
     [InlineData("schema search", 11300)]
     [InlineData("schema inspect", 11800)]
     [InlineData("schema export", 15500)]
