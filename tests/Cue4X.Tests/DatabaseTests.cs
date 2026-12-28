@@ -12,6 +12,45 @@ namespace Cue4X.Tests;
 
 public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
 {
+    [Fact]
+    public async Task PartialMountDistinguishesMissingTableFromInvisibleFile()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","roots":["data","missing"]}""");
+            var root = directory.CreateSubdirectory("data");
+            File.WriteAllBytes(Path.Combine(root.FullName, "stub.uasset"), [0]);
+            Create(Path.Combine(root.FullName, "Text.db"), "CREATE TABLE terms(id); INSERT INTO terms VALUES(7);");
+            var search = await Run(["search", "--kind", "file", "--ext", "db"], profile: profile);
+            var id = JsonLine(search.Stdout).GetProperty("items")[0].GetProperty("id").GetString()!;
+            foreach (var table in new[] { "terms", "Terms", "other", "invisible" })
+            {
+                var target = table == "invisible" ? id.Replace("Text.db", "Other.db") : id;
+                string[] args = ["inspect", target, "--table", table];
+                var result = await Run(args, profile: profile);
+                Assert.Equal(result, await Run([.. args, "--no-daemon"], profile: profile));
+                Assert.Equal(6, result.Exit);
+                var diagnostic = JsonLine(result.Stderr);
+                Assert.Equal("partial", diagnostic.GetProperty("code").GetString());
+                if (table == "terms")
+                    Assert.Equal(7, JsonLine(result.Stdout).GetProperty("items")[0].GetProperty("values").GetProperty("id").GetInt32());
+                else Assert.Empty(result.Stdout);
+                if (table is "terms" or "invisible")
+                    Assert.False(diagnostic.TryGetProperty("cause", out _));
+                else
+                {
+                    var cause = diagnostic.GetProperty("cause");
+                    Assert.Equal("not_found", cause.GetProperty("code").GetString());
+                    Assert.Equal("--table", cause.GetProperty("field").GetString());
+                    Assert.Equal(1, diagnostic.GetProperty("coverage").GetProperty("skipped").GetInt32());
+                }
+            }
+        }
+        finally { directory.Delete(true); }
+    }
+
     [Theory]
     [InlineData("--where")]
     [InlineData("--where", "id=1", "--where")]

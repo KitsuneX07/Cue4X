@@ -229,6 +229,11 @@ For example, `search Shield --fields type` exits 2 with empty stdout and this di
 For preview, export and export receipts from jobs result, use the diagnostic code to decide how to recover. Failed items include a message and hint alongside code and the original item identity. A known stage may appear as `stage` (`mount`, `selection` or `decode`). A mount diagnostic may include `unavailable`, the integer archive count reported by that mount. Check coverage with info. For partial results, read failed items even when the summary covers more than the current page. Only `vgmstream_missing` and `radadec_missing` indicate the corresponding missing decoder. Obtain explicit user approval before installing tools.
 - When only part of the mount is available, return useful discovery results with `partial:true`, `coverage` counts (`scanned`, `skipped`) and exit 6, even for an empty page. With no usable mount, fail with exit 5. Never turn incomplete coverage into a definitive absence.
 
+For a table missing from an opened SQLite database, check the exact spelling with
+`inspect ID`. Complete mounts return `not_found` with `field:"--table"`. Partial mounts
+keep exit 6 and `partial` with `coverage` and a `cause` carrying that code and field on stderr.
+An invisible file cannot establish whether a table exists.
+
 ### Preview
 
 With PowerShell and a configured profile, choose cell 2 after reading the PNG at `$sheet.path`:
