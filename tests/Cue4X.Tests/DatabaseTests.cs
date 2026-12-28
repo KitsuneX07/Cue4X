@@ -79,7 +79,17 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
             var result = await Run(independent ? [.. args, "--no-daemon"] : args, directory.FullName, config, profile);
             Assert.True(result.Exit == exit, result.Stderr);
             if (code == null) Assert.Empty(result.Stderr);
-            else Assert.Equal(code, JsonLine(result.Stderr).GetProperty("code").GetString());
+            else
+            {
+                var diagnostic = JsonLine(result.Stderr);
+                Assert.Equal(code, diagnostic.GetProperty("code").GetString());
+                if (code == "database_too_large")
+                {
+                    Assert.Equal(67108865, diagnostic.GetProperty("actualBytes").GetInt64());
+                    Assert.Equal(67108864, diagnostic.GetProperty("maxBytes").GetInt64());
+                    Assert.Contains("--format raw", diagnostic.GetProperty("hint").GetString());
+                }
+            }
             if (exit is 0 or 6) return JsonLine(result.Stdout);
             Assert.Empty(result.Stdout);
             return default;
@@ -100,6 +110,8 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
             Create(Path.Combine(root.FullName, "Many.db3"), string.Join(" ", Enumerable.Range(0, 21)
                 .Select(i => $"CREATE TABLE t{i:D2}(k INTEGER PRIMARY KEY);")));
             File.WriteAllBytes(Path.Combine(root.FullName, "Bad.db"), new byte[512]);
+            using (var large = File.Create(Path.Combine(root.FullName, "Large.db")))
+                large.SetLength(DatabaseInspection.MaxBytes + 1);
             var files = (await Check(0, null, "search", "--kind", "file", "--limit", "100")).GetProperty("items").EnumerateArray()
                 .ToDictionary(item => Path.GetFileName(item.GetProperty("path").GetString()!), item => item.GetProperty("id").GetString()!);
             var id = files["Terms.sqlite"];
@@ -137,6 +149,13 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
             await Check(3, "not_found", "inspect", id, "--table", "other");
             await Check(5, "decode_failed", "inspect", files["Bad.db"]);
             var list = Path.Combine(directory.FullName, "ids.txt");
+            await Check(5, "database_too_large", "inspect", files["Large.db"], "--table", "missing");
+            File.WriteAllLines(list, [id, files["Large.db"]]);
+            var oversized = (await Check(6, "partial", "inspect", "--ids-file", list)).GetProperty("items")[1].GetProperty("error");
+            Assert.Equal("database_too_large", oversized.GetProperty("code").GetString());
+            Assert.Equal(67108865, oversized.GetProperty("actualBytes").GetInt64());
+            Assert.Equal(67108864, oversized.GetProperty("maxBytes").GetInt64());
+            Assert.Contains("--format raw", oversized.GetProperty("hint").GetString());
             File.WriteAllLines(list, [id, files["Readme.md"], files["Bad.db"]]);
             var mixed = (await Check(6, "partial", "inspect", "--ids-file", list)).GetProperty("items");
             Assert.Equal("tags", mixed[0].GetProperty("result").GetProperty("items")[0].GetProperty("table").GetString());
@@ -150,7 +169,7 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
             Assert.Equal(20, inner.GetProperty("items").GetArrayLength());
             var remaining = await Check(0, null, "inspect", files["Many.db3"], "--cursor", inner.GetProperty("next").GetString()!);
             Assert.Equal("t20", remaining.GetProperty("items")[0].GetProperty("table").GetString());
-            Assert.Equal(4, root.GetFiles().Length);
+            Assert.Equal(5, root.GetFiles().Length);
         }
         finally
         {
@@ -294,7 +313,8 @@ public sealed class DatabaseTests(CliHost host) : CliTestBase(host)
         header[18] = header[19] = 1;
         string Error(GameFile file) => Assert.Throws<SelectionError>(() => DatabaseInspection.Read(file, new(), 0, 1)).Code;
         Assert.Equal("unsupported", Error(new Mounted("a.json", header)));
-        Assert.Equal("unsupported", Error(new Mounted("a.db", header, 65 * 1024 * 1024)));
+        Assert.Equal("decode_failed", Error(new Mounted("a.db", header, 64 * 1024 * 1024)));
+        Assert.Equal("database_too_large", Error(new Mounted("a.db", header, 64 * 1024 * 1024 + 1)));
         Assert.Equal("decode_failed", Error(new Mounted("a.db", new byte[512])));
         Assert.Equal("decode_failed", Error(new Mounted("a.db", header)));
         header[18] = 2;
