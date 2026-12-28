@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.Text;
 using Cue4X.Cli;
 
@@ -60,8 +61,13 @@ static int Run(string[] args)
     if (parsed.Errors.Count > 0)
     {
         if (parsed.CommandResult.Command is CliCommand task)
+        {
+            if (Discovery.Path(task) == "export" && MissingRequiredOption(parsed, "--output"))
+                return Output.Error(Exit.InvalidRequest, "invalid_argument", "Missing required option --output.",
+                    "Add --output <dir>. Example: cue4x export <id> --format <format> --output <dir>.", "--output");
             return Output.Error(Exit.InvalidRequest, "invalid_argument", "Invalid arguments.",
                 $"Run cue4x help {Discovery.Path(task)} for valid arguments.");
+        }
         return Output.Invalid("Unknown command or invalid arguments.");
     }
     if (parsed.GetValue(version))
@@ -76,3 +82,7 @@ static int Run(string[] args)
         return Discovery.Help(parsed.CommandResult.Command);
     return parsed.Invoke(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
 }
+
+static bool MissingRequiredOption(ParseResult parsed, string name) =>
+    parsed.Errors.Any(error => error.SymbolResult is OptionResult { Implicit: true } result &&
+        result.Option.Required && result.Option.Name == name);

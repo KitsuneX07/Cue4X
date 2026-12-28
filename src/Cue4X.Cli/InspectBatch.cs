@@ -10,7 +10,9 @@ internal static partial class Inspect
         bool independent, CancellationToken cancellation)
     {
         var ids = BatchInput.Read(file);
-        if (ids == null) return Output.Invalid("Supply 1–10000 UTF-8 IDs, one per line, up to 4 MiB.");
+        if (ids == null)
+            return Output.Invalid("Invalid --ids-file: supply 1–10000 UTF-8 IDs, one per line, up to 4 MiB.",
+                "Write 1–10000 UTF-8 IDs to a file, then run cue4x inspect --ids-file <file>.", "--ids-file");
         var key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { ids, scan })));
         var version = token?.Split('.')[0] ?? "";
         if (token != null && !ResourceId.ValidVersion(version)) return Paging.InvalidCursor();
