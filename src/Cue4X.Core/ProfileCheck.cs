@@ -3,21 +3,38 @@ using CUE4Parse.MappingsProvider.Usmap;
 
 namespace Cue4X.Core;
 
+public sealed record ConfiguredKeys(bool Main, int Dynamic);
+
 public sealed record ProfileCheck(string Game, bool Root, bool? Mappings, bool? KeysFile)
 {
-    public static ProfileCheck Check(LocalProfile profile) => new(profile.Game,
-        profile.Roots.All(root => Available(() =>
-        {
-            using var entries = Directory.EnumerateFileSystemEntries(root).GetEnumerator();
-            entries.MoveNext();
-            return true;
-        })),
-        profile.Mappings is null && (profile.KeyCache is null || profile.MappingsEndpoint is null) ? null : Available(() =>
-        {
-            using var input = new MemoryStream(profile.MappingBytes()!);
-            return new UsmapParser(input).Mappings != null;
-        }),
-        profile.KeysFile is null && profile.KeysEndpoint is null ? null : Available(() => profile.Keys().Count > 0));
+    public ConfiguredKeys? Keys { get; init; }
+
+    public static ConfiguredKeys? CountKeys(LocalProfile profile)
+    {
+        if (!profile.HasKeys) return null;
+        var keys = profile.Keys();
+        var main = keys.ContainsKey(Guid.Empty);
+        return new(main, keys.Count - (main ? 1 : 0));
+    }
+
+    public static ProfileCheck Check(LocalProfile profile)
+    {
+        ConfiguredKeys? keys = null;
+        bool? valid = profile.HasKeys ? Available(() => (keys = CountKeys(profile)) != null) : null;
+        return new(profile.Game,
+            profile.Roots.All(root => Available(() =>
+            {
+                using var entries = Directory.EnumerateFileSystemEntries(root).GetEnumerator();
+                entries.MoveNext();
+                return true;
+            })),
+            profile.Mappings is null && (profile.KeyCache is null || profile.MappingsEndpoint is null) ? null : Available(() =>
+            {
+                using var input = new MemoryStream(profile.MappingBytes()!);
+                return new UsmapParser(input).Mappings != null;
+            }),
+            valid) { Keys = keys };
+    }
 
     private static bool Available(Func<bool> read)
     {

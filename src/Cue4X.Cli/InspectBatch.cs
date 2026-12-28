@@ -58,6 +58,7 @@ internal static partial class Inspect
             if (!cache.TryGetValue(target, out var row))
             {
                 row = new() { ["id"] = target };
+                long? actualBytes = null;
                 string? code = null;
                 try
                 {
@@ -66,6 +67,7 @@ internal static partial class Inspect
                     var cross = scan && !id.IsPackage && Path.GetExtension(id.Path).ToLowerInvariant() is ".bnk" or ".pck";
                     var query = new Query(id.ToString(), [], 0, 20, fields, null, null, CrossBank: cross);
                     var page = query.Read(mount, () => index, cancellation, batch: batch);
+                    actualBytes = page.ActualBytes;
                     if (page.Error != null)
                         code = page.Error == "not_found" && mount.Info.Partial ? "partial" : page.Error;
                     else
@@ -76,7 +78,9 @@ internal static partial class Inspect
                 if (code != null)
                 {
                     firstError ??= code;
-                    row["error"] = new { code };
+                    row["error"] = actualBytes.HasValue
+                        ? new { code, actualBytes, maxBytes = DatabaseInspection.MaxBytes, hint = RawHint }
+                        : new { code };
                 }
                 cache.Add(target, row);
             }

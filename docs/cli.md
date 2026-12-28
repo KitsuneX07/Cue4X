@@ -153,6 +153,13 @@ Use `--limit` and repeat with `--cursor` from `next` until null. Counts cover al
 Exit 6 means partial coverage. On exit 5, check stdout for diagnostics even when no mount
 was usable. Failures before source discovery can leave stdout empty. Run mapping probes separately.
 
+When configured, `profile check` and a successful endpoint refresh report `keys.main`
+(presence) and `keys.dynamic` (valid non-main entries). With no source, `keys` is null.
+`keysFile` keeps its offline availability meaning. In `info --explain`, `keys.required`
+counts registered sources needing an external key for their index. `matched` counts
+those with a corresponding configuration and `missing` counts the rest. A match
+does not establish that the archive opened successfully.
+
 ### Mapping evidence
 
 Use `cue4x profile check ./demo.json` for offline availability and parsing. In `cue4x info`, `mappings:true` confirms that the mount loaded a table. To investigate actual use, run `cue4x info --profile ./demo.json --probe-mappings`. Only this option adds `mappingProbe`. It uses local inputs and up to two additional isolated mounts shared across the sample. A broken configured mapping still fails the mount. A skipped archive still gives partial output and exit 6.
@@ -221,6 +228,11 @@ For example, `search Shield --fields type` exits 2 with empty stdout and this di
 
 For preview, export and export receipts from jobs result, use the diagnostic code to decide how to recover. Failed items include a message and hint alongside code and the original item identity. A known stage may appear as `stage` (`mount`, `selection` or `decode`). A mount diagnostic may include `unavailable`, the integer archive count reported by that mount. Check coverage with info. For partial results, read failed items even when the summary covers more than the current page. Only `vgmstream_missing` and `radadec_missing` indicate the corresponding missing decoder. Obtain explicit user approval before installing tools.
 - When only part of the mount is available, return useful discovery results with `partial:true`, `coverage` counts (`scanned`, `skipped`) and exit 6, even for an empty page. With no usable mount, fail with exit 5. Never turn incomplete coverage into a definitive absence.
+
+For a table missing from an opened SQLite database, check the exact spelling with
+`inspect ID`. Complete mounts return `not_found` with `field:"--table"`. Partial mounts
+keep exit 6 and `partial` with `coverage` and a `cause` carrying that code and field on stderr.
+An invisible file cannot establish whether a table exists.
 
 ### Preview
 
@@ -545,6 +557,10 @@ Standalone raw batch files now mirror the mounted path directly without an extra
 
 Package and conversion batch directories mirror each resource's mounted path including extension, then object slot when present. Repeated destinations fail even with overwrite. Review member receipts on incomplete raw groups. Retry failed IDs alone in a new list with a fresh output directory. A group publishes companions before its primary, each by atomic rename.
 
+For a compact synchronous receipt run `cue4x export --ids-file ids.txt --format raw --output ./out --manifest rows.jsonl --summary`. The stdout object reports succeeded and failed item counts, errors keyed by code, bytes across published files (including members of failed items), the absolute manifest path, partial and optional unavailable source count. Read the JSONL for individual receipts. Mixed results retain exit 6. When all items fail the summary still appears and stderr reports the first failure with its usual exit code. If manifest publication fails after writes, keep the full stdout items and reconcile their paths and artifacts before retrying (io_error, exit 6). Preflight errors can have empty stdout.
+
+Use `cue4x jobs result "$job" --failed --limit 20` for attempted export failures in input order. Repeat --failed with each resultNext cursor. A successful batch yields an empty items array. The partial flag, diagnostic and exit code describe the whole job even on empty pages. Check artifacts for members already published on failed or canceled items.
+
 Async export requires the daemon. Check packagesRead for attempts and succeeded/failed for terminal item counts. Use resultNext as --cursor on jobs result. Each page reports overall partial status. Cancellation stops at publication boundaries and retains receipts for attempted items, including published members. Queued cancellations have no receipts. Recheck job state before retrying after a lost reply. Results expire with the normal jobs history.
 
 ### Optional single-track decoding
@@ -569,3 +585,5 @@ Read stdout and stderr even on nonzero exit. Exit 6 preserves usable files and o
 Use --strict to require a complete mount and validate selections before writing. Runtime failures can leave published files. Positional duplicates and conflicting destinations reject the request. In a default ID manifest only the first occurrence attempts publication, even with overwrite. Later duplicates have individual failure receipts. Strict mode rejects duplicate manifests before publication.
 
 Use `cue4x inspect "$db" --find-blob TEXT` for exact UTF-8 bytes (1–256 UTF-16 units) in BLOBs only. Optionally restrict with `--table` and `--columns`. Each matching row lists up to eight overlapping blobMatches in column and byte order with column, zero-based offset, contextOffset and hex (up to 16 surrounding bytes per side). Excess matches set truncated. Follow next for subsequent rows even on empty budget pages.
+
+SQLite images above 67,108,864 bytes return database_too_large before reading the image. Single-ID diagnostics give actual and maximum bytes. Batch item errors include actualBytes, maxBytes and hint. Use `cue4x export "$db" --format raw --output ./original` to preserve the file.

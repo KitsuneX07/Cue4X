@@ -22,7 +22,7 @@ public static class DatabaseInspection
 {
     private sealed record DatabaseTable(string Name, DatabaseColumn[] Columns, bool WithoutRowid);
 
-    private const int MaxBytes = 64 * 1024 * 1024;
+    public const int MaxBytes = 64 * 1024 * 1024;
     private const int MaxRows = 500_000;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly Lazy<bool> Runtime = new(() =>
@@ -63,7 +63,7 @@ public static class DatabaseInspection
         CancellationToken cancellation = default)
     {
         if (!Supports(file.Path) || file.IsUePackage) throw new SelectionError("unsupported");
-        if (file.Size > MaxBytes) throw new SelectionError("unsupported");
+        if (file.Size > MaxBytes) throw new SelectionError("database_too_large");
         if (file.Size < 100) throw new SelectionError("decode_failed");
         var (column, values) = Validate(options, position, limit);
 

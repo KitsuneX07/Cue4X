@@ -229,6 +229,10 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
             Assert.Equal(rows[start..(start + 100)], page.Data!.Receipts!);
             Assert.Equal((int)Exit.Partial, Jobs.Call(() => page, start: start, count: 100));
         }
+        var filtered = queue.Read("result", job.Id, failedOnly: true);
+        Assert.Equal(rows[500], Assert.Single(filtered.Data!.Receipts!));
+        Assert.Equal(10000, filtered.Total);
+        Assert.Equal("invalid_cursor", queue.Read("result", job.Id, 1, failedOnly: true).Error);
         Assert.Equal("invalid_cursor", queue.Read("result", job.Id, 10000).Error);
     }
 
@@ -322,12 +326,12 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
     {
         using var queue = new JobQueue();
         var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var job = queue.Submit(token =>
+        var job = queue.Submit((token, _) =>
         {
             published.SetResult();
             token.WaitHandle.WaitOne(TimeSpan.FromSeconds(10));
             return new JobQueue.Result(Receipts: [new("first", true, "published", 42), new("second", false, Code: "canceled")]);
-        }).Job!;
+        }, "raw").Job!;
         await published.Task.WaitAsync(TimeSpan.FromSeconds(5));
         queue.Read("cancel", job.Id);
         queue.Dispose();
@@ -338,6 +342,10 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
         var result = queue.Read("result", job.Id);
         Assert.Equal("job_canceled", result.Error);
         Assert.Equal("published", result.Data!.Receipts![0].Path);
+        var failures = queue.Read("result", job.Id, failedOnly: true);
+        Assert.Equal("job_canceled", failures.Error);
+        Assert.Equal("second", Assert.Single(failures.Data!.Receipts!).Id);
+        Assert.Equal((int)Exit.Conflict, Jobs.Call(() => failures, failedOnly: true));
     }
 
     [Fact]
