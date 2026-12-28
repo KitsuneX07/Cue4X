@@ -36,6 +36,15 @@ Use the executable the user specified. When working from a trusted unpacked rele
 
 Keep the resolved absolute path in `$exe` across directory changes. In the examples, replace `cue4x` with `& $exe` in PowerShell. Check `cue4x --help` and the live contract (for example, `cue4x schema search`) before choosing arguments, projections or conversions. Capture the exit code immediately. Parse JSON stdout even on failure and read stderr separately. Use `cue4x schema inspect` to distinguish package rows, children and selected leaves.
 
+Save the exit code before parsing anything, and keep stdout and stderr in separate files:
+
+```powershell
+& $exe search Shield > stdout.json 2> stderr.json
+$code = $LASTEXITCODE
+```
+
+Before proposing a CLI improvement or reporting a gap, even when the feedback stays in this session, verify the actual CLI version (`cue4x --version`), the matching `--help` and the relevant `cue4x schema` output. State the supported usage and the exact limitation, and mark anything you could not check as unverified. Keep the original error diagnostics.
+
 ## Establish coverage
 
 1. Search the offline preset catalog by title or known engine version. For example, `cue4x games search UE4_27` looks up a version. Prefer a matching specialized ID. Fall back to a generic preset only with evidence for that engine version. Resolve ambiguous builds with the user.
@@ -50,11 +59,49 @@ Keep the resolved absolute path in `$exe` across directory changes. In the examp
 
 Read `cue4x schema search` for required fields by mode, then [Search and inspect](references/search.md) for the selection and verification workflows: filters and scope, property and text scans, SQLite files, references and path verification.
 
+Pick the shortest reliable path from what the user already knows:
+
+- Known object ID and format: export directly.
+- Known path list: verify or batch with `--paths-file` or `--ids-file`.
+- Known attribute and value: scan a narrow scope and confirm the returned `id` and `at`.
+- Wide scope with unknown names: narrow with the index first (`--under`, `--ext`, `--group` counts) before any scan.
+
 Start narrow. Follow `next` with the same options and cursor until enough evidence is available. Pass each returned ID unchanged as one quoted argument. An empty result is evidence only when scope and scan coverage are complete.
+
+Two calls locate and confirm a property value, for example Shield with `Score = 51`:
+
+```powershell
+$hit = & $exe search Shield --scan properties --property Score --value 51 | ConvertFrom-Json
+& $exe inspect $hit.items[0].id --at $hit.items[0].at
+```
+
+The second call reads `selected.value` at the returned selector. Do not guess the selector or reuse one from another mount.
+
+For bulk discovery request only IDs. Plain search supports `--fields id`; each resource item then contains only its `id`, while `next`, `partial` and `coverage` stay available. Check the allowed `--fields` values in `cue4x schema search`. `--group` (directory or size from the index, or type with `--scan exports`) excludes `--fields`; pick counts or projections, never both in one query.
+
+```powershell
+$ids = [System.Collections.Generic.List[string]]::new()
+$cursor = $null
+do {
+    $pageArgs = @('search', '--kind', 'file', '--ext', 'db', '--fields', 'id', '--limit', '100')
+    if ($cursor) { $pageArgs += @('--cursor', $cursor) }
+    & $exe @pageArgs > stdout.json 2> stderr.json
+    $code = $LASTEXITCODE
+    if ($code -ne 0 -and $code -ne 6) { Get-Content stderr.json; break }
+    $page = Get-Content stdout.json -Raw | ConvertFrom-Json
+    $ids.AddRange([string[]]$page.items.id)
+    $cursor = $page.next
+} while ($cursor)
+Set-Content ids.txt $ids
+```
+
+Exit 6 keeps usable rows on stdout; report incomplete coverage before using the page. Pass `ids.txt` to `cue4x inspect --ids-file ids.txt --limit 10`, or inspect one found database with `cue4x inspect "$db"` to read its tables and columns.
 
 ## Choose the export
 
 Run `cue4x schema inspect` to distinguish package rows, children and selected leaves. Copy the package row's object ID and look up its type in `cue4x schema export` under `result.modes.object.formats`. Check the format description and constraints before writing. Use `cue4x schema preview` to choose image or audio fields and `cue4x schema refs` to check import scope.
+
+Use `raw` to preserve mounted bytes unchanged: for formats without a writer or decoder, after `unsupported` or `decode_failed`, and whenever a conversion would lose data the user needs. Write conversions to a separate output directory and keep raw copies alongside them.
 
 Then follow the task reference for the object type. Give export a fresh output directory. Verify each successful ID, written flag, path and byte count against the file. On partial success (6), retain successes and isolate failed IDs by code. For an occupied path, retry only the failed selection in a fresh directory. Require explicit permission to overwrite. Stop if correction needs new inputs. Report what was written and what failed.
 
