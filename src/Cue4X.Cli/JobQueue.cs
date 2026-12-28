@@ -178,12 +178,13 @@ internal sealed class JobQueue : IDisposable
                     Total: receipts.Length, Succeeded: job.Status.Succeeded, FirstError: receipts.FirstOrDefault()?.Code,
                     MountChange: receipts.FirstOrDefault()?.MountChange);
             }
+            if (job.Status.State is "queued" or "running") return new(Job: job.Status, Error: "job_pending");
             return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Unavailable, MountChange: job.MountChange, Hint: job.Hint, Error: job.Status.State switch
             {
                 "completed" => null,
                 "failed" => job.Status.Error,
                 "canceled" => "job_canceled",
-                _ => "job_pending"
+                _ => throw new InvalidOperationException()
             });
         }
     }
