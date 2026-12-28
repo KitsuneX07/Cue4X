@@ -23,7 +23,7 @@ internal static class Daemon
         Encoding.UTF8.GetBytes($"{WindowsIdentity.GetCurrent().User}|{Session}|{AssemblyFile.ToUpperInvariant()}|{Environment.ProcessPath}")));
 
     private sealed record Request(Guid Build, string Action, string? Profile = null, bool Saved = false,
-        Search.Filter? Filter = null, Inspect.Query? Inspection = null, string[]? Fields = null, string? Id = null, Export.Query? Export = null, Preview.Query? Preview = null, Versions.Query? Inventory = null, bool ProbeMappings = false, string? IndexHome = null, int Start = 0, int Count = 100);
+        Search.Filter? Filter = null, Inspect.Query? Inspection = null, string[]? Fields = null, string? Id = null, Export.Query? Export = null, Preview.Query? Preview = null, Versions.Query? Inventory = null, bool ProbeMappings = false, string? IndexHome = null, int Start = 0, int Count = 100, bool FailedOnly = false);
     internal sealed record Reply(bool Running, int Opens = 0, int Hits = 0, MountInfo? Info = null,
         bool Mismatch = false, Search.Page? Page = null, bool TimedOut = false, Inspect.Page? Inspection = null, JobQueue.Response? Jobs = null, Export.Result? Export = null, Preview.Result? Preview = null, bool More = false)
     {
@@ -79,11 +79,11 @@ internal static class Daemon
     }
 
     public static JobQueue.Response Jobs(string action, CancellationToken token, string? id = null,
-        string? selection = null, Search.Filter? filter = null, string[]? fields = null, Versions.Query? inventory = null, Export.Query? export = null, int start = 0, int count = 100)
+        string? selection = null, Search.Filter? filter = null, string[]? fields = null, Versions.Query? inventory = null, Export.Query? export = null, int start = 0, int count = 100, bool failedOnly = false)
     {
         if (!Supported) throw new Unavailable();
         var request = new Request(Build, action, selection == null ? null : Profiles.Location(selection),
-            selection != null && !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), filter, Fields: fields, Id: id, Inventory: inventory, Export: export, IndexHome: Profiles.ConfigHome, Start: start, Count: count);
+            selection != null && !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), filter, Fields: fields, Id: id, Inventory: inventory, Export: export, IndexHome: Profiles.ConfigHome, Start: start, Count: count, FailedOnly: failedOnly);
         Reply reply;
         try { reply = Exchange(request, action is "submit" or "inventory", token); }
         catch (Exception) { throw new Unavailable(); }
@@ -93,7 +93,7 @@ internal static class Daemon
     }
 
     public static (MountInfo Info, Search.Page? Page, Inspect.Page? Inspection, Export.Result? Export, Preview.Result? Preview) Query(string selection, LocalProfile settings,
-        bool independent, Search.Filter? filter, CancellationToken cancellation, Inspect.Query? inspection = null, Export.Query? export = null, Preview.Query? preview = null, bool probeMappings = false)
+        bool independent, Search.Filter? filter, CancellationToken cancellation, Inspect.Query? inspection = null, Export.Query? export = null, Preview.Query? preview = null, bool probeMappings = false, int explainStart = 0, int explainCount = 0)
     {
         var file = Profiles.Location(selection);
         var indexHome = inspection?.Incoming == true || settings.Game == "GAME_CrystalOfAtlan" ? Profiles.ConfigHome : null;
@@ -106,11 +106,13 @@ internal static class Daemon
                 Environment.CurrentDirectory = AppContext.BaseDirectory;
             }
             using var session = new MountSession();
+            if (explainCount > 0)
+                return (session.Explain(settings, explainStart, explainCount, cancellation), null, null, null, null);
             return session.Use(settings, (mount, index) => (probeMappings ? MappingProbe.Run(settings, mount.Info, cancellation) : mount.Info, filter?.Find(mount, index, cancellation), inspection?.Read(mount, index, cancellation, indexHome == null ? null : IndexBuild.Location(file, settings, indexHome)), export?.Run(settings, mount, index, cancellation), preview?.Run(settings, mount, index)), cancellation);
         }
 
         var saved = !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
-        var request = new Request(Build, preview != null ? "preview" : export != null ? "export" : inspection != null ? "inspect" : filter == null ? "info" : "search", file, saved, filter, inspection, Export: export, Preview: preview, ProbeMappings: probeMappings, IndexHome: indexHome);
+        var request = new Request(Build, preview != null ? "preview" : export != null ? "export" : inspection != null ? "inspect" : filter == null ? "info" : "search", file, saved, filter, inspection, Export: export, Preview: preview, ProbeMappings: probeMappings, IndexHome: indexHome, Start: explainStart, Count: explainCount);
         Reply reply;
         try
         {
@@ -382,7 +384,7 @@ internal static class Daemon
             return new Reply(true, Mismatch: true);
 
         if (request.Action is "list" or "job-status" or "cancel" or "result")
-            return new Reply(true, Jobs: jobs.Read(request.Action, request.Id, request.Start, request.Count));
+            return new Reply(true, Jobs: jobs.Read(request.Action, request.Id, request.Start, request.Count, request.FailedOnly));
         if (request.Action == "submit" && request.Export is { } exportQuery)
             return new Reply(true, Jobs: jobs.Submit((token, progress) =>
             {
@@ -433,7 +435,9 @@ internal static class Daemon
                     (request.Action == "export") != (request.Export != null) ||
                     (request.Action == "inspect") != (request.Inspection != null))
                     throw new InvalidDataException();
-                if (request.ProbeMappings && request.Action == "info")
+                if (request.Action == "info" && request.Count is > 0 and <= 100)
+                    info = mounts.Explain(profile, request.Start, request.Count, cancellation);
+                else if (request.ProbeMappings && request.Action == "info")
                 {
                     lock (jobs.SerializationGate)
                         info = mounts.Use(profile, (mount, _) => MappingProbe.Run(profile, mount.Info, cancellation), cancellation);

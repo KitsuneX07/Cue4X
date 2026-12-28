@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.CommandLine;
 
 namespace Cue4X.Cli;
@@ -31,7 +33,63 @@ internal static class Discovery
     };
     private const string Recovery = "Branch on exit and stderr JSON code, never message text. Follow hint. For stale_id or a stale mount cursor, restart without --cursor, search again and inspect to confirm the target.";
 
-    public static int Show(Command root, string[] path, bool schema)
+    private static int Focus(CliCommand command, string? type, string? mode)
+    {
+        var shape = command.Result is Func<object> describe ? describe() : command.Result;
+        var result = JsonSerializer.SerializeToNode(shape, JsonSerializerOptions.Web);
+        var key = mode ?? "object";
+        if (result is not JsonObject detail || detail["modes"] is not JsonObject modes || modes[key] == null)
+            return Output.Invalid("Unknown mode. See schema " + Path(command) + " for exact mode names.");
+
+        var selected = modes[key]!;
+        modes.Clear();
+        modes[key] = selected;
+        if (type != null)
+        {
+            var formats = selected["formats"]!.AsObject();
+            if (formats[type] is not JsonArray specific)
+                return Output.Invalid("Unknown export type. See schema export for exact type names.");
+            formats.Clear();
+            formats[type] = specific;
+            if (selected["explicitOnly"]?.GetValue<string>() != type) selected.AsObject().Remove("explicitOnly");
+            selected.AsObject().Remove("cpp");
+            var applicable = specific.Select(value => value!.GetValue<string>()).ToHashSet();
+            if (detail["constraints"] is JsonObject constraints)
+            {
+                foreach (var option in constraints.Select(pair => pair.Key).ToArray())
+                {
+                    var keep = option switch
+                    {
+                        "--manifest" => true,
+                        "--quality" => applicable.Contains("jpeg") || applicable.Contains("webp"),
+                        "--mip" => type is "Texture2D" or "Texture2DArray" or "TextureCube",
+                        "--audio-format" => type == "SoundWave",
+                        "--streaming-level" => type == "World",
+                        "--lod" => type is "StaticMesh" or "SkeletalMesh" or "SplineMeshComponent",
+                        "--sockets" => type is "StaticMesh" or "SkeletalMesh" or "Skeleton",
+                        "--materials" => applicable.Contains("usda") && type is "StaticMesh" or "SkeletalMesh" or "World" or "SplineMeshComponent",
+                        "--nanite" => type == "StaticMesh",
+                        "--morph-targets" => type == "SkeletalMesh",
+                        _ => false
+                    };
+                    if (!keep) constraints.Remove(option);
+                }
+            }
+        }
+        else if (Path(command) == "search" && detail["constraints"] is JsonObject rules)
+        {
+            if (key != "text") rules.Remove("text");
+            if (key is not ("exports" or "properties")) rules.Remove("objects");
+            if (key is not ("exports" or "properties" or "text"))
+            {
+                rules.Remove("scan");
+                detail.Remove("scan");
+            }
+        }
+        return Output.Json(new { contractMajor = ContractMajor, command = Path(command), result });
+    }
+
+    public static int Show(Command root, string[] path, bool schema, string? type = null, string? mode = null)
     {
         var command = root;
         foreach (var name in path)
@@ -43,6 +101,12 @@ internal static class Discovery
 
         if (!schema)
             return Help(command);
+        if (type != null || mode != null)
+        {
+            if (command is not CliCommand selected || type != null && (mode != null || Path(selected) != "export"))
+                return Output.Invalid("Choose --type for schema export or --mode for one command.");
+            return Focus(selected, type, mode);
+        }
         var execution = new
         {
             exitCodes = ExitCodes, recovery = Recovery,

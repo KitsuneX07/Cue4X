@@ -144,7 +144,7 @@ internal sealed class JobQueue : IDisposable
             history.Remove(job);
     }
 
-    public Response Read(string action, string? id, int start = 0, int count = 100)
+    public Response Read(string action, string? id, int start = 0, int count = 100, bool failedOnly = false)
     {
         lock (pending)
         {
@@ -152,6 +152,7 @@ internal sealed class JobQueue : IDisposable
             if (action == "list") return new(Items: history.Select(j => j.Status).ToArray());
             var job = history.Find(j => j.Status.Id == id);
             if (job == null) return new(Error: "not_found");
+            if (failedOnly && job.ExportFormat == null) return new(Error: "invalid_argument");
             if (action == "cancel")
             {
                 if (job == running)
@@ -169,21 +170,25 @@ internal sealed class JobQueue : IDisposable
             if (action != "result") return new(job.Status);
             if (job.Data?.Receipts is { } receipts)
             {
-                if (start < 0 || count is < 1 or > 100 || start > 0 && start >= receipts.Length)
+                var length = failedOnly ? job.Status.Failed : receipts.Length;
+                if (start < 0 || count is < 1 or > 100 || start > 0 && start >= length)
                     return new(Error: "invalid_cursor");
-                var page = receipts.AsSpan(start, Math.Min(count, receipts.Length - start)).ToArray();
+                var page = failedOnly
+                    ? receipts.Where(item => !item.Written).Skip(start).Take(count).ToArray()
+                    : receipts.AsSpan(start, Math.Min(count, receipts.Length - start)).ToArray();
                 return new(Data: job.Data with { Receipts = page }, ExportFormat: job.ExportFormat,
                     Unavailable: job.Data.Skipped, Hint: job.Data.ReceiptHint,
                     Error: job.Status.State == "canceled" ? "job_canceled" : job.Data.ReceiptError,
                     Total: receipts.Length, Succeeded: job.Status.Succeeded, FirstError: receipts.FirstOrDefault()?.Code,
                     MountChange: receipts.FirstOrDefault()?.MountChange);
             }
+            if (job.Status.State is "queued" or "running") return new(Job: job.Status, Error: "job_pending");
             return new(Data: job.Data, ExportFormat: job.ExportFormat, Unavailable: job.Unavailable, MountChange: job.MountChange, Hint: job.Hint, Error: job.Status.State switch
             {
                 "completed" => null,
                 "failed" => job.Status.Error,
                 "canceled" => "job_canceled",
-                _ => "job_pending"
+                _ => throw new InvalidOperationException()
             });
         }
     }

@@ -12,8 +12,12 @@ Cue4X reads authorized Unreal Engine data through an offline C# CLI. This file c
 | Suspected bug, feature request or GitHub issue | [Reporting](references/reporting.md). Default to a sanitized local draft; public submission needs explicit user authorization. |
 | File locations, disk usage, privacy or retention | [Files on Windows](references/filesystem.md) |
 | Release checks, release notes, updates, cache cleanup or uninstalling | [Maintenance](references/maintenance.md). Only check for updates on request. |
-| Discovery, filtering, properties, SQLite files, references or path verification | [Search and inspect](references/search.md) |
+| Discovery, filtering, properties, references or path verification | [Search and inspect](references/search.md) |
+| SQLite files, find across IDs or BLOB lookup | [SQLite searches](references/sqlite.md) |
 | Slow searches, asynchronous exports or job polling | [Background jobs](references/jobs.md) |
+| Waiting for an async page | [Wait for an async page](references/wait.md) |
+| Focused schema queries by object type or mode | [Focused schema queries](references/schema.md) |
+| Large export review, summary or failed job items | [Review a large export](references/export-summary.md) |
 | Blueprint pseudocode, metadata, text, Lua, localization, shader caches, Verse, registries or embedded originals | [File formats](references/formats.md) |
 | Textures, sprites, flipbooks and image files | [Textures and images](references/textures.md) |
 | SoundWave, standalone tracks, CRI, FMOD or Wwise banks, optional audio tools | [Audio](references/audio.md) |
@@ -49,15 +53,19 @@ Before proposing a CLI improvement or reporting a gap, even when the feedback st
 
 1. Search the offline preset catalog by title or known engine version. For example, `cue4x games search UE4_27` looks up a version. Prefer a matching specialized ID. Fall back to a generic preset only with evidence for that engine version. Resolve ambiguous builds with the user.
 2. Use an authorized profile confined to the supplied root or write a private temporary JSON file with `root` and the exact returned `game` ID. For several authorized directories supply an ordered nonempty `roots` array in place of `root`. Relative inputs resolve beside that file. Add local `mappings` and `keysFile` paths only as supplied. Run `cue4x profile check ./demo.json` offline, substituting your file. Set `CUE4X_PROFILE` to its absolute path for subsequent calls in this task.
-   Check `cue4x schema profile check` for direct file fields. For an authorized named source with `mappingsEndpoint` or `keysEndpoint`, inspect `cue4x schema profile create` and use `cue4x profile create demo --from ./demo.json` offline, then check the saved name. For `invalid_field` inspect `field` and `hint` and confirm how the file was supplied before diagnosing endpoint support.
+   Check `cue4x schema profile check` for direct file fields. For an authorized named source with `mappingsEndpoint` or `keysEndpoint`, inspect `cue4x schema profile create` and use `cue4x profile create demo --from ./demo.json` offline, then check the saved name. For the `keysEndpoint` root object and nested path selection, follow [game profiles](https://github.com/KitsuneX07/Cue4X/blob/main/docs/game-profiles.md). For `invalid_field` inspect `field` and `hint` and confirm how the file was supplied before diagnosing endpoint support.
    For a supplied named Windows profile with a user-controlled authorized HTTPS `keysEndpoint`, run `cue4x profile check demo` offline. Only on explicit refresh authorization run `cue4x profile update demo`, then check again. Substitute the saved name. Check `keysFile` and `mappings` availability after a failure. Keep endpoint details private.
 3. Run `cue4x info` to test the actual mount. Compare `coverage.mounted`, `looseFiles` and `skipped` in info and search for the same version. Check `coverage.unavailableRoots` and narrow the directories on `globalConflict`. Limit claims to the configured directories even when `partial` is false. Check search for index-wide conflicts, which info leaves unmeasured. If loading fails, verify the preset, companion files and authorized inputs before proceeding. Search sees effective paths after patch overrides. Ambiguous paths can be omitted. Report skipped sources and conflicts even on empty pages. An incomplete mount cannot establish absence.
    The daemon can reuse partial mounts and hold submitted keys until eviction or shutdown. If access recovers without file changes, compare with `cue4x info --no-daemon` and use `cue4x daemon restart` to retry. Use `cue4x daemon stop` to release the mount immediately.
    Report profile check mappings as offline parsing and info mappings as mount loading. When asked to verify use, run `cue4x info --probe-mappings` with the same profile. It reuses local inputs and adds up to two isolated mounts. Report `status`, `scanned`, `truncated`, `attempted` and `succeeded`. Cite only `emptyTableMissingType` object IDs and property counts as evidence of use: the empty table failed on that class and the configured table decoded properties. Use inspect on that ID for follow-up. Report `missingType` as a missing class and `unknownPropertyIndex` as a sample conflict. Tagged objects, equal reads, generic errors and empty samples leave use unconfirmed. Keep `buildCompatibility` unknown and explain partial coverage.
 
+Report `coverage.ignored` (confirmed other formats) separately from skipped sources. For unavailable sources run `cue4x info --explain` with the same profile. Match each root number to the ordered directories. Check `reasons` and follow `next` with `--cursor` even on exit 5 or 6. Keep unknown causes unresolved.
+
+Compare configured key counts from `profile check` with source counts from `info --explain`. A match alone does not establish that a source mounted. Never report key values.
+
 ## Select the target
 
-Read `cue4x schema search` for required fields by mode, then [Search and inspect](references/search.md) for the selection and verification workflows: filters and scope, property and text scans, SQLite files, references and path verification.
+Read `cue4x schema search` for required fields by mode, then [Search and inspect](references/search.md) for the selection and verification workflows: filters and scope, property and text scans, references and path verification. For a mounted SQLite file follow [SQLite searches](references/sqlite.md).
 
 Pick the shortest reliable path from what the user already knows:
 
@@ -87,19 +95,20 @@ do {
     if ($cursor) { $pageArgs += @('--cursor', $cursor) }
     & $exe @pageArgs > stdout.json 2> stderr.json
     $code = $LASTEXITCODE
-    if ($code -ne 0 -and $code -ne 6) { Get-Content stderr.json; break }
+    if ($code -notin 0, 6) { Get-Content stderr.json -Raw; break }
     $page = Get-Content stdout.json -Raw | ConvertFrom-Json
-    $ids.AddRange([string[]]$page.items.id)
+    if ($page.items) { $ids.AddRange([string[]]$page.items.id) }
+    if ($code -ne 0) { Get-Content stderr.json -Raw }
     $cursor = $page.next
 } while ($cursor)
 Set-Content ids.txt $ids
 ```
 
-Exit 6 keeps usable rows on stdout; report incomplete coverage before using the page. Pass `ids.txt` to `cue4x inspect --ids-file ids.txt --limit 10`, or inspect one found database with `cue4x inspect "$db"` to read its tables and columns.
+An empty page still leaves `$page.items` unset, so only add IDs when items exist while `next` and `coverage` keep paging. Exit 6 keeps usable rows on stdout and diagnostics in stderr; report incomplete coverage before using the page. Pass `ids.txt` to `cue4x inspect --ids-file ids.txt --limit 10`. To search text across the discovered files, run `cue4x inspect --ids-file ids.txt --find "target text"`, then follow up with `--table` and `--find`; see [SQLite searches](references/sqlite.md).
 
 ## Choose the export
 
-Run `cue4x schema inspect` to distinguish package rows, children and selected leaves. Copy the package row's object ID and look up its type in `cue4x schema export` under `result.modes.object.formats`. Check the format description and constraints before writing. Use `cue4x schema preview` to choose image or audio fields and `cue4x schema refs` to check import scope.
+Run `cue4x schema inspect` to distinguish package rows, children and selected leaves. Copy the package row's object ID and look up its type in `cue4x schema export` under `result.modes.object.formats`. Check the format description and constraints before writing. Use `cue4x schema preview` to choose image or audio fields and `cue4x schema refs` to check import scope. For a single object type or result mode use [focused schema queries](references/schema.md) before requesting the full contract.
 
 Use `raw` to preserve mounted bytes unchanged: for formats without a writer or decoder, after `unsupported` or `decode_failed`, and whenever a conversion would lose data the user needs. Write conversions to a separate output directory and keep raw copies alongside them.
 

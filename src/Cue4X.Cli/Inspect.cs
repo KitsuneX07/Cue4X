@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.Text.Json;
 using Cue4X.Core;
 
@@ -21,7 +22,7 @@ internal static partial class Inspect
     public static Command Create()
     {
         var target = new Argument<string>("id") { Arity = ArgumentArity.ZeroOrOne, Description = "Standalone file ID or package ID from search or object ID from a package page." };
-        var manifest = new Option<string>("--ids-file") { Description = "Inspect root pages for 1–10000 UTF-8 IDs in order. --limit and --cursor page inputs. Mixed failures or incomplete coverage exit 6. All failed on a complete mount use the first error exit. Read stdout even on failure. Excludes ID, --entry, --at, --fields, --offset and --length." };
+        var manifest = new Option<string>("--ids-file") { Description = "Read 1–10000 UTF-8 IDs in order. Add --find for SQLite. --limit and --cursor page inputs. Mixed failures or incomplete coverage exit 6. For root pages all failed use the first error exit. Read stdout even on failure. Excludes ID, --entry, --at, --fields, --offset and --length." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
         var entry = new Option<int?>("--entry") { Description = "Copy index from a text hit on a table object. StringTable /0 key, /1 value. DataTable returns rowName and accepts row-relative --at." };
         var at = new Option<string>("--at") { Description = "Object or file child ordinals, e.g. /1/0. Copy at from a row." };
@@ -29,10 +30,11 @@ internal static partial class Inspect
         var offset = new Option<int?>("--offset") { Description = "Selected string start in Unicode scalars (default 0)." };
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
         var crossBank = new Option<bool>("--cross-bank") { Arity = ArgumentArity.Zero, Description = "BNK/PCK only. Scan mounted banks for v140 and v172 direct Play candidates by nonzero bank ID, Sound and media. Even one candidate cannot prove ownership." };
-        var table = new Option<string>("--table") { Description = "SQLite only. Exact table name for row preview or a narrower --find. Omit for schema." };
+        var table = new Option<string>("--table") { Description = "SQLite only. Exact case-sensitive name. Omit for schema. A missing table on a partial mount sets cause.field to --table." };
         var columns = new Option<string>("--columns") { Description = "SQLite only. Comma-separated exact column names (1–16) for --table or --find. Preview defaults to the first 16." };
-        var where = new Option<string>("--where") { Description = "SQLite --table only. COLUMN=VALUE matches exact text or invariant numeric spelling. No SQL. Excludes --find." };
-        var find = new Option<string>("--find") { Description = "SQLite only. Literal case-insensitive substring in TEXT cells across this database. Narrow with --table and --columns." };
+        var where = new Option<string[]>("--where") { Arity = ArgumentArity.OneOrMore, Description = "SQLite --table only. COLUMN=VALUE matches exact text or invariant numeric spelling. Repeat for alternatives on one column. No SQL. Excludes --find." };
+        var findBlob = new Option<string>("--find-blob") { Description = "SQLite only. Exact UTF-8 bytes in BLOBs. Narrow with --table and --columns." };
+        var find = new Option<string>("--find") { Description = "Case-insensitive SQLite TEXT substring. With --ids-file search listed databases only. With one ID narrow by --table or --columns." };
         var blobStrings = new Option<bool>("--blob-strings") { Arity = ArgumentArity.Zero, Description = "SQLite --table only. Up to 8 heuristic readable UTF-8 runs (4+ bytes, 64 scalars each) with byte offsets in the first 1024 BLOB bytes." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
@@ -40,18 +42,21 @@ internal static partial class Inspect
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
-                constraints = new { batch = "Use --ids-file alone or with --cross-bank for banks. Keep stdout and next on item failures. Mixed results or incomplete coverage exit 6 with partial. All failed on a complete mount use the first code. Each items row has id and result (root items and next or selected and nextOffset) or error.code. Continue inner next with the positional ID. Oversized results return result_too_large.", entry = "Optional zero-based object table index. DataTable children include rowName (256 scalar preview) at the response root. Keep --entry for paging and selection.", package = "Excludes --at, --offset and --length", selector = "--at uses 1-256 slash-prefixed zero-based ordinals", projection = "--fields retains id on package rows or at on other rows. Missing name is omitted. Projected type may be null." },
+                constraints = new { batch = "For root pages use --ids-file alone or with --cross-bank. Keep stdout and next on item failures. Mixed results or incomplete coverage exit 6 with partial. All failed on a complete mount use the first code. Each items row has id and result (root items and next or selected and nextOffset) or error.code. Continue inner next with the positional ID. Oversized results return result_too_large.", entry = "Optional zero-based object table index. DataTable children include rowName (256 scalar preview) at the response root. Keep --entry for paging and selection.", package = "Excludes --at, --offset and --length", selector = "--at uses 1-256 slash-prefixed zero-based ordinals", projection = "--fields retains id on package rows or at on other rows. Missing name is omitted. Projected type may be null." },
                 required = new[] { "partial", "coverage" },
                 modes = new
                 {
                     batch = new { required = new[] { "items", "next" }, itemRequired = new[] { "id" },
+                        find = "--ids-file FILE --find TEXT: id, status, hits (table, row, matches, snippets) or error. Follow next across rows and files. remaining counts unstarted IDs.",
                         result = "Root items, next and optional audioFormats, or selected with nextOffset for strings. Up to 20 children and 64 KiB of rows.",
                         error = "error.code per ID, including result_too_large. Check partial and coverage on the outer page." },
                     sqlite = new
                     {
                         required = new[] { "items", "database", "next" },
                         schema = "Mounted .db .db3 .sqlite .sqlite3 SQLite 3 files. Rows give table, withoutRowid and columns (name, type, primaryKey ordinal or 0).",
-                        preview = "--table NAME [--columns C1,C2] [--where COLUMN=VALUE] [--blob-strings]. Rows give table, row (zero-based scoped ordinal), values. BLOB bytes, hex, truncated and heuristicStrings (UTF-8, byte offset, text, truncated at 64 scalars or the 1024-byte scan boundary).",
+                        preview = "--table NAME [--columns C1,C2] [--where COLUMN=VALUE]... [--blob-strings]. Rows give table, row (zero-based scoped ordinal), values. BLOB bytes, hex, truncated and heuristicStrings (UTF-8, byte offset, text, truncated at 64 scalars or the 1024-byte scan boundary).",
+                        size = "database_too_large above 67108864 bytes. Batch error includes actualBytes, maxBytes and hint. Export raw.",
+                        findBlob = "--find-blob TEXT returns table, row, blobMatches (column, offset, contextOffset, hex).",
                         find = "--find TEXT [--table NAME] [--columns C1,C2]. Items include matches (TEXT column names). Use next even on empty pages.",
                         database = "tables, scanned, next (internal resume position), stoppedAt, reason (page or budget), truncated. A budget stop gives partial and exit 6."
                     },
@@ -84,13 +89,14 @@ internal static partial class Inspect
         {
             Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. SQLite 3 mounted files (.db .db3 .sqlite .sqlite3) use a read-only in-memory image up to 64 MiB. List tables by default. Use --table for rows or --find to search text. No user SQL. Text decoding is strict UTF-8 or BOM-marked UTF-16, rejects NUL bytes and never executes code or resolves links. Plain Lua source is inert text; compiled Lua bytecode (standard Lua 5.3 x64) needs a trusted absolute CUE4X_UNLUAC path to unluac.dll on Windows x64 for a read-only pseudocode preview (30 seconds, 8 MiB output). Shader, pipeline-cache, Verse path lookup and Oodle dictionary header readers expose metadata only; they never decode shader code, decompress dictionaries, execute content or load native libraries.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
-                "result_too_large", "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
+                "database_too_large", "result_too_large", "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
             Recovery = "Search again after data changes. Check mappings and payloads if decoding fails.",
             Fields = SelectableFields
         };
         command.Add(table);
         command.Add(columns);
         command.Add(where);
+        command.Add(findBlob);
         command.Add(find);
         command.Add(blobStrings);
         command.Add(independent);
@@ -117,14 +123,19 @@ internal static partial class Inspect
             try
             {
                 var scan = p.GetValue(crossBank);
-                var options = new DatabaseOptions(p.GetValue(table), p.GetValue(columns)?.Split(','), p.GetValue(where),
-                    p.GetValue(find), p.GetValue(blobStrings));
+                var options = new DatabaseOptions(p.GetValue(table), p.GetValue(columns)?.Split(','), p.GetValue(where) is { Length: > 0 } filters ? filters : null,
+                    p.GetValue(find), p.GetValue(blobStrings), p.GetValue(findBlob));
+                // Arity applies to the combined values across repeated occurrences.
+                if (p.Tokens.Count(t => t.Type == TokenType.Option && t.Value == where.Name) != (options.Where?.Length ?? 0))
+                    return Output.Invalid("Supply COLUMN=VALUE for each --where.");
                 var databaseFlags = options != new DatabaseOptions();
                 if (p.GetValue(manifest) is { } file)
                 {
                     if (p.GetValue(target) != null || ordinal != null || selector != null || start != null ||
-                        count != null || p.GetValue(fields) != null || databaseFlags)
-                        return Output.Invalid("Use --ids-file without a positional ID, selectors or fields.");
+                        count != null || p.GetValue(fields) != null || databaseFlags && (scan || options != new DatabaseOptions(Find: options.Find)))
+                        return Output.Invalid("Use --ids-file alone, with --find TEXT or with --cross-bank.");
+                    if (options.Find != null)
+                        return FindBatch(file, selection, options, size, token, p.GetValue(independent), cancellation);
                     return ReadBatch(file, selection, scan, size, token, p.GetValue(independent), cancellation);
                 }
                 if (p.GetValue(target) is not { } input) return Output.Invalid("Supply an ID or --ids-file.");
@@ -135,6 +146,7 @@ internal static partial class Inspect
                 if ((databaseFlags && !database) || database && (selector != null || start != null || count != null ||
                     p.GetValue(fields) != null || scan || ordinal != null))
                     return Output.Invalid("Use SQLite options only with one database file ID. Omit --fields, --at, --offset, --length, --entry and --cross-bank.");
+                if (database) DatabaseInspection.Validate(options, 0, size);
                 var package = id.IsPackage && id.Slot == null;
                 var slicing = start.HasValue || count.HasValue;
                 if (ordinal < 0 || ordinal != null && id.Slot == null || package && (selector != null || slicing) || start < 0 || count is < 1 or > 4096 ||
@@ -173,16 +185,31 @@ internal static partial class Inspect
                 if (result!.Error == "stale_id")
                     return ConversionError.Describe("stale_id", change: new(id.Version, info.Version)).Write(Exit.Conflict);
                 if (result.Error == "invalid_cursor") return Paging.InvalidCursor();
+                var coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable };
+                if (result.Error == "table_not_found")
+                {
+                    const string message = "SQLite table not found.";
+                    const string hint = "Run inspect ID without --table and copy the exact table name, including case.";
+                    if (!info.Partial) return Output.Error(Exit.NotFound, "not_found", message, hint, "--table");
+                    return Output.Diagnostic(Exit.Partial, new
+                    {
+                        code = "partial", message = "Some sources are unavailable.", hint, coverage,
+                        cause = new { code = "not_found", field = "--table", message }
+                    });
+                }
                 if (result.Error == "not_found" && info.Partial) return Partial();
-                if (database && result.Error == "not_found" && options.Table != null)
-                    return Output.Error(Exit.NotFound, "not_found", "File or SQLite table not found.",
-                        "Repeat search for the current ID and inspect it without options for exact table names.");
                 if (database && result.Error is "invalid_argument" or "invalid_field")
                     return Output.Error(Exit.InvalidRequest, result.Error, "Invalid SQLite selection.",
                         "List tables with inspect ID. Copy exact names. Choose --where COLUMN=VALUE with --table or use --find TEXT.");
+                if (result.Error == "database_too_large")
+                    return Output.Diagnostic(Exit.Unavailable, new
+                    {
+                        code = result.Error, message = "SQLite image exceeds the inspection limit.", hint = RawHint,
+                        actualBytes = result.ActualBytes, maxBytes = DatabaseInspection.MaxBytes
+                    });
                 if (database && result.Error is "unsupported" or "decode_failed")
                     return Output.Error(Exit.Unavailable, result.Error, "Cannot inspect this SQLite image.",
-                        "Check the SQLite 3 header, rollback journal format and 64 MiB limit. Narrow the scan or export raw bytes.");
+                        "Check the SQLite 3 header, rollback journal format. Narrow the scan or export raw bytes.");
                 if (!id.IsPackage && result.Error is ("unsupported" or "decode_failed"))
                     return Output.Error(Exit.Unavailable, result.Error, "Cannot read this mounted file.",
                         "Check the file format, encoding and size. Use raw export to preserve original bytes. For standard Lua 5.3 bytecode check CUE4X_UNLUAC and restart the daemon.");
@@ -190,7 +217,6 @@ internal static partial class Inspect
                     return Output.Error(Exit.Unavailable, result.Error, "Cannot decode this selection.",
                         "Verify mappings, parser preset and package payloads.");
                 if (result.Error != null) throw new SelectionError(result.Error);
-                var coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable };
                 if (result.Database != null)
                 {
                     var databasePage = result.Database;
@@ -224,6 +250,8 @@ internal static partial class Inspect
         return command;
     }
 
+    private const string RawHint = "Use cue4x export ID --format raw --output ./original.";
+
     private static int SelectionFailure(string code)
     {
         var exit = code switch
@@ -238,7 +266,7 @@ internal static partial class Inspect
     }
 
     internal sealed record Page(Dictionary<string, object?>[]? Items = null, bool More = false,
-        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null, string? Scope = null, int Outside = 0, int Failed = 0, string? Source = null, DatabaseCoverage? Database = null);
+        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null, string? Scope = null, int Outside = 0, int Failed = 0, string? Source = null, DatabaseCoverage? Database = null, long? ActualBytes = null, FindProgress? Progress = null);
 
     internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null, string[]? Targets = null, string? CursorVersion = null, DatabaseOptions? Database = null)
     {
@@ -250,7 +278,9 @@ internal static partial class Inspect
                     return new(Error: "invalid_argument");
                 if (Targets != null && CursorVersion is { Length: > 0 } && CursorVersion != mount.Info.Version)
                     return new(Error: "stale_cursor");
-                if (Targets != null) return Roots(mount, index(), Targets, CrossBank, cancellation);
+                if (Targets != null) return Database?.Find != null
+                    ? FindDatabases(mount, index(), Targets, Database, Position, Size, cancellation)
+                    : Roots(mount, index(), Targets, CrossBank, cancellation);
                 var id = ResourceId.Parse(Target);
                 if (Entry < 0 || Entry != null && (id.Slot == null || Incoming || CrossBank) ||
                     Path.Length > 256 || Fields.Length > 16 || id.IsPackage && id.Slot == null && Path.Length != 0 ||
@@ -276,8 +306,18 @@ internal static partial class Inspect
                 {
                     if (Path.Length != 0 || Start != null || Length != null || CrossBank || Entry != null)
                         return new(Error: "invalid_argument");
-                    var database = DatabaseInspection.Read(index().Resolve(Target).File, Database ?? new(), Position, Size, cancellation);
-                    return new(database.Items, database.Coverage.Next.HasValue, Database: database.Coverage);
+                    var file = index().Resolve(Target).File;
+                    if (file.Size > DatabaseInspection.MaxBytes)
+                        return new(Error: "database_too_large", ActualBytes: file.Size);
+                    try
+                    {
+                        var database = DatabaseInspection.Read(file, Database ?? new(), Position, Size, cancellation);
+                        return new(database.Items, database.Coverage.Next.HasValue, Database: database.Coverage);
+                    }
+                    catch (SelectionError error) when (error.Code == "not_found" && Database?.Table != null)
+                    {
+                        return new(Error: "table_not_found");
+                    }
                 }
                 if (Database != null) return new(Error: "invalid_argument");
                 var node = Inspection.Open(mount, index(), id, data => LuaDecoder.Decode(data, cancellation), CrossBank, Entry, batch).Select(Path);

@@ -29,8 +29,10 @@ static int Run(string[] args)
         Description = "Command path, one word per argument. Omit for the index."
     };
     var helpCommand = new CliCommand("help", "Show command help.", "cue4x help schema", "text") { target };
+    var schemaType = new Option<string>("--type") { Description = "Use schema export --type Texture2D. See schema export result.modes.object.formats for exact names." };
+    var schemaMode = new Option<string>("--mode") { Description = "Use schema search --mode properties. See schema COMMAND result.modes for exact names." };
     var schema = new CliCommand("schema", "Describe the CLI contract.", "cue4x schema help",
-        new { contractMajor = "integer", commands = "string[] (index)", command = "string (detail)" }) { target };
+        new { contractMajor = "integer", commands = "string[] (index)", command = "string (detail)" }) { target, schemaType, schemaMode };
     root.Add(helpCommand);
     root.Add(schema);
     root.Add(Storage.Paths());
@@ -51,7 +53,7 @@ static int Run(string[] args)
     root.Add(Daemon.Create());
     root.SetAction(_ => Discovery.Help(root));
     helpCommand.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], false));
-    schema.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], true));
+    schema.SetAction(p => Discovery.Show(root, p.GetValue(target) ?? [], true, p.GetValue(schemaType), p.GetValue(schemaMode)));
 
     var parsed = root.Parse(args, new ParserConfiguration { ResponseFileTokenReplacer = null });
     if (parsed.GetValue(help) && parsed.CommandResult.Command is CliCommand command &&

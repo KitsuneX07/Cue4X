@@ -139,6 +139,27 @@ For info and search, `coverage.sourceScope` is `profile-root`. Only recognized s
 
 Coverage counts sources. Each mounted archive and each indexed loose file contributes one to `scanned`. Each unavailable archive contributes one to `skipped`. A companion .ucas file belongs to its .utoc source. A loaded mapping sets `mappings` to true. Check individual properties separately. If no archive mounts and no loose package is available, expect `mount_failed`. Use `profile check` to diagnose missing local inputs.
 
+Info and search count confirmed foreign archives in `coverage.ignored`. They contribute
+to neither `scanned` nor `skipped`. An unregistered file with a ZIP local header,
+an end record and a readable central directory can be ignored. This bounded check
+covers standard ZIPs without comments (up to 4,096 entries and a 1 MiB directory).
+It does not extract files or verify payloads. Inconclusive checks still affect coverage.
+
+Run `cue4x info --explain` to count unavailable sources by reason and read `items` in pages.
+Match each `rootN` to the one-based position in the profile. Paths are relative to that directory,
+with `.` for a directory scan failure. A missing companion means the reader requested a file
+that could not be found. An unreadable archive without specific evidence stays `unknown`.
+Use `--limit` and repeat with `--cursor` from `next` until null. Counts cover all pages.
+Exit 6 means partial coverage. On exit 5, check stdout for diagnostics even when no mount
+was usable. Failures before source discovery can leave stdout empty. Run mapping probes separately.
+
+When configured, `profile check` and a successful endpoint refresh report `keys.main`
+(presence) and `keys.dynamic` (valid non-main entries). With no source, `keys` is null.
+`keysFile` keeps its offline availability meaning. In `info --explain`, `keys.required`
+counts registered sources needing an external key for their index. `matched` counts
+those with a corresponding configuration and `missing` counts the rest. A match
+does not establish that the archive opened successfully.
+
 ### Mapping evidence
 
 Use `cue4x profile check ./demo.json` for offline availability and parsing. In `cue4x info`, `mappings:true` confirms that the mount loaded a table. To investigate actual use, run `cue4x info --profile ./demo.json --probe-mappings`. Only this option adds `mappingProbe`. It uses local inputs and up to two additional isolated mounts shared across the sample. A broken configured mapping still fails the mount. A skipped archive still gives partial output and exit 6.
@@ -175,13 +196,13 @@ This assumes the installation stays quiescent during a call. The metadata token 
 cue4x search Shield --async --limit 5
 cue4x jobs list
 cue4x jobs status <id>
-cue4x jobs result <id> --limit 2
+cue4x jobs result <id> --wait --timeout 30 --limit 2
 cue4x jobs cancel <id>
 ```
 
 Accepted async submissions, status and cancel return a job with a random id, state and counts. Pass the top-level `id` positionally to status, cancel and result. Jobs reject --profile. List returns all retained jobs newest first. One worker owns a separate mount session (excluded from foreground opens and hits), with up to eight waiting requests (queue_full, exit 5, retry later). Jobs go from queued to running to completed or failed. Cancel removes queued work immediately or requests cooperative cancellation (poll until canceled, provider calls may take time). Terminal states are immutable. Canceled exports may retain receipts. Check writes before resubmission. A completed page may still report partial coverage (6) or conflicts (4). Counts measure published pages (succeeded) and failed attempts (failed), with no estimated total. Status succeeds even for failed work and reports its error code.
 
-Search result returns the synchronous page including coverage and diagnostics. Its extra resultNext cursor pages only within that snapshot via jobs result --cursor. Retry job_pending (4) later. Resubmit job_canceled (4), stale cursors or failed requests after correcting the cause. Reduce the search limit on result_too_large (5). Keep at most 16 terminal jobs (8 MiB for search results, export receipts paged by item) for up to five minutes or until daemon exit. Active jobs prevent idle shutdown and completion resets the 30 second clock. Stop and restart cancel and drain work and discard history. After exit, crash, eviction or expiry, list is empty for missing entries and lookup returns not_found (3). Resubmit explicitly.
+Search result returns the synchronous page including coverage and diagnostics. Its extra resultNext cursor pages only within that snapshot via jobs result --cursor. By default a pending result returns job_pending (4) immediately. With --wait the client retries for up to 30 seconds. Set --timeout to 1–3600 whole seconds with --wait. On timeout stdout is empty and stderr reports job_pending (4) with the last observed jobs status under `job`, including `job.id` and `job.state` (queued or running). If the daemon never responds before the deadline, expect daemon_unavailable (5). The job continues. Retry with the same ID and cursor. Resubmit job_canceled (4), stale cursors or failed requests after correcting the cause. Reduce the search limit on result_too_large (5). Keep at most 16 terminal jobs (8 MiB for search results, export receipts paged by item) for up to five minutes or until daemon exit. Active jobs prevent idle shutdown and completion resets the 30 second clock. Stop and restart cancel and drain work and discard history. After exit, crash, eviction or expiry, list is empty for missing entries and lookup returns not_found (3). Resubmit explicitly.
 
 ## Output and recovery
 
@@ -207,6 +228,21 @@ For example, `search Shield --fields type` exits 2 with empty stdout and this di
 
 For preview, export and export receipts from jobs result, use the diagnostic code to decide how to recover. Failed items include a message and hint alongside code and the original item identity. A known stage may appear as `stage` (`mount`, `selection` or `decode`). A mount diagnostic may include `unavailable`, the integer archive count reported by that mount. Check coverage with info. For partial results, read failed items even when the summary covers more than the current page. Only `vgmstream_missing` and `radadec_missing` indicate the corresponding missing decoder. Obtain explicit user approval before installing tools.
 - When only part of the mount is available, return useful discovery results with `partial:true`, `coverage` counts (`scanned`, `skipped`) and exit 6, even for an empty page. With no usable mount, fail with exit 5. Never turn incomplete coverage into a definitive absence.
+
+To search a list of mounted SQLite files, run `cue4x inspect --ids-file databases.txt --find "target text"`.
+Only the supplied IDs are opened. Each item has its ID and a page status of `matched`,
+`no_match`, `incomplete` or `failed`. Check `error.code` for each failure. Hits include table,
+zero-based scoped row, matching column names and text around the first hit in up to four
+columns. The row ordinal can be checked using the same unfiltered database search scope.
+Each result row or database without hits uses one slot in `--limit`. `remaining` counts
+unstarted list entries. Follow `next` even at zero remaining to finish the current file.
+Each call opens at most 64 MiB of database images. Exit 6 indicates a budget stop,
+incomplete coverage or a failed entry. Reuse the exact list and query for continuation.
+
+For a table missing from an opened SQLite database, check the exact spelling with
+`inspect ID`. Complete mounts return `not_found` with `field:"--table"`. Partial mounts
+keep exit 6 and `partial` with `coverage` and a `cause` carrying that code and field on stderr.
+An invisible file cannot establish whether a table exists.
 
 ### Preview
 
@@ -257,7 +293,7 @@ Use a mounted standalone .db, .db3, .sqlite or .sqlite3 file up to 64 MiB with t
 
 The root lists ordinary tables in ordinal name order. Each item gives table, withoutRowid and columns with name, declared type and primaryKey (one-based key position, zero for other columns). The scope excludes views, virtual and shadow tables, internal tables and generated columns. Schema limits are 256 tables, 4096 ordinary columns in total, 128 per table, and 256 UTF-8 bytes per name or type. A mixed `--ids-file` page includes the database root. Use its inner next with that single ID. SQLite-specific flags require a single ID and exclude regular selectors and projections.
 
-Use exact names. Rows follow the mounted primary tree in rowid order or the primary key order for WITHOUT ROWID. The zero-based row is a scoped scan ordinal before filtering. Preview returns the first 16 ordinary columns by default. Use `--columns` to select 1–16 distinct comma-separated names in order. The equality filter matches exact text or the invariant decimal representation of a number. NULL and BLOB do not match. Use a single COLUMN=VALUE argument up to 1024 characters.
+Use exact names. Rows follow the mounted primary tree in rowid order or the primary key order for WITHOUT ROWID. The zero-based row is a scoped scan ordinal before filtering. Preview returns the first 16 ordinary columns by default. Use `--columns` to select 1–16 distinct comma-separated names in order. The equality filter matches exact text or the invariant decimal representation of a number. NULL and BLOB do not match. Repeat `--where COLUMN=VALUE` on the same exact column for alternatives (up to 1024 characters per argument). Each matching row appears once in scan order. An empty value matches empty text. Even for primary keys and unique indexes, one traversal preserves pre-filter row ordinals and cursor positions while avoiding SQLite coercion and collation.
 
 Use `--find` for a literal ordinal case-insensitive substring up to 256 characters across TEXT cells, including values beyond preview limits. Narrow it with a table or columns. A column list across tables includes only tables with a named column and searches their matching columns. Each hit lists matching names in matches. A row can match outside the 16 preview columns. Repeat with the table and matching columns to see those values. Choose either --where or --find.
 
@@ -463,6 +499,7 @@ Use `--fields` to project row fields on search (`id`, `path`, `kind`), inspect (
 
 - `cue4x --help` gives a short task example and points to `cue4x help <command>`. Full help covers arguments, defaults, cost, examples and failure recovery. Help and `--version` are plain text.
 - `cue4x schema [command]` returns JSON without a profile or mount. Index and detail expose `execution.exitCodes` and the stderr diagnostic shape. Async commands describe the top-level response under `submission.required`. For jobs result select `result.modes` by submitted command. The index lists implemented commands and contract major version. Per-command details include arguments, selectable fields, result shapes, supported conversions and error codes. `fields` is a string array of accepted `--fields` names from the shared command definition, empty when the command has no field projection. Generate help and schema from shared command definitions. Additive fields are compatible. Changing existing meanings, types or exit codes requires a new contract major version.
+- Use `cue4x schema export --type Texture2D` for one exact object type and its common format candidates. Use `cue4x schema search --mode properties` for one exact result mode. Both work without a profile. Omit the filter for full options, execution details and available names.
 - For inspect, refs, preview and synchronous export, combine `result.required` with the matching `result.modes` requirements on stdout. Apply `itemRequired` to each row or the selected leaf. Projection can omit optional fields. A null `next` or `nextOffset` ends paging. For an inspected export type, look up `schema export` → `result.modes.object.formats` and include `common` candidates. The table uses default object matching. Explicit component selection, asset data and option constraints still apply.
 - Mixed image or export results retain successful items on exit 6. Read each failed cell or receipt and the stderr diagnostic. When every conversion fails, read one JSON line per failed item on stderr and use the first code for the exit class. Strict preflight failures can produce a single diagnostic before conversion. An incomplete mount can yield exit 6 with empty stdout for an absent inspect or refs target.
 - The agent skill teaches selection, follow-up and retry decisions. It should link to live help for syntax. Advertise only working capabilities.
@@ -531,6 +568,10 @@ Standalone raw batch files now mirror the mounted path directly without an extra
 
 Package and conversion batch directories mirror each resource's mounted path including extension, then object slot when present. Repeated destinations fail even with overwrite. Review member receipts on incomplete raw groups. Retry failed IDs alone in a new list with a fresh output directory. A group publishes companions before its primary, each by atomic rename.
 
+For a compact synchronous receipt run `cue4x export --ids-file ids.txt --format raw --output ./out --manifest rows.jsonl --summary`. The stdout object reports succeeded and failed item counts, errors keyed by code, bytes across published files (including members of failed items), the absolute manifest path, partial and optional unavailable source count. Read the JSONL for individual receipts. Mixed results retain exit 6. When all items fail the summary still appears and stderr reports the first failure with its usual exit code. If manifest publication fails after writes, keep the full stdout items and reconcile their paths and artifacts before retrying (io_error, exit 6). Preflight errors can have empty stdout.
+
+Use `cue4x jobs result "$job" --failed --limit 20` for attempted export failures in input order. Repeat --failed with each resultNext cursor. A successful batch yields an empty items array. The partial flag, diagnostic and exit code describe the whole job even on empty pages. Check artifacts for members already published on failed or canceled items.
+
 Async export requires the daemon. Check packagesRead for attempts and succeeded/failed for terminal item counts. Use resultNext as --cursor on jobs result. Each page reports overall partial status. Cancellation stops at publication boundaries and retains receipts for attempted items, including published members. Queued cancellations have no receipts. Recheck job state before retrying after a lost reply. Results expire with the normal jobs history.
 
 ### Optional single-track decoding
@@ -553,3 +594,7 @@ For empty results, `scope` describes the virtual directory before filtering. `pr
 Read stdout and stderr even on nonzero exit. Exit 6 preserves usable files and original input order, including preview cell numbers. Check each receipt and the unavailable source count on stderr. Missing sources can hide newer versions. Refresh IDs after mount changes. For asynchronous exports inspect every jobs result page, including pages with only successes.
 
 Use --strict to require a complete mount and validate selections before writing. Runtime failures can leave published files. Positional duplicates and conflicting destinations reject the request. In a default ID manifest only the first occurrence attempts publication, even with overwrite. Later duplicates have individual failure receipts. Strict mode rejects duplicate manifests before publication.
+
+Use `cue4x inspect "$db" --find-blob TEXT` for exact UTF-8 bytes (1–256 UTF-16 units) in BLOBs only. Optionally restrict with `--table` and `--columns`. Each matching row lists up to eight overlapping blobMatches in column and byte order with column, zero-based offset, contextOffset and hex (up to 16 surrounding bytes per side). Excess matches set truncated. Follow next for subsequent rows even on empty budget pages.
+
+SQLite images above 67,108,864 bytes return database_too_large before reading the image. Single-ID diagnostics give actual and maximum bytes. Batch item errors include actualBytes, maxBytes and hint. Use `cue4x export "$db" --format raw --output ./original` to preserve the file.

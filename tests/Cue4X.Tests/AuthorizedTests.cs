@@ -87,6 +87,7 @@ public sealed class AuthorizedTests(CliHost host) : CliTestBase(host)
             }
 
             Assert.Equal(["mappings", "keysFile"], await Refresh(first));
+            Assert.Equal(new ConfiguredKeys(true, 0), ProfileCheck.CountKeys(profile));
             Assert.Empty(await Refresh(first));
             Assert.Equal(Path.Combine(config, "Cue4X", "secrets"), Path.GetDirectoryName(profile.KeyCache));
             var clean = await Run(["cache", "clean", "--type", "mappings"], config: config);

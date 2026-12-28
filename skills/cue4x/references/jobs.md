@@ -10,7 +10,7 @@ For a slow search, submit one page with `cue4x search --async` and save the top-
 
 Poll `cue4x jobs status` with that ID at intervals, cancel unwanted work with `cue4x jobs cancel`, and read completed pages with `cue4x jobs result`. A successful status lookup can report failed work. Check `state` and `error` before retrying. Follow `resultNext` within that snapshot.
 
-Use `next` on a new search with the original filters to advance through the mount. Wait on pending jobs. If the daemon loses the job or it expires, verify the profile and resubmit only if still needed.
+Use `next` on a new search with the original filters to advance through the mount. Wait on pending jobs; for a single bounded wait use `cue4x jobs result "$job" --wait --timeout 30` as described in [Wait for an async page](wait.md). If the daemon loses the job or it expires, verify the profile and resubmit only if still needed.
 
 ## Async batch exports
 

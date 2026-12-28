@@ -1,6 +1,6 @@
 # Search, inspect and verify paths
 
-Read this before a discovery or lookup task: choosing search modes, interpreting coverage, reading properties, inspecting SQLite files, checking incoming references, or verifying virtual paths. Read the CLI help and live schema for option syntax.
+Read this before a discovery or lookup task: choosing search modes, interpreting coverage, reading properties, checking incoming references, or verifying virtual paths. Read the CLI help and live schema for option syntax, or [focused schema queries](schema.md) for one type or mode.
 
 ## Search basics
 
@@ -71,15 +71,11 @@ For several root pages, put exact package, object and file IDs in a UTF-8 list, 
 
 ## Mounted SQLite databases
 
-For a mounted SQLite file, use `cue4x inspect "$db"` to get exact table names, column types and primary-key positions. For example:
+For a mounted SQLite file, use `cue4x inspect "$db"` to get exact table names, column types and primary-key positions. For example, preview with `cue4x inspect "$db" --table terms --columns id,label --limit 1`, or read one exact value with `cue4x inspect "$db" --table terms --where language=en --blob-strings`. Replace the sample names and values with evidence from the schema and the user's request.
 
-- Preview with `cue4x inspect "$db" --table terms --columns id,label --limit 1`.
-- Try `cue4x inspect "$db" --find hello` across that file, then narrow with `cue4x inspect "$db" --find hello --table terms --columns label`.
-- For one exact value use `cue4x inspect "$db" --table terms --where language=en --blob-strings`.
+To find text across one database or a list of database IDs, follow [SQLite searches](sqlite.md). Run `cue4x inspect --ids-file databases.txt --find "target text"`, check each status, keep hits from partial pages and repeat with the same list, text and `--cursor` until `next` is null. A failure or unstarted ID cannot establish absence. Follow up with `--table` and `--find` on the matching file ID.
 
-Replace the sample names and values with evidence from the schema and the user's request.
-
-Report `database.scanned` and `stoppedAt`, follow `next` even on an empty partial page, and distinguish matched columns from truncated previews. Treat BLOB strings as heuristic UTF-8 evidence. Check the byte offset and truncated flag: the first 1024 bytes yield up to eight runs of at least four bytes, each capped at 64 Unicode scalars. Inspect mixed roots first, then continue each database separately.
+Report `database.scanned` and `stoppedAt`, follow `next` even on an empty partial page, and distinguish matched columns from truncated previews. Treat `--blob-strings` previews as heuristic UTF-8 evidence; check the byte offset and truncated flag. Inspect mixed roots first, then continue each database separately.
 
 ## Verify virtual paths
 

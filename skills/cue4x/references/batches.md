@@ -1,6 +1,6 @@
 # Batch and manifest exports
 
-Read this before recursive folder exports, ID-list exports, manifest reconciliation or strict-mode validation. For asynchronous polling see [Background jobs](jobs.md).
+Read this before recursive folder exports, ID-list exports, manifest reconciliation or strict-mode validation. For asynchronous polling see [Background jobs](jobs.md); for a summary receipt or failed job items see [Review a large export](export-summary.md).
 
 ## Folder exports
 
@@ -8,7 +8,7 @@ For a bounded recursive raw copy, take the version from a current package ID and
 
 ## Batch exports from an ID list
 
-For exact selections put up to 10,000 IDs (4 MiB) in `ids.txt`, one per line. Run `cue4x export --ids-file ids.txt --format json --output ./many --manifest rows.jsonl --async`, poll `cue4x jobs status "$job"`, then read `cue4x jobs result "$job" --limit 20` through `resultNext`. Standalone raw files follow mounted paths directly. Use the ordered JSONL rows to locate files and errors. Reconcile canceled work against member receipts and retry only failed or unattempted IDs.
+For exact selections put up to 10,000 IDs (4 MiB) in `ids.txt`, one per line. Run `cue4x export --ids-file ids.txt --format json --output ./many --manifest rows.jsonl --async`, poll `cue4x jobs status "$job"`, then read `cue4x jobs result "$job" --limit 20` through `resultNext`. Add `--summary` to compare succeeded and failed counts with the input, and `jobs result "$job" --failed --limit 20` to page failed items as in [Review a large export](export-summary.md). Standalone raw files follow mounted paths directly. Use the ordered JSONL rows to locate files and errors. Reconcile canceled work against member receipts and retry only failed or unattempted IDs.
 
 ## Partial results and receipts
 

@@ -14,6 +14,63 @@ namespace Cue4X.Tests;
 public sealed class JobTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
+    public void TimeoutAllowsRetrievalOfTheSameJob()
+    {
+        using var queue = new JobQueue();
+        using var release = new ManualResetEventSlim();
+        var data = new JobQueue.Result();
+        var job = queue.Submit(token =>
+        {
+            release.Wait(token);
+            return data;
+        }).Job!;
+        JobQueue.Response Read(CancellationToken token) => queue.Read("result", job.Id);
+        Assert.Equal("job_pending", Jobs.ReadResult(Read, TimeSpan.Zero, default).Error);
+        var timeout = Jobs.ReadResult(Read, TimeSpan.FromMilliseconds(50), default);
+        Assert.Equal("job_pending", timeout.Error);
+        Assert.Equal(job.Id, timeout.Job!.Id);
+        Assert.Contains(timeout.Job.State, new[] { "queued", "running" });
+        Assert.Equal((int)Exit.Conflict, Jobs.Call(() => timeout, waiting: true));
+        Assert.Equal((int)Exit.Conflict, Jobs.Call(() => timeout));
+        release.Set();
+        Assert.Same(data, Jobs.ReadResult(Read, TimeSpan.FromSeconds(5), default).Data);
+    }
+
+    [Fact]
+    public void DeadlineBeforeFirstReplyPreservesDaemonFailure()
+    {
+        JobQueue.Response Read(CancellationToken token)
+        {
+            token.WaitHandle.WaitOne();
+            throw new Daemon.Unavailable();
+        }
+        Assert.Throws<Daemon.Unavailable>(() => Jobs.ReadResult(Read, TimeSpan.FromMilliseconds(50), default));
+    }
+
+    [Theory]
+    [InlineData("--timeout", "1")]
+    [InlineData("--wait", "--timeout", "0")]
+    [InlineData("--wait", "--timeout", "3601")]
+    public async Task InvalidWaitOptions(params string[] options) =>
+        await Failure(2, "invalid_argument", ["jobs", "result", "test", ..options]);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("job_canceled")]
+    [InlineData("mount_failed")]
+    public void WaitReturnsOriginalTerminalResponse(string? error)
+    {
+        var terminal = new JobQueue.Response(Error: error);
+        var pending = new JobQueue.Response(Error: "job_pending");
+        var reads = 0;
+        JobQueue.Response Read(CancellationToken token) => ++reads == 1 ? pending : terminal;
+        Assert.Same(terminal, Jobs.ReadResult(Read, TimeSpan.FromSeconds(5), default));
+        Assert.Equal(2, reads);
+        Assert.Same(terminal, Jobs.ReadResult(Read, TimeSpan.FromSeconds(5), default));
+        Assert.Equal(3, reads);
+    }
+
+    [Fact]
     public void BatchCancellationRetainsDependencyReceiptsAndStopsRemainingItems()
     {
         var directory = Directory.CreateTempSubdirectory();
@@ -172,6 +229,10 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
             Assert.Equal(rows[start..(start + 100)], page.Data!.Receipts!);
             Assert.Equal((int)Exit.Partial, Jobs.Call(() => page, start: start, count: 100));
         }
+        var filtered = queue.Read("result", job.Id, failedOnly: true);
+        Assert.Equal(rows[500], Assert.Single(filtered.Data!.Receipts!));
+        Assert.Equal(10000, filtered.Total);
+        Assert.Equal("invalid_cursor", queue.Read("result", job.Id, 1, failedOnly: true).Error);
         Assert.Equal("invalid_cursor", queue.Read("result", job.Id, 10000).Error);
     }
 
@@ -265,12 +326,12 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
     {
         using var queue = new JobQueue();
         var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var job = queue.Submit(token =>
+        var job = queue.Submit((token, _) =>
         {
             published.SetResult();
             token.WaitHandle.WaitOne(TimeSpan.FromSeconds(10));
             return new JobQueue.Result(Receipts: [new("first", true, "published", 42), new("second", false, Code: "canceled")]);
-        }).Job!;
+        }, "raw").Job!;
         await published.Task.WaitAsync(TimeSpan.FromSeconds(5));
         queue.Read("cancel", job.Id);
         queue.Dispose();
@@ -281,6 +342,10 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
         var result = queue.Read("result", job.Id);
         Assert.Equal("job_canceled", result.Error);
         Assert.Equal("published", result.Data!.Receipts![0].Path);
+        var failures = queue.Read("result", job.Id, failedOnly: true);
+        Assert.Equal("job_canceled", failures.Error);
+        Assert.Equal("second", Assert.Single(failures.Data!.Receipts!).Id);
+        Assert.Equal((int)Exit.Conflict, Jobs.Call(() => failures, failedOnly: true));
     }
 
     [Fact]
@@ -386,7 +451,7 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
             Assert.Contains(JsonLine(await Success("jobs", "list")).GetProperty("items").EnumerateArray(),
                 item => item.GetProperty("id").GetString() == id);
             await Failure(2, "invalid_cursor", "jobs", "result", id, "--cursor", "bad");
-            var first = JsonLine(await Success("jobs", "result", id, "--limit", "1"));
+            var first = JsonLine(await Success("jobs", "result", id, "--wait", "--timeout", "30", "--limit", "1"));
             var second = JsonLine(await Success("jobs", "result", id, "--cursor", first.GetProperty("resultNext").GetString()!));
             Assert.Equal(sync.GetProperty("items")[0].GetRawText(), first.GetProperty("items")[0].GetRawText());
             Assert.Equal(sync.GetProperty("items")[1].GetRawText(), second.GetProperty("items")[0].GetRawText());
@@ -405,7 +470,7 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
             Assert.Equal(JsonLine(await Success("info", "--profile", profile)).GetProperty("version").GetString(),
                 versions.GetProperty("currentVersion").GetString());
             var failed = await Submit(Path.Combine(folder.FullName, "missing.json"), "failed");
-            await Failure(5, "mount_failed", "jobs", "result", failed);
+            await Failure(5, "mount_failed", "jobs", "result", failed, "--wait");
             await Success("daemon", "restart");
             await Failure(3, "not_found", "jobs", "status", id);
         }
