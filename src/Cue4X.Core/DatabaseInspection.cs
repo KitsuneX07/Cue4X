@@ -10,7 +10,7 @@ using static SQLitePCL.raw;
 namespace Cue4X.Core;
 
 public sealed record DatabaseOptions(string? Table = null, string[]? Columns = null, string[]? Where = null,
-    string? Find = null, bool BlobStrings = false);
+    string? Find = null, bool BlobStrings = false, string? FindBlob = null);
 
 public sealed record DatabaseColumn([property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("type")] string Type, [property: JsonPropertyName("primaryKey")] int PrimaryKey);
@@ -36,10 +36,12 @@ public static class DatabaseInspection
 
     public static (string? Column, HashSet<string> Values) Validate(DatabaseOptions options, int position, int limit)
     {
-        if (limit is < 1 or > 100 || position < 0 || options.Table is "" || options.Find is "" or { Length: > 256 } ||
+        if (options.FindBlob is "" or { Length: > 256 } ||
+            options.FindBlob != null && (options.Find != null || options.Where != null || options.BlobStrings) ||
+            limit is < 1 or > 100 || position < 0 || options.Table is "" || options.Find is "" or { Length: > 256 } ||
             options.Columns is { Length: 0 or > 16 } || options.Columns?.Any(string.IsNullOrEmpty) == true ||
             options.Where != null && (options.Where.Length == 0 || options.Find != null) ||
-            options.Table == null && (options.Where != null || options.BlobStrings || options.Columns != null && options.Find == null))
+            options.Table == null && (options.Where != null || options.BlobStrings || options.Columns != null && options.Find == null && options.FindBlob == null))
             throw new SelectionError("invalid_argument");
 
         string? column = null;
@@ -163,7 +165,7 @@ public static class DatabaseInspection
         var tables = Schema(db, token);
         if (query.Table != null)
             tables = [tables.SingleOrDefault(t => t.Name == query.Table) ?? throw new SelectionError("not_found")];
-        if (query.Table == null && query.Find == null)
+        if (query.Table == null && query.Find == null && query.FindBlob == null)
         {
             if (position > 0 && position >= tables.Length) throw new SelectionError("invalid_cursor");
             var rows = tables.Skip(position).Take(limit).Select(t => new Dictionary<string, object?>
@@ -172,6 +174,7 @@ public static class DatabaseInspection
             return new(rows, new(tables.Length, rows.Length, end < tables.Length ? end : null));
         }
 
+        var needle = query.FindBlob == null ? null : Encoding.UTF8.GetBytes(query.FindBlob);
         var names = query.Columns;
         if (names != null && (names.Distinct(StringComparer.Ordinal).Count() != names.Length ||
             names.Any(n => !tables.Any(t => t.Columns.Any(c => c.Name == n)))))
@@ -210,6 +213,32 @@ public static class DatabaseInspection
                 ordinal++;
                 if (column != null && !EqualsValue(statement, filterIndex, filterValues, ref bytes))
                     continue;
+                if (needle != null)
+                {
+                    var hits = new List<object>();
+                    for (var i = 0; i < columns.Length; i++)
+                    {
+                        if (sqlite3_column_type(statement, i) != SQLITE_BLOB) continue;
+                        var blob = sqlite3_column_blob(statement, i);
+                        bytes += blob.Length;
+                        var start = 0;
+                        while (start <= blob.Length - needle.Length)
+                        {
+                            var relative = blob[start..].IndexOf(needle);
+                            if (relative < 0) break;
+                            if (hits.Count == 8) { truncated = true; break; }
+                            var offset = start + relative;
+                            var contextOffset = Math.Max(0, offset - 16);
+                            var end = Math.Min(blob.Length, offset + needle.Length + 16);
+                            hits.Add(new { column = columns[i], offset, contextOffset,
+                                hex = Convert.ToHexString(blob[contextOffset..end]) });
+                            start = offset + 1;
+                        }
+                    }
+                    if (hits.Count > 0)
+                        items.Add(new() { ["table"] = table.Name, ["row"] = ordinal - 1, ["blobMatches"] = hits });
+                    continue;
+                }
                 List<string>? matches = null;
                 if (query.Find != null)
                 {

@@ -33,6 +33,7 @@ internal static partial class Inspect
         var table = new Option<string>("--table") { Description = "SQLite only. Exact table name for row preview or a narrower --find. Omit for schema." };
         var columns = new Option<string>("--columns") { Description = "SQLite only. Comma-separated exact column names (1–16) for --table or --find. Preview defaults to the first 16." };
         var where = new Option<string[]>("--where") { Arity = ArgumentArity.OneOrMore, Description = "SQLite --table only. COLUMN=VALUE matches exact text or invariant numeric spelling. Repeat for alternatives on one column. No SQL. Excludes --find." };
+        var findBlob = new Option<string>("--find-blob") { Description = "SQLite only. Exact UTF-8 bytes in BLOBs. Narrow with --table and --columns." };
         var find = new Option<string>("--find") { Description = "SQLite only. Literal case-insensitive substring in TEXT cells across this database. Narrow with --table and --columns." };
         var blobStrings = new Option<bool>("--blob-strings") { Arity = ArgumentArity.Zero, Description = "SQLite --table only. Up to 8 heuristic readable UTF-8 runs (4+ bytes, 64 scalars each) with byte offsets in the first 1024 BLOB bytes." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
@@ -53,6 +54,7 @@ internal static partial class Inspect
                         required = new[] { "items", "database", "next" },
                         schema = "Mounted .db .db3 .sqlite .sqlite3 SQLite 3 files. Rows give table, withoutRowid and columns (name, type, primaryKey ordinal or 0).",
                         preview = "--table NAME [--columns C1,C2] [--where COLUMN=VALUE]... [--blob-strings]. Rows give table, row (zero-based scoped ordinal), values. BLOB bytes, hex, truncated and heuristicStrings (UTF-8, byte offset, text, truncated at 64 scalars or the 1024-byte scan boundary).",
+                        findBlob = "--find-blob TEXT returns table, row, blobMatches (column, offset, contextOffset, hex).",
                         find = "--find TEXT [--table NAME] [--columns C1,C2]. Items include matches (TEXT column names). Use next even on empty pages.",
                         database = "tables, scanned, next (internal resume position), stoppedAt, reason (page or budget), truncated. A budget stop gives partial and exit 6."
                     },
@@ -92,6 +94,7 @@ internal static partial class Inspect
         command.Add(table);
         command.Add(columns);
         command.Add(where);
+        command.Add(findBlob);
         command.Add(find);
         command.Add(blobStrings);
         command.Add(independent);
@@ -119,7 +122,7 @@ internal static partial class Inspect
             {
                 var scan = p.GetValue(crossBank);
                 var options = new DatabaseOptions(p.GetValue(table), p.GetValue(columns)?.Split(','), p.GetValue(where) is { Length: > 0 } filters ? filters : null,
-                    p.GetValue(find), p.GetValue(blobStrings));
+                    p.GetValue(find), p.GetValue(blobStrings), p.GetValue(findBlob));
                 // Arity applies to the combined values across repeated occurrences.
                 if (p.Tokens.Count(t => t.Type == TokenType.Option && t.Value == where.Name) != (options.Where?.Length ?? 0))
                     return Output.Invalid("Supply COLUMN=VALUE for each --where.");
