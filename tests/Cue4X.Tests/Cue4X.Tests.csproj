@@ -3,6 +3,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="../../skills/cue4x/SKILL.md" Link="SKILL.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../external/CUE4Parse/CUE4Parse.Tests/Fixtures/UE5_8/Pak/Uncompressed/*.pak"
           Link="Fixtures/Registry/UE5_8/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../external/CUE4Parse/CUE4Parse.Tests/Fixtures/UE6_0/Pak/Uncompressed/*.pak"
