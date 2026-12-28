@@ -54,6 +54,7 @@ internal static partial class Inspect
                         required = new[] { "items", "database", "next" },
                         schema = "Mounted .db .db3 .sqlite .sqlite3 SQLite 3 files. Rows give table, withoutRowid and columns (name, type, primaryKey ordinal or 0).",
                         preview = "--table NAME [--columns C1,C2] [--where COLUMN=VALUE]... [--blob-strings]. Rows give table, row (zero-based scoped ordinal), values. BLOB bytes, hex, truncated and heuristicStrings (UTF-8, byte offset, text, truncated at 64 scalars or the 1024-byte scan boundary).",
+                        size = "database_too_large above 67108864 bytes. Batch error includes actualBytes, maxBytes and hint. Export raw.",
                         findBlob = "--find-blob TEXT returns table, row, blobMatches (column, offset, contextOffset, hex).",
                         find = "--find TEXT [--table NAME] [--columns C1,C2]. Items include matches (TEXT column names). Use next even on empty pages.",
                         database = "tables, scanned, next (internal resume position), stoppedAt, reason (page or budget), truncated. A budget stop gives partial and exit 6."
@@ -87,7 +88,7 @@ internal static partial class Inspect
         {
             Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. SQLite 3 mounted files (.db .db3 .sqlite .sqlite3) use a read-only in-memory image up to 64 MiB. List tables by default. Use --table for rows or --find to search text. No user SQL. Text decoding is strict UTF-8 or BOM-marked UTF-16, rejects NUL bytes and never executes code or resolves links. Plain Lua source is inert text; compiled Lua bytecode (standard Lua 5.3 x64) needs a trusted absolute CUE4X_UNLUAC path to unluac.dll on Windows x64 for a read-only pseudocode preview (30 seconds, 8 MiB output). Shader, pipeline-cache, Verse path lookup and Oodle dictionary header readers expose metadata only; they never decode shader code, decompress dictionaries, execute content or load native libraries.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
-                "result_too_large", "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
+                "database_too_large", "result_too_large", "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
             Recovery = "Search again after data changes. Check mappings and payloads if decoding fails.",
             Fields = SelectableFields
         };
@@ -188,9 +189,12 @@ internal static partial class Inspect
                 if (database && result.Error is "invalid_argument" or "invalid_field")
                     return Output.Error(Exit.InvalidRequest, result.Error, "Invalid SQLite selection.",
                         "List tables with inspect ID. Copy exact names. Choose --where COLUMN=VALUE with --table or use --find TEXT.");
+                if (result.Error == "database_too_large")
+                    return Output.Error(Exit.Unavailable, result.Error,
+                        $"SQLite image is {result.ActualBytes} bytes. Maximum is {DatabaseInspection.MaxBytes} bytes.", RawHint);
                 if (database && result.Error is "unsupported" or "decode_failed")
                     return Output.Error(Exit.Unavailable, result.Error, "Cannot inspect this SQLite image.",
-                        "Check the SQLite 3 header, rollback journal format and 64 MiB limit. Narrow the scan or export raw bytes.");
+                        "Check the SQLite 3 header, rollback journal format. Narrow the scan or export raw bytes.");
                 if (!id.IsPackage && result.Error is ("unsupported" or "decode_failed"))
                     return Output.Error(Exit.Unavailable, result.Error, "Cannot read this mounted file.",
                         "Check the file format, encoding and size. Use raw export to preserve original bytes. For standard Lua 5.3 bytecode check CUE4X_UNLUAC and restart the daemon.");
@@ -232,6 +236,8 @@ internal static partial class Inspect
         return command;
     }
 
+    private const string RawHint = "Use cue4x export ID --format raw --output ./original.";
+
     private static int SelectionFailure(string code)
     {
         var exit = code switch
@@ -246,7 +252,7 @@ internal static partial class Inspect
     }
 
     internal sealed record Page(Dictionary<string, object?>[]? Items = null, bool More = false,
-        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null, string? Scope = null, int Outside = 0, int Failed = 0, string? Source = null, DatabaseCoverage? Database = null);
+        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null, string? Scope = null, int Outside = 0, int Failed = 0, string? Source = null, DatabaseCoverage? Database = null, long? ActualBytes = null);
 
     internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null, string[]? Targets = null, string? CursorVersion = null, DatabaseOptions? Database = null)
     {
@@ -284,7 +290,10 @@ internal static partial class Inspect
                 {
                     if (Path.Length != 0 || Start != null || Length != null || CrossBank || Entry != null)
                         return new(Error: "invalid_argument");
-                    var database = DatabaseInspection.Read(index().Resolve(Target).File, Database ?? new(), Position, Size, cancellation);
+                    var file = index().Resolve(Target).File;
+                    if (file.Size > DatabaseInspection.MaxBytes)
+                        return new(Error: "database_too_large", ActualBytes: file.Size);
+                    var database = DatabaseInspection.Read(file, Database ?? new(), Position, Size, cancellation);
                     return new(database.Items, database.Coverage.Next.HasValue, Database: database.Coverage);
                 }
                 if (Database != null) return new(Error: "invalid_argument");
