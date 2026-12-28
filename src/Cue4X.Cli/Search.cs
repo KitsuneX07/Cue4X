@@ -118,7 +118,7 @@ internal static class Search
                     text = "Only text adds scan.text. visited counts nodes and table entries or rows. matches counts values before paging. unsupported counts unsupported values or tables. mappingRequired is part of failed. files counts attempts including oversized failures, fileBytes sums admitted sizes. Over 8 MiB fails and continues. Beyond 100 files or 32 MiB stops before admission. limit identifies truncation or is null."
                 },
                 items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property or document selector", source = "property|stringTable.key|stringTable.value|dataTable.name|dataTable.field|text|json.string|locres.namespace|locres.key|locres.translation|locmeta.nativeCulture|locmeta.nativeLocRes|locmeta.compiledCultures", offset = "Unicode scalar position in plain text", index = "zero-based table entry or row for inspect --entry with id and optional row-relative --at", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
-                scope = "present|missing|unknown", next = "string|null", partial = "boolean", coverage = new { sourceScope = "profile-root", unavailableRoots = "string[]", globalConflict = "boolean", globalSources = "string[]", gameCoverage = "unknown", mounted = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer", conflicts = "integer", conflictSources = "string[]|null" }
+                scope = "present|missing|unknown", next = "string|null", partial = "boolean", coverage = new { sourceScope = "profile-root", unavailableRoots = "string[]", globalConflict = "boolean", globalSources = "string[]", gameCoverage = "unknown", mounted = "integer", ignored = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer", conflicts = "integer", conflictSources = "string[]|null" }
             })
         {
             Cost = "Index only by default. --scan reads up to 100 packages and 10000 exports per page. Text and properties decode objects. Text visits 100000 nodes to depth 32. Incomplete scans exit 6.",
@@ -281,7 +281,7 @@ internal static class Search
         {
             items, scope = result.Scope, next = paging.Next(page.Length > size, offset + size),
             partial = info.Partial || conflicts > 0 || result.Scan?.Incomplete == true,
-            coverage = new { sourceScope = "profile-root", info.UnavailableRoots, info.GlobalConflict, info.GlobalSources, gameCoverage = "unknown", info.Mounted, info.LooseFiles, scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable, conflicts, result.ConflictSources }
+            coverage = new { sourceScope = "profile-root", info.UnavailableRoots, info.GlobalConflict, info.GlobalSources, gameCoverage = "unknown", info.Mounted, info.Ignored, info.LooseFiles, scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable, conflicts, result.ConflictSources }
         };
         if (result.Scan != null)
             Output.Json(new { items, output.scope, output.next, output.partial, output.coverage, scan = result.Scan,
