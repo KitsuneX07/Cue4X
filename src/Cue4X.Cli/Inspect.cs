@@ -30,7 +30,7 @@ internal static partial class Inspect
         var offset = new Option<int?>("--offset") { Description = "Selected string start in Unicode scalars (default 0)." };
         var length = new Option<int?>("--length") { Description = "Selected string scalar count, 1 to 4096 (default 256)." };
         var crossBank = new Option<bool>("--cross-bank") { Arity = ArgumentArity.Zero, Description = "BNK/PCK only. Scan mounted banks for v140 and v172 direct Play candidates by nonzero bank ID, Sound and media. Even one candidate cannot prove ownership." };
-        var table = new Option<string>("--table") { Description = "SQLite only. Exact table name for row preview or a narrower --find. Omit for schema." };
+        var table = new Option<string>("--table") { Description = "SQLite only. Exact case-sensitive name. Omit for schema. A missing table on a partial mount sets cause.field to --table." };
         var columns = new Option<string>("--columns") { Description = "SQLite only. Comma-separated exact column names (1–16) for --table or --find. Preview defaults to the first 16." };
         var where = new Option<string[]>("--where") { Arity = ArgumentArity.OneOrMore, Description = "SQLite --table only. COLUMN=VALUE matches exact text or invariant numeric spelling. Repeat for alternatives on one column. No SQL. Excludes --find." };
         var findBlob = new Option<string>("--find-blob") { Description = "SQLite only. Exact UTF-8 bytes in BLOBs. Narrow with --table and --columns." };
@@ -181,10 +181,19 @@ internal static partial class Inspect
                 if (result!.Error == "stale_id")
                     return ConversionError.Describe("stale_id", change: new(id.Version, info.Version)).Write(Exit.Conflict);
                 if (result.Error == "invalid_cursor") return Paging.InvalidCursor();
+                var coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable };
+                if (result.Error == "table_not_found")
+                {
+                    const string message = "SQLite table not found.";
+                    const string hint = "Run inspect ID without --table and copy the exact table name, including case.";
+                    if (!info.Partial) return Output.Error(Exit.NotFound, "not_found", message, hint, "--table");
+                    return Output.Diagnostic(Exit.Partial, new
+                    {
+                        code = "partial", message = "Some sources are unavailable.", hint, coverage,
+                        cause = new { code = "not_found", field = "--table", message }
+                    });
+                }
                 if (result.Error == "not_found" && info.Partial) return Partial();
-                if (database && result.Error == "not_found" && options.Table != null)
-                    return Output.Error(Exit.NotFound, "not_found", "File or SQLite table not found.",
-                        "Repeat search for the current ID and inspect it without options for exact table names.");
                 if (database && result.Error is "invalid_argument" or "invalid_field")
                     return Output.Error(Exit.InvalidRequest, result.Error, "Invalid SQLite selection.",
                         "List tables with inspect ID. Copy exact names. Choose --where COLUMN=VALUE with --table or use --find TEXT.");
@@ -198,7 +207,6 @@ internal static partial class Inspect
                     return Output.Error(Exit.Unavailable, result.Error, "Cannot decode this selection.",
                         "Verify mappings, parser preset and package payloads.");
                 if (result.Error != null) throw new SelectionError(result.Error);
-                var coverage = new { scanned = info.Mounted + info.LooseFiles, skipped = info.Unavailable };
                 if (result.Database != null)
                 {
                     var databasePage = result.Database;
@@ -284,8 +292,16 @@ internal static partial class Inspect
                 {
                     if (Path.Length != 0 || Start != null || Length != null || CrossBank || Entry != null)
                         return new(Error: "invalid_argument");
-                    var database = DatabaseInspection.Read(index().Resolve(Target).File, Database ?? new(), Position, Size, cancellation);
-                    return new(database.Items, database.Coverage.Next.HasValue, Database: database.Coverage);
+                    var file = index().Resolve(Target).File;
+                    try
+                    {
+                        var database = DatabaseInspection.Read(file, Database ?? new(), Position, Size, cancellation);
+                        return new(database.Items, database.Coverage.Next.HasValue, Database: database.Coverage);
+                    }
+                    catch (SelectionError error) when (error.Code == "not_found" && Database?.Table != null)
+                    {
+                        return new(Error: "table_not_found");
+                    }
                 }
                 if (Database != null) return new(Error: "invalid_argument");
                 var node = Inspection.Open(mount, index(), id, data => LuaDecoder.Decode(data, cancellation), CrossBank, Entry, batch).Select(Path);
