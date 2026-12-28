@@ -60,7 +60,7 @@ public static class DatabaseInspection
     }
 
     public static DatabasePage Read(GameFile file, DatabaseOptions options, int position, int limit,
-        CancellationToken cancellation = default)
+        CancellationToken cancellation = default, bool snippets = false)
     {
         if (!Supports(file.Path) || file.IsUePackage) throw new SelectionError("unsupported");
         if (file.Size > MaxBytes) throw new SelectionError("database_too_large");
@@ -91,7 +91,7 @@ public static class DatabaseInspection
             Check(sqlite3_exec(db, "PRAGMA temp_store=MEMORY; PRAGMA query_only=ON; PRAGMA cell_size_check=ON;"));
             var budget = 30_000;
             sqlite3_progress_handler(db, 1000, _ => cancellation.IsCancellationRequested || --budget <= 0 ? 1 : 0, null);
-            return Inspect(db, options, column, values, position, limit, cancellation);
+            return Inspect(db, options, column, values, position, limit, cancellation, snippets);
         }
         finally { pinned.Free(); }
     }
@@ -160,7 +160,7 @@ public static class DatabaseInspection
     }
 
     private static DatabasePage Inspect(sqlite3 db, DatabaseOptions query, string? column, HashSet<string> filterValues,
-        int position, int limit, CancellationToken token)
+        int position, int limit, CancellationToken token, bool snippets)
     {
         var tables = Schema(db, token);
         if (query.Table != null)
@@ -242,13 +242,30 @@ public static class DatabaseInspection
                 List<string>? matches = null;
                 if (query.Find != null)
                 {
+                    Dictionary<string, string>? excerpts = snippets ? new() : null;
                     for (var i = 0; i < columns.Length; i++)
                     {
                         if (sqlite3_column_type(statement, i) != SQLITE_TEXT) continue;
                         var text = Text(statement, i, ref bytes);
-                        if (text.Contains(query.Find, StringComparison.OrdinalIgnoreCase)) (matches ??= []).Add(columns[i]);
+                        var at = text.IndexOf(query.Find, StringComparison.OrdinalIgnoreCase);
+                        if (at < 0) continue;
+                        (matches ??= []).Add(columns[i]);
+                        if (excerpts is { Count: < 4 })
+                        {
+                            var start = Math.Max(0, at - 32);
+                            var end = Math.Min(text.Length, at + query.Find.Length + 32);
+                            if (char.IsLowSurrogate(text[start])) start--;
+                            if (char.IsHighSurrogate(text[end - 1])) end++;
+                            excerpts.Add(columns[i], text[start..end]);
+                        }
                     }
                     if (matches == null) continue;
+                    if (excerpts != null)
+                    {
+                        items.Add(new() { ["table"] = table.Name, ["row"] = ordinal - 1,
+                            ["matches"] = matches, ["snippets"] = excerpts });
+                        continue;
+                    }
                 }
                 var values = new Dictionary<string, object?>();
                 for (var i = 0; i < projection.Length; i++)

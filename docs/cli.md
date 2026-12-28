@@ -229,6 +229,16 @@ For example, `search Shield --fields type` exits 2 with empty stdout and this di
 For preview, export and export receipts from jobs result, use the diagnostic code to decide how to recover. Failed items include a message and hint alongside code and the original item identity. A known stage may appear as `stage` (`mount`, `selection` or `decode`). A mount diagnostic may include `unavailable`, the integer archive count reported by that mount. Check coverage with info. For partial results, read failed items even when the summary covers more than the current page. Only `vgmstream_missing` and `radadec_missing` indicate the corresponding missing decoder. Obtain explicit user approval before installing tools.
 - When only part of the mount is available, return useful discovery results with `partial:true`, `coverage` counts (`scanned`, `skipped`) and exit 6, even for an empty page. With no usable mount, fail with exit 5. Never turn incomplete coverage into a definitive absence.
 
+To search a list of mounted SQLite files, run `cue4x inspect --ids-file databases.txt --find "target text"`.
+Only the supplied IDs are opened. Each item has its ID and a page status of `matched`,
+`no_match`, `incomplete` or `failed`. Check `error.code` for each failure. Hits include table,
+zero-based scoped row, matching column names and text around the first hit in up to four
+columns. The row ordinal can be checked using the same unfiltered database search scope.
+Each result row or database without hits uses one slot in `--limit`. `remaining` counts
+unstarted list entries. Follow `next` even at zero remaining to finish the current file.
+Each call opens at most 64 MiB of database images. Exit 6 indicates a budget stop,
+incomplete coverage or a failed entry. Reuse the exact list and query for continuation.
+
 For a table missing from an opened SQLite database, check the exact spelling with
 `inspect ID`. Complete mounts return `not_found` with `field:"--table"`. Partial mounts
 keep exit 6 and `partial` with `coverage` and a `cause` carrying that code and field on stderr.
