@@ -7,6 +7,7 @@ description: Use Cue4X to find, inspect, preview and export Unreal Engine assets
 
 - For a suspected Cue4X bug, feature request or GitHub issue follow [Reporting](references/reporting.md). Default to a sanitized local draft. Public submission requires explicit user authorization.
 - For file locations, disk usage, privacy, or retention, read [Files on Windows](references/filesystem.md).
+- For missing argument hints or pending, canceled and expired job recovery, read [Recovery](references/recovery.md).
 - For release checks, release notes, updates, cache cleanup, or uninstalling Cue4X, follow [Maintenance](references/maintenance.md). Only check for updates on request.
 - For a new installation, follow [INSTALL.md](https://github.com/KitsuneX07/Cue4X/blob/main/INSTALL.md). Use the verified installer and matching CLI from one stable GitHub Release. Never install from a checkout or build from source. No game profile is needed for installation or maintenance.
 
@@ -103,7 +104,7 @@ For example, if 378 event names match bank names and you verify three WEM paths,
 
 ## Background search
 
-On exit 6 keep usable stdout, read the stderr code and hint, and report incomplete coverage or mixed outcomes. For a slow search, submit one page with `cue4x search --async` and save the top-level id. Use that ID alone for status, cancellation and retrieval. The local daemon must be available. Poll `jobs status` with that ID at intervals, cancel unwanted work with `jobs cancel`, and read completed pages with `jobs result`. A successful status lookup can report failed work. Check state and error before retrying. Follow `resultNext` within that snapshot. Use `next` on a new search with the original filters to advance through the mount. Wait on pending jobs. If the daemon loses the job or it expires, verify the profile and resubmit only if still needed.
+On exit 6 keep usable stdout, read the stderr code and hint, and report incomplete coverage or mixed outcomes. For a slow search, submit one page with `cue4x search --async` and save the top-level id. Use that ID alone for status, cancellation and retrieval. The local daemon must be available. Poll `jobs status` with that ID at intervals, cancel unwanted work with `jobs cancel`, and read completed pages with `jobs result`. A successful status lookup can report failed work. Check state and error before retrying. Follow `resultNext` within that snapshot. Use `next` on a new search with the original filters to advance through the mount. Keep the same ID and cursor while pending. If the daemon loses the job or it expires, check `jobs list`, saved receipts, the manifest and written files before retrying only unfinished IDs.
 
 ## Compare installations
 
