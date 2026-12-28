@@ -558,6 +558,10 @@ Standalone raw batch files now mirror the mounted path directly without an extra
 
 Package and conversion batch directories mirror each resource's mounted path including extension, then object slot when present. Repeated destinations fail even with overwrite. Review member receipts on incomplete raw groups. Retry failed IDs alone in a new list with a fresh output directory. A group publishes companions before its primary, each by atomic rename.
 
+For a compact synchronous receipt run `cue4x export --ids-file ids.txt --format raw --output ./out --manifest rows.jsonl --summary`. The stdout object reports succeeded and failed item counts, errors keyed by code, bytes across published files (including members of failed items), the absolute manifest path, partial and optional unavailable source count. Read the JSONL for individual receipts. Mixed results retain exit 6. When all items fail the summary still appears and stderr reports the first failure with its usual exit code. If manifest publication fails after writes, keep the full stdout items and reconcile their paths and artifacts before retrying (io_error, exit 6). Preflight errors can have empty stdout.
+
+Use `cue4x jobs result "$job" --failed --limit 20` for attempted export failures in input order. Repeat --failed with each resultNext cursor. A successful batch yields an empty items array. The partial flag, diagnostic and exit code describe the whole job even on empty pages. Check artifacts for members already published on failed or canceled items.
+
 Async export requires the daemon. Check packagesRead for attempts and succeeded/failed for terminal item counts. Use resultNext as --cursor on jobs result. Each page reports overall partial status. Cancellation stops at publication boundaries and retains receipts for attempted items, including published members. Queued cancellations have no receipts. Recheck job state before retrying after a lost reply. Results expire with the normal jobs history.
 
 ### Optional single-track decoding

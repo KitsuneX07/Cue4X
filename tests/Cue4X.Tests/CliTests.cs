@@ -88,7 +88,7 @@ public sealed class CliTests(CliHost host) : CliTestBase(host)
             }
             if (name == "jobs result")
             {
-                Assert.Equal(["--limit", "--cursor"], detail.GetProperty("options").EnumerateArray().Select(o => o.GetProperty("name").GetString()));
+                Assert.Equal(["--failed", "--wait", "--timeout", "--limit", "--cursor"], detail.GetProperty("options").EnumerateArray().Select(o => o.GetProperty("name").GetString()));
                 Assert.Equal(["search", "export", "snapshot", "diff"], detail.GetProperty("result").GetProperty("modes").EnumerateObject().Select(m => m.Name));
             }
             var example = detail.GetProperty("example").GetString()!;

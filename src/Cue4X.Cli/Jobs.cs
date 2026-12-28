@@ -25,6 +25,7 @@ internal static class Jobs
         {
             var id = new Argument<string>("id") { Description = "Pass the top-level id from --async as a positional argument. No --profile." };
             var (limit, cursor) = Paging.Options();
+            var failed = new Option<bool>("--failed") { Arity = ArgumentArity.Zero, Description = "Page only failed export receipts in input order. Keep the batch exit code and repeat --failed with --cursor." };
             var wait = new Option<bool>("--wait") { Arity = ArgumentArity.Zero, Description = "Retry job_pending until completion or timeout. Timeout leaves the job running (exit 4)." };
             var timeout = new Option<int?>("--timeout") { HelpName = "seconds", Description = "Seconds with --wait (1-3600, default 30)." };
             var command = new CliCommand(action, action switch
@@ -39,6 +40,7 @@ internal static class Jobs
                 "result" => new
                 {
                     items = new[] { new { id = "string (resources only)", path = "string", kind = "package|file|directory|object", type = "export class", at = "property or document selector", source = "text origin", offset = "Unicode scalar position in plain text", index = "zero-based entry or row", context = "text excerpt", group = "bucket key", count = "integer", bytes = "indexed bytes" } },
+                    failed = "--failed filters export receipts before paging. Overall partial and exit code cover the entire batch.",
                     exportFields = new { written = "boolean", streamingLevel = "selected direct streaming object ID only on successful sublevel export", path = "absolute output", bytes = "integer", artifacts = "member receipts", code = "failure only", message = "failure summary", hint = "recovery for this code", stage = "known failure stage only", mountChange = ConversionError.VersionFields },
                     failure = "Exit 6 can include published files even when all page items succeeded. Check stderr unavailable and stdout receipts on every page. Read stderr code and hint. Failed work can have no stdout. Export receipts can accompany all-failed or canceled results.",
                     modes = new
@@ -71,6 +73,7 @@ internal static class Jobs
             if (action == "result")
             {
                 cursor.Description = "Continue within this job using resultNext.";
+                command.Add(failed);
                 command.Add(wait);
                 command.Add(timeout);
                 command.Add(limit);
@@ -79,7 +82,8 @@ internal static class Jobs
             command.SetAction((p, token) =>
             {
                 var key = action == "list" ? null : p.GetValue(id);
-                var snapshot = new Paging("jobs result", key ?? "", "");
+                var failedOnly = action == "result" && p.GetValue(failed);
+                var snapshot = new Paging("jobs result", key ?? "", failedOnly ? "failed" : "");
                 var size = action == "result" ? p.GetValue(limit) : 20;
                 var offset = 0;
                 if (action == "result" && snapshot.Validate(size, p.GetValue(cursor), out offset) is int error)
@@ -90,9 +94,9 @@ internal static class Jobs
                     return Task.FromResult(Output.Error(Exit.InvalidRequest, "invalid_argument", "Invalid job timeout.",
                         "Use --wait with --timeout from 1 to 3600 seconds."));
                 return Task.FromResult(Call(() => ReadResult(
-                    cancellation => Daemon.Jobs(action == "status" ? "job-status" : action, cancellation, key, start: offset, count: size),
+                    cancellation => Daemon.Jobs(action == "status" ? "job-status" : action, cancellation, key, start: offset, count: size, failedOnly: failedOnly),
                     waiting ? TimeSpan.FromSeconds(seconds ?? 30) : TimeSpan.Zero, token),
-                    snapshot, offset, size, waiting));
+                    snapshot, offset, size, waiting, failedOnly));
             });
             group.Add(command);
         }
@@ -120,7 +124,7 @@ internal static class Jobs
         return pending ?? throw new Daemon.Unavailable();
     }
 
-    internal static int Call(Func<JobQueue.Response> invoke, Paging? snapshot = null, int start = 0, int count = 100, bool waiting = false)
+    internal static int Call(Func<JobQueue.Response> invoke, Paging? snapshot = null, int start = 0, int count = 100, bool waiting = false, bool failedOnly = false)
     {
         JobQueue.Response response;
         try { response = invoke(); }
@@ -139,7 +143,8 @@ internal static class Jobs
             var format = response.ExportFormat ?? "unknown";
             var page = items.Select(item => ConversionError.Receipt(item, format)).ToArray();
             var partial = response.Unavailable != null || response.Error != null || response.Succeeded < response.Total;
-            Output.Json(new { partial, response.Unavailable, items = page, resultNext = snapshot?.Next(start + count < response.Total, start + count) });
+            var length = failedOnly ? response.Total - response.Succeeded : response.Total;
+            Output.Json(new { partial, response.Unavailable, items = page, resultNext = snapshot?.Next(start + count < length, start + count) });
             if (!partial) return 0;
             var failure = response.Error ?? (response.Succeeded == 0 ? response.FirstError! : "partial");
             var change = failure == "stale_id" ? response.MountChange : null;
@@ -180,6 +185,7 @@ internal static class Jobs
             "result_too_large" => "Reduce --limit and resubmit.",
             "mount_failed" => "Run profile check and resubmit.",
             "invalid_cursor" => "Restart the query without --cursor.",
+            "invalid_argument" when failedOnly => "Use --failed only for export jobs.",
             "invalid_argument" => "Simplify the expression and resubmit.",
             _ => "Resubmit the original command with --async."
         });
