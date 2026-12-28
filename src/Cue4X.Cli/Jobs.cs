@@ -25,6 +25,8 @@ internal static class Jobs
         {
             var id = new Argument<string>("id") { Description = "Pass the top-level id from --async as a positional argument. No --profile." };
             var (limit, cursor) = Paging.Options();
+            var wait = new Option<bool>("--wait") { Arity = ArgumentArity.Zero, Description = "Retry job_pending until completion or timeout. Timeout leaves the job running (exit 4)." };
+            var timeout = new Option<int?>("--timeout") { HelpName = "seconds", Description = "Seconds with --wait (1-3600, default 30)." };
             var command = new CliCommand(action, action switch
             {
                 "list" => "List retained jobs newest first in items. Takes no arguments or options.",
@@ -50,6 +52,7 @@ internal static class Jobs
                         }, unavailable = "Optional count of inaccessible sources at execution", partial = "Incomplete mount or failed receipts across all pages. Canceled exports may retain attempted items." },
                         snapshot = Versions.SnapshotShape, diff = Versions.DiffShape
                     },
+                    wait = "--wait retries job_pending for --timeout seconds (1-3600, default 30). On timeout retry the same ID and cursor (job_pending, exit 4).",
                     paging = "Search and export use --limit and --cursor here. Snapshot and diff require offset zero and ignore page size. Finish resultNext on this ID before using next on the original search or diff. Null ends each sequence.",
                     snapshotFields = Versions.SnapshotShape, diffFields = Versions.DiffShape,
                     next = "string|null", resultNext = "string|null",
@@ -68,6 +71,8 @@ internal static class Jobs
             if (action == "result")
             {
                 cursor.Description = "Continue within this job using resultNext.";
+                command.Add(wait);
+                command.Add(timeout);
                 command.Add(limit);
                 command.Add(cursor);
             }
@@ -79,12 +84,38 @@ internal static class Jobs
                 var offset = 0;
                 if (action == "result" && snapshot.Validate(size, p.GetValue(cursor), out offset) is int error)
                     return Task.FromResult(error);
-                return Task.FromResult(Call(() => Daemon.Jobs(action == "status" ? "job-status" : action, token, key, start: offset, count: size),
+                var waiting = action == "result" && p.GetValue(wait);
+                var seconds = action == "result" ? p.GetValue(timeout) : null;
+                if (seconds is < 1 or > 3600 || !waiting && seconds.HasValue)
+                    return Task.FromResult(Output.Error(Exit.InvalidRequest, "invalid_argument", "Invalid job timeout.",
+                        "Use --wait with --timeout from 1 to 3600 seconds."));
+                return Task.FromResult(Call(() => ReadResult(
+                    cancellation => Daemon.Jobs(action == "status" ? "job-status" : action, cancellation, key, start: offset, count: size),
+                    waiting ? TimeSpan.FromSeconds(seconds ?? 30) : TimeSpan.Zero, token),
                     snapshot, offset, size));
             });
             group.Add(command);
         }
         return group;
+    }
+
+    internal static JobQueue.Response ReadResult(Func<CancellationToken, JobQueue.Response> read, TimeSpan timeout, CancellationToken token)
+    {
+        if (timeout == TimeSpan.Zero) return read(token);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(timeout);
+        try
+        {
+            while (!deadline.IsCancellationRequested)
+            {
+                var response = read(deadline.Token);
+                if (response.Error != "job_pending") return response;
+                deadline.Token.WaitHandle.WaitOne(250);
+            }
+        }
+        catch (Daemon.Unavailable) when (deadline.IsCancellationRequested) { }
+        if (token.IsCancellationRequested) throw new Daemon.Unavailable();
+        return new(Error: "job_pending");
     }
 
     internal static int Call(Func<JobQueue.Response> invoke, Paging? snapshot = null, int start = 0, int count = 100)

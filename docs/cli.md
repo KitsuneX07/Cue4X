@@ -175,13 +175,13 @@ This assumes the installation stays quiescent during a call. The metadata token 
 cue4x search Shield --async --limit 5
 cue4x jobs list
 cue4x jobs status <id>
-cue4x jobs result <id> --limit 2
+cue4x jobs result <id> --wait --timeout 30 --limit 2
 cue4x jobs cancel <id>
 ```
 
 Accepted async submissions, status and cancel return a job with a random id, state and counts. Pass the top-level `id` positionally to status, cancel and result. Jobs reject --profile. List returns all retained jobs newest first. One worker owns a separate mount session (excluded from foreground opens and hits), with up to eight waiting requests (queue_full, exit 5, retry later). Jobs go from queued to running to completed or failed. Cancel removes queued work immediately or requests cooperative cancellation (poll until canceled, provider calls may take time). Terminal states are immutable. Canceled exports may retain receipts. Check writes before resubmission. A completed page may still report partial coverage (6) or conflicts (4). Counts measure published pages (succeeded) and failed attempts (failed), with no estimated total. Status succeeds even for failed work and reports its error code.
 
-Search result returns the synchronous page including coverage and diagnostics. Its extra resultNext cursor pages only within that snapshot via jobs result --cursor. Retry job_pending (4) later. Resubmit job_canceled (4), stale cursors or failed requests after correcting the cause. Reduce the search limit on result_too_large (5). Keep at most 16 terminal jobs (8 MiB for search results, export receipts paged by item) for up to five minutes or until daemon exit. Active jobs prevent idle shutdown and completion resets the 30 second clock. Stop and restart cancel and drain work and discard history. After exit, crash, eviction or expiry, list is empty for missing entries and lookup returns not_found (3). Resubmit explicitly.
+Search result returns the synchronous page including coverage and diagnostics. Its extra resultNext cursor pages only within that snapshot via jobs result --cursor. By default a pending result returns job_pending (4) immediately. With --wait the client retries for up to 30 seconds. Set --timeout to 1–3600 whole seconds with --wait. On timeout stdout is empty and stderr reports job_pending (4). The job continues. Retry with the same ID and cursor. Resubmit job_canceled (4), stale cursors or failed requests after correcting the cause. Reduce the search limit on result_too_large (5). Keep at most 16 terminal jobs (8 MiB for search results, export receipts paged by item) for up to five minutes or until daemon exit. Active jobs prevent idle shutdown and completion resets the 30 second clock. Stop and restart cancel and drain work and discard history. After exit, crash, eviction or expiry, list is empty for missing entries and lookup returns not_found (3). Resubmit explicitly.
 
 ## Output and recovery
 
