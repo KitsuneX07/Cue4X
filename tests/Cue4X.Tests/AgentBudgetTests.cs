@@ -113,16 +113,21 @@ public sealed class AgentBudgetTests(CliHost host, ITestOutputHelper output) : C
             } while (cursor != null);
             Assert.Equal(100, ids.Distinct().Count());
             File.WriteAllLines(Path.Combine(directory.FullName, "ids.txt"), ids);
-            var batch = await Step(0, "export", "--ids-file", "ids.txt", "--format", "raw", "--output", "out", "--manifest", "rows.jsonl");
+            CheckBudget("discovery", 5, 11500);
+            var batch = await Step(0, "export", "--summary", "--ids-file", "ids.txt", "--format", "raw", "--output", "out", "--manifest", "rows.jsonl");
             var receipts = File.ReadLines(Path.Combine(directory.FullName, "rows.jsonl")).Select(line => JsonLine(line + "\n")).ToArray();
             Assert.Equal(ids, receipts.Select(row => row.GetProperty("id").GetString()));
-            Assert.Equal(100, batch.GetProperty("items").GetArrayLength());
+            Assert.Equal(100, batch.GetProperty("succeeded").GetInt32());
+            Assert.Equal(0, batch.GetProperty("failed").GetInt32());
+            Assert.Equal(receipts.Sum(row => new FileInfo(row.GetProperty("path").GetString()!).Length), batch.GetProperty("bytes").GetInt64());
+            Assert.Equal(Path.Combine(directory.FullName, "rows.jsonl"), batch.GetProperty("manifest").GetString());
+            Assert.False(batch.GetProperty("partial").GetBoolean());
             foreach (var row in receipts)
             {
                 var path = row.GetProperty("path").GetString()!;
                 Assert.Equal(File.ReadAllText(Path.Combine(root.FullName, Path.GetFileName(path))), File.ReadAllText(path));
             }
-            CheckBudget("discovery and export", 6, 29500);
+            CheckBudget("export summary", 1, 200);
 
             string[] raw = ["--format", "raw", "--output", "retry"];
             await Step(0, ["export", ids[0], .. raw]);
