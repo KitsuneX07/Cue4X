@@ -26,9 +26,25 @@ public sealed class JobTests(CliHost host) : CliTestBase(host)
         }).Job!;
         JobQueue.Response Read(CancellationToken token) => queue.Read("result", job.Id);
         Assert.Equal("job_pending", Jobs.ReadResult(Read, TimeSpan.Zero, default).Error);
-        Assert.Equal((int)Exit.Conflict, Jobs.Call(() => Jobs.ReadResult(Read, TimeSpan.FromMilliseconds(50), default)));
+        var timeout = Jobs.ReadResult(Read, TimeSpan.FromMilliseconds(50), default);
+        Assert.Equal("job_pending", timeout.Error);
+        Assert.Equal(job.Id, timeout.Job!.Id);
+        Assert.Contains(timeout.Job.State, new[] { "queued", "running" });
+        Assert.Equal((int)Exit.Conflict, Jobs.Call(() => timeout, waiting: true));
+        Assert.Equal((int)Exit.Conflict, Jobs.Call(() => timeout));
         release.Set();
         Assert.Same(data, Jobs.ReadResult(Read, TimeSpan.FromSeconds(5), default).Data);
+    }
+
+    [Fact]
+    public void DeadlineBeforeFirstReplyPreservesDaemonFailure()
+    {
+        JobQueue.Response Read(CancellationToken token)
+        {
+            token.WaitHandle.WaitOne();
+            throw new Daemon.Unavailable();
+        }
+        Assert.Throws<Daemon.Unavailable>(() => Jobs.ReadResult(Read, TimeSpan.FromMilliseconds(50), default));
     }
 
     [Theory]

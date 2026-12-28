@@ -52,7 +52,7 @@ internal static class Jobs
                         }, unavailable = "Optional count of inaccessible sources at execution", partial = "Incomplete mount or failed receipts across all pages. Canceled exports may retain attempted items." },
                         snapshot = Versions.SnapshotShape, diff = Versions.DiffShape
                     },
-                    wait = "--wait retries job_pending for --timeout seconds (1-3600, default 30). On timeout retry the same ID and cursor (job_pending, exit 4).",
+                    wait = "--wait retries job_pending for --timeout seconds (1-3600, default 30). On timeout stderr includes job.id and last observed job.state. Retry the same ID and cursor (job_pending, exit 4).",
                     paging = "Search and export use --limit and --cursor here. Snapshot and diff require offset zero and ignore page size. Finish resultNext on this ID before using next on the original search or diff. Null ends each sequence.",
                     snapshotFields = Versions.SnapshotShape, diffFields = Versions.DiffShape,
                     next = "string|null", resultNext = "string|null",
@@ -92,7 +92,7 @@ internal static class Jobs
                 return Task.FromResult(Call(() => ReadResult(
                     cancellation => Daemon.Jobs(action == "status" ? "job-status" : action, cancellation, key, start: offset, count: size),
                     waiting ? TimeSpan.FromSeconds(seconds ?? 30) : TimeSpan.Zero, token),
-                    snapshot, offset, size));
+                    snapshot, offset, size, waiting));
             });
             group.Add(command);
         }
@@ -104,28 +104,36 @@ internal static class Jobs
         if (timeout == TimeSpan.Zero) return read(token);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout);
+        JobQueue.Response? pending = null;
         try
         {
             while (!deadline.IsCancellationRequested)
             {
                 var response = read(deadline.Token);
                 if (response.Error != "job_pending") return response;
+                pending = response;
                 deadline.Token.WaitHandle.WaitOne(250);
             }
         }
-        catch (Daemon.Unavailable) when (deadline.IsCancellationRequested) { }
+        catch (Daemon.Unavailable) when (deadline.IsCancellationRequested && pending != null) { }
         if (token.IsCancellationRequested) throw new Daemon.Unavailable();
-        return new(Error: "job_pending");
+        return pending ?? throw new Daemon.Unavailable();
     }
 
-    internal static int Call(Func<JobQueue.Response> invoke, Paging? snapshot = null, int start = 0, int count = 100)
+    internal static int Call(Func<JobQueue.Response> invoke, Paging? snapshot = null, int start = 0, int count = 100, bool waiting = false)
     {
         JobQueue.Response response;
         try { response = invoke(); }
         catch (Daemon.Unavailable) { return Daemon.Error(); }
         if (response.Error == "invalid_cursor") return Paging.InvalidCursor();
         if (response.Items != null) return Output.Json(new { response.Items });
-        if (response.Job != null) return Output.Json(response.Job);
+        if (response.Error == "job_pending" && waiting && response.Job != null)
+            return Output.Diagnostic(Exit.Conflict, new
+            {
+                code = response.Error, message = "Timed out waiting for the job.",
+                hint = "Retry jobs result with the same ID and cursor.", job = response.Job
+            });
+        if (response.Job != null && response.Error == null) return Output.Json(response.Job);
         if (response.Data?.Receipts is { } items)
         {
             var format = response.ExportFormat ?? "unknown";
