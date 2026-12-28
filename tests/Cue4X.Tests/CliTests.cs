@@ -51,6 +51,14 @@ public sealed class CliTests(CliHost host) : CliTestBase(host)
         await Check("--ids-file", "cue4x inspect --ids-file <file>", "inspect", "--ids-file", missing);
         await Check("--ids-file", "cue4x export --ids-file <file> --format <format> --output <dir>",
             "export", "--ids-file", missing, "--format", "raw", "--output", "out");
+        await Check("id", "cue4x export <id> --format <format> --output <dir>",
+            "export", "--summary", "--manifest", "rows.jsonl", "--format", "raw", "--output", "out");
+        var summary = await Run(["export", "--summary", "--format", "raw", "--output", "out"]);
+        Assert.Equal(2, summary.Exit);
+        Assert.Empty(summary.Stdout);
+        var summaryDiagnostic = JsonLine(summary.Stderr);
+        Assert.Equal("invalid_argument", summaryDiagnostic.GetProperty("code").GetString());
+        Assert.Equal("Use --summary with --manifest on a synchronous export.", summaryDiagnostic.GetProperty("message").GetString());
     }
 
     [Fact]

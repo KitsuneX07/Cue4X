@@ -62,11 +62,15 @@ static int Run(string[] args)
     {
         if (parsed.CommandResult.Command is CliCommand task)
         {
-            if (Discovery.Path(task) == "export" && MissingRequiredOption(parsed, "--output"))
+            var commandPath = Discovery.Path(task);
+            if (commandPath == "export" && MissingRequiredOption(parsed, "--output"))
                 return Output.Error(Exit.InvalidRequest, "invalid_argument", "Missing required option --output.",
                     "Add --output <dir>. Example: cue4x export <id> --format <format> --output <dir>.", "--output");
+            if (commandPath.StartsWith("jobs ", StringComparison.Ordinal) && commandPath != "jobs list" && MissingRequiredArgument(parsed, "id"))
+                return Output.Error(Exit.InvalidRequest, "invalid_argument", "Missing required argument id.",
+                    $"Example: cue4x {commandPath} <id>. Use the top-level id from --async stdout.", "id");
             return Output.Error(Exit.InvalidRequest, "invalid_argument", "Invalid arguments.",
-                $"Run cue4x help {Discovery.Path(task)} for valid arguments.");
+                $"Run cue4x help {commandPath} for valid arguments.");
         }
         return Output.Invalid("Unknown command or invalid arguments.");
     }
@@ -86,3 +90,7 @@ static int Run(string[] args)
 static bool MissingRequiredOption(ParseResult parsed, string name) =>
     parsed.Errors.Any(error => error.SymbolResult is OptionResult { Implicit: true } result &&
         result.Option.Required && result.Option.Name == name);
+
+static bool MissingRequiredArgument(ParseResult parsed, string name) =>
+    parsed.Errors.Any(error => error.SymbolResult is ArgumentResult result &&
+        result.Argument.Arity.MinimumNumberOfValues > 0 && result.Argument.Name == name);
