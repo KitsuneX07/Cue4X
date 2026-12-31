@@ -60,6 +60,13 @@ public sealed class LandscapeWorldTests(CliHost host) : CliTestBase(host)
             var map = (await Check("search", "Landscape.umap")).EnumerateArray().Single();
             var objects = (await Check("inspect", map.GetProperty("id").GetString()!)).EnumerateArray().ToArray();
             string Id(string type) => objects.Single(o => o.GetProperty("type").GetString() == type).GetProperty("id").GetString()!;
+            var placement = Assert.Single((await Check("placements", Id("World"))).EnumerateArray());
+            Assert.Equal(Id("Landscape"), placement.GetProperty("actor").GetString());
+            Assert.Equal(Id("SceneComponent"), placement.GetProperty("root").GetString());
+            var transform = placement.GetProperty("transform");
+            Assert.Equal("[0,0,0]", transform.GetProperty("translation").GetRawText());
+            Assert.Equal("[1,1,1]", transform.GetProperty("scale").GetRawText());
+            Assert.Equal(1, transform.GetProperty("rotation")[3].GetSingle());
             var files = (await Check("export", Id("World"), "--format", "usda", "--output", "scene"))[0].GetProperty("artifacts");
             Assert.Equal(2, files.GetArrayLength());
             var scene = File.ReadAllText(files[0].GetProperty("path").GetString()!);
@@ -130,6 +137,30 @@ public sealed class LandscapeWorldTests(CliHost host) : CliTestBase(host)
             Assert.Contains("(2, 3, 4)", transformed);
             Assert.Contains("-0.707", transformed);
             Assert.Contains(points, File.ReadLines(Path.Combine(output, "Map.mesh0.usda")));
+            var level = SceneLevel.Select(world, Id("World"), null, new ObjectDependency(null!, null!));
+            var parent = new ResourceId(ResourceId.Parse(Id("World")).Version, "Fixture/Parent.umap", true, 0);
+            foreach (var instance in new[] { 1, 2 })
+            {
+                var link = parent.Object(instance).ToString();
+                var offset = CUE4Parse.UE4.Objects.Core.Math.FTransform.Identity;
+                offset.Translation = new(100 * instance, 0, 0);
+                var selected = level with { LinkSlot = instance, TransformToParent = offset };
+                var row = Assert.Single(ScenePlacements.Enumerate(selected, parent.ToString(), link, default));
+                Assert.Equal(link, row.StreamingLevel);
+                Assert.Equal(Id("Landscape"), row.Actor);
+                // Local (1,0,0) scales to (2,0,0), then yaw turns it towards +Y in UE.
+                static System.Numerics.Vector3 Apply(PlacementTransform value, System.Numerics.Vector3 point)
+                {
+                    var rotation = value.Rotation;
+                    return System.Numerics.Vector3.Transform(point * new System.Numerics.Vector3(value.Scale),
+                        new System.Numerics.Quaternion(rotation[0], rotation[1], rotation[2], rotation[3])) +
+                        new System.Numerics.Vector3(value.Translation);
+                }
+                var actual = Apply(row.LevelTransform!, Apply(row.Transform!, System.Numerics.Vector3.UnitX));
+                Assert.Equal(100 * instance + 12f, actual.X, 4);
+                Assert.Equal(36f, actual.Y, 4);
+                Assert.Equal(56f, actual.Z, 4);
+            }
             actor.LandscapeComponents[0] = new FPackageIndex(package, package.ExportMapLength + 1);
             Assert.Equal("not_found", Assert.Throws<SelectionError>(Write).Message);
             Assert.Equal(transformed, File.ReadAllText(path));

@@ -46,6 +46,7 @@ static int Run(string[] args)
     root.Add(Versions.Create(true));
     root.Add(Versions.Create(false));
     root.Add(Inspect.Create());
+    root.Add(Placements.Create());
     root.Add(Refs.Create());
     root.Add(IndexBuild.Create());
     root.Add(Jobs.Create());
