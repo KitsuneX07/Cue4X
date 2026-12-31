@@ -108,6 +108,16 @@ public sealed class SceneExportTests(CliHost host) : CliTestBase(host)
             Mount("Scene.pak");
             Mount("Block.pak");
             var missing = await ObjectId("Stage");
+            // The imported mesh is absent. Actor placement must still be readable.
+            var positions = await Check(0, null, "placements", missing);
+            Assert.Equal(2, positions.GetArrayLength());
+            Assert.Equal(missing, positions[0].GetProperty("id").GetString());
+            Assert.EndsWith("#2", positions[0].GetProperty("actor").GetString());
+            Assert.EndsWith("#3", positions[0].GetProperty("root").GetString());
+            Assert.Equal(4, positions[1].GetProperty("actorSlot").GetInt32());
+            Assert.Equal(5, positions[1].GetProperty("rootSlot").GetInt32());
+            Assert.Equal("[30,20,0]", positions[0].GetProperty("transform").GetProperty("translation").GetRawText());
+            Assert.Equal("[50,20,0]", positions[1].GetProperty("transform").GetProperty("translation").GetRawText());
             await Check(3, "not_found", "export", missing, "--format", "usda", "--output", "missing");
             Assert.False(Directory.Exists(Path.Combine(directory.FullName, "missing")));
             Mount("Tile.pak");
@@ -140,6 +150,7 @@ public sealed class SceneExportTests(CliHost host) : CliTestBase(host)
             Assert.True(JsonElement.DeepEquals(value, Location(properties).GetProperty("value")));
             Assert.Empty((await Check(6, "partial", "search", "Stage", "--scan", "properties",
                 "--property", "RelativeLocation", "--value", "30")).EnumerateArray());
+            await Check(4, "stale_id", "placements", missing);
             string[] options = ["--format", "usda", "--output", "out"];
             await Check(4, "stale_id", ["export", missing, ..options]);
             await Check(2, "invalid_argument", ["export", world, ..options, "--lod", "all"]);

@@ -5,6 +5,68 @@ namespace Cue4X.Tests;
 
 public sealed class MountTests(CliHost host) : CliTestBase(host)
 {
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[1]")]
+    [InlineData("""["C:\\Game"]""")]
+    [InlineData("""["/Video"]""")]
+    [InlineData("""["Video/../Patch"]""")]
+    [InlineData("""["."]""")]
+    [InlineData("""["Video/*"]""")]
+    [InlineData("""["Video//Cache"]""")]
+    public async Task RejectInvalidExclusions(string rules)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            File.WriteAllText(profile, $$"""{"game":"GAME_UE4_27","root":".","excludeDirectories":{{rules}}}""");
+            var result = await Run(["profile", "check", profile]);
+            Assert.Equal(2, result.Exit);
+            Assert.Empty(result.Stdout);
+            Assert.Equal("excludeDirectories", JsonLine(result.Stderr).GetProperty("field").GetString());
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public async Task ExclusionsChangeVersionEvenWhenTheSameFilesMount()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "demo.json");
+            var data = directory.CreateSubdirectory("data");
+            var patch = directory.CreateSubdirectory("patch");
+            var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+            File.Copy(Path.Combine(fixtures, "Base.pak"), Path.Combine(data.FullName, "Base.pak"));
+            File.Copy(Path.Combine(fixtures, "Base_1_P.pak"), Path.Combine(patch.FullName, "Patch_1_P.pak"));
+            foreach (var root in new[] { data, patch })
+                File.WriteAllBytes(Path.Combine(root.CreateSubdirectory("Video/Cache").FullName, "bad.pak"), [1]);
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","roots":["data","patch"],"excludeDirectories":["Video\\Cache"]}""");
+            var first = await Run(["search", "--limit", "1"], profile: profile);
+            Assert.Equal(0, first.Exit);
+            Assert.Empty(first.Stderr);
+            var page = JsonLine(first.Stdout);
+            var coverage = page.GetProperty("coverage");
+            Assert.Equal(2, coverage.GetProperty("mounted").GetInt32());
+            Assert.Equal(2, coverage.GetProperty("excluded").GetInt32());
+            Assert.Equal("Video/Cache", Assert.Single(coverage.GetProperty("excludeDirectories").EnumerateArray()).GetString());
+            var id = page.GetProperty("items")[0].GetProperty("id").GetString()!;
+            var cursor = page.GetProperty("next").GetString()!;
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","roots":["data","patch"],"excludeDirectories":["Video/Cache","Absent"]}""");
+            var stale = await Run(["search", "--limit", "1", "--cursor", cursor], profile: profile);
+            Assert.Equal(4, stale.Exit);
+            Assert.Empty(stale.Stdout);
+            Assert.Equal("stale_cursor", JsonLine(stale.Stderr).GetProperty("code").GetString());
+            var inspect = await Run(["inspect", id], profile: profile);
+            Assert.Equal(4, inspect.Exit);
+            Assert.Empty(inspect.Stdout);
+            Assert.Equal("stale_id", JsonLine(inspect.Stderr).GetProperty("code").GetString());
+        }
+        finally { directory.Delete(true); }
+    }
+
     [Fact]
     public async Task IgnoreOnlyConfirmedForeignArchives()
     {
@@ -13,21 +75,25 @@ public sealed class MountTests(CliHost host) : CliTestBase(host)
         {
             var root = directory.CreateSubdirectory("data");
             var profile = Path.Combine(directory.FullName, "demo.json");
-            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Base.pak"), Path.Combine(root.FullName, "Base.pak"));
             var path = Path.Combine(root.FullName, "other.pak");
             using (var zip = new System.IO.Compression.ZipArchive(File.Create(path), System.IO.Compression.ZipArchiveMode.Create))
                 zip.CreateEntry("readme.txt").Open().Dispose();
+            var video = root.CreateSubdirectory("Video");
+            File.WriteAllBytes(Path.Combine(video.FullName, "bad.pak"), [1]);
+            File.Copy(Path.Combine(root.FullName, "Base.pak"), Path.Combine(video.FullName, "copy.pak"));
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data","excludeDirectories":["Video"]}""");
             var complete = await Run(["info", "--explain"], profile: profile);
             Assert.Equal(0, complete.Exit);
             Assert.Empty(complete.Stderr);
             var data = JsonLine(complete.Stdout);
+            Assert.Equal(1, data.GetProperty("coverage").GetProperty("excluded").GetInt32());
             Assert.Equal(1, data.GetProperty("ignored").GetInt32());
             Assert.Equal(1, data.GetProperty("mounted").GetInt32());
             Assert.Equal(0, data.GetProperty("unavailable").GetInt32());
             Assert.False(data.GetProperty("partial").GetBoolean());
             File.WriteAllBytes(Path.Combine(root.FullName, "truncated.pak"), File.ReadAllBytes(path)[..^1]);
-            File.WriteAllBytes(Path.Combine(root.FullName, "unknown.pak"), new byte[512]);
+            File.WriteAllBytes(Path.Combine(root.CreateSubdirectory("ThirdParty").FullName, "unknown.pak"), new byte[512]);
             foreach (var command in new[] { "info", "search" })
             {
                 var partial = await Run([command], profile: profile);
@@ -35,6 +101,8 @@ public sealed class MountTests(CliHost host) : CliTestBase(host)
                 Assert.Equal(6, partial.Exit);
                 Assert.Equal("partial", JsonLine(partial.Stderr).GetProperty("code").GetString());
                 var coverage = JsonLine(partial.Stdout).GetProperty("coverage");
+                Assert.Equal("unknown", coverage.GetProperty("gameCoverage").GetString());
+                Assert.Equal(1, coverage.GetProperty("excluded").GetInt32());
                 Assert.Equal(1, coverage.GetProperty("ignored").GetInt32());
                 Assert.Equal(2, coverage.GetProperty("skipped").GetInt32());
             }

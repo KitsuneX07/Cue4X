@@ -50,6 +50,17 @@ public sealed class StreamingWorldTests(CliHost host) : CliTestBase(host)
             }
             await Failure(5, "unsupported", export);
             await Failure(3, "not_found", [.. export, "--streaming-level", Id("Level")]);
+            await Failure(3, "not_found", "placements", Id("World"), "--streaming-level", Id("Level"));
+            var placement = Assert.Single((await Check("placements", Id("World"), "--streaming-level", link)).EnumerateArray());
+            Assert.Equal(link, placement.GetProperty("streamingLevel").GetString());
+            Assert.NotEqual(Id("World"), placement.GetProperty("sourceWorld").GetString());
+            var local = placement.GetProperty("transform");
+            var parent = placement.GetProperty("levelTransform");
+            Assert.Equal("[1000,2000,3000]", parent.GetProperty("translation").GetRawText());
+            Assert.Equal("[2,2,2]", parent.GetProperty("scale").GetRawText());
+            Assert.Equal("[125,-250,375]", local.GetProperty("translation").GetRawText());
+            Assert.Equal("[1.25,0.75,1.5]", local.GetProperty("scale").GetRawText());
+            Assert.False(Directory.Exists(Path.Combine(directory.FullName, "scene")));
             var receipt = (await Check([.. export, "--streaming-level", link]))[0];
             var files = receipt.GetProperty("artifacts");
             Assert.Equal(link, receipt.GetProperty("streamingLevel").GetString());

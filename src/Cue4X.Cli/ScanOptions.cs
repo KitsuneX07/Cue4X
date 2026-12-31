@@ -122,17 +122,16 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
             }
         }
 
-        foreach (var row in filter.Compile().Find(index, token))
+        foreach (var entry in filter.Compile().FindEntries(index, token))
         {
-            if (row.Id is not { } id) continue;
+            var id = entry.Id;
             if (++input < start.Input) continue;
             slot = input == start.Input ? start.Slot : 0;
             nodes = input == start.Input ? start.Nodes : 0;
-            var target = index.Resolve(id.ToString());
             if (Mode == null)
             {
-                var bytes = target.File.Size;
-                var key = Group == "directory" ? row.Path[..Math.Max(0, row.Path.LastIndexOf('/'))] :
+                var bytes = entry.File.Size;
+                var key = Group == "directory" ? id.Path[..Math.Max(0, id.Path.LastIndexOf('/'))] :
                     bytes < 1024 ? "<1KiB" : bytes < 1048576 ? "1KiB..<1MiB" : ">=1MiB";
                 Add(key, bytes);
                 if (truncated) break;
@@ -140,7 +139,7 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
             }
             if (text != null && !id.IsPackage)
             {
-                var file = target.File;
+                var file = entry.File;
                 if (!TextScan.Candidate(file))
                 {
                     sqlite |= DatabaseInspection.Supports(file.Path);
@@ -179,7 +178,7 @@ internal sealed record ScanOptions(string? Mode, string? Type, string? Property,
             packages++;
             try
             {
-                var package = Inspection.Load(mount, target);
+                var package = Inspection.Load(mount, new(entry.File, null));
                 var slots = Inspection.Describe(package, id, null).Children!;
                 for (var i = slot; i < slots.Count; i++)
                 {

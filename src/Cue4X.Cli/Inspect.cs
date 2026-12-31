@@ -271,9 +271,9 @@ internal static partial class Inspect
     }
 
     internal sealed record Page(Dictionary<string, object?>[]? Items = null, bool More = false,
-        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null, string? Scope = null, int Outside = 0, int Failed = 0, string? Source = null, DatabaseCoverage? Database = null, long? ActualBytes = null, FindProgress? Progress = null);
+        Dictionary<string, object?>? Selected = null, string? Error = null, int Scanned = 0, int Skipped = 0, string[]? AudioFormats = null, string? RowName = null, string? Scope = null, int Outside = 0, int Failed = 0, string? Source = null, DatabaseCoverage? Database = null, long? ActualBytes = null, FindProgress? Progress = null, Placements.Page? Scene = null);
 
-    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null, string[]? Targets = null, string? CursorVersion = null, DatabaseOptions? Database = null)
+    internal sealed record Query(string Target, int[] Path, int Position, int Size, string[] Fields, int? Start, int? Length, bool Incoming = false, bool CrossBank = false, int? Entry = null, string[]? Targets = null, string? CursorVersion = null, DatabaseOptions? Database = null, Placements.Request? Scene = null)
     {
         public Page Read(GameMount mount, Func<ResourceIndex> index, CancellationToken cancellation = default, string? indexFile = null, Inspection.Batch? batch = null)
         {
@@ -281,8 +281,9 @@ internal static partial class Inspect
             {
                 if (Position < 0 || Size is < 1 or > 100 || Start < 0 || Length is < 1 or > 4096)
                     return new(Error: "invalid_argument");
-                if (Targets != null && CursorVersion is { Length: > 0 } && CursorVersion != mount.Info.Version)
+                if ((Targets != null || Scene != null) && CursorVersion is { Length: > 0 } && CursorVersion != mount.Info.Version)
                     return new(Error: "stale_cursor");
+                if (Scene != null) return new(Scene: Scene.Read(mount, index(), Position, Size, cancellation));
                 if (Targets != null) return Database?.Find != null
                     ? FindDatabases(mount, index(), Targets, Database, Position, Size, cancellation)
                     : Roots(mount, index(), Targets, CrossBank, cancellation);

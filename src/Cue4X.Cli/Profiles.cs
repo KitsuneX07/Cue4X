@@ -40,7 +40,7 @@ internal static class Profiles
 
     public static Command Create()
     {
-        var file = new Argument<string>("name-or-file") { Description = "Saved name or local .json file. Resolve inputs beside it. Require game and either root or a nonempty roots array. mappingsEndpoint and keysEndpoint require a saved name. See schema profile check." };
+        var file = new Argument<string>("name-or-file") { Description = "Saved name or local .json file. Resolve inputs beside it. Require game and either root or a nonempty roots array. Optional excludeDirectories lists relative subtrees under each root. mappingsEndpoint and keysEndpoint require a saved name. See schema profile check." };
         var check = new CliCommand("check", "Validate every configured directory and local input offline.", Example,
             new { game = "string", root = "boolean", mappings = "boolean|null", keysFile = "boolean|null", keys = "null or {main: boolean, dynamic: integer}" })
         {
@@ -70,7 +70,7 @@ internal static class Profiles
     private static Command Save(bool update)
     {
         var name = new Argument<string>("name") { Description = "Saved name without a .json suffix." };
-        var from = new Option<string>("--from") { Required = !update, HelpName = "file", Description = "Offline JSON with game and either root or a nonempty roots array. Use mappings or mappingsEndpoint, keysFile or keysEndpoint. Each endpoint requires HTTPS url and path strings. See schema profile create." };
+        var from = new Option<string>("--from") { Required = !update, HelpName = "file", Description = "Offline JSON with game and either root or a nonempty roots array. Optional excludeDirectories lists relative subtrees under each root. Use mappings or mappingsEndpoint, keysFile or keysEndpoint. Each endpoint requires HTTPS url and path strings. See schema profile create." };
         var verb = update ? "update" : "create";
         var description = update
             ? "Refresh mappingsEndpoint and keysEndpoint over HTTPS or replace settings offline with --from."

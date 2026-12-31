@@ -15,6 +15,7 @@ public sealed class InvalidSetting(string field, string? hint = null) : Exceptio
 public sealed record LocalProfile(string Root, string Game, VersionContainer Versions, string? Mappings, string? KeysFile)
 {
     public IReadOnlyList<string> Roots { get; private init; } = [Root];
+    public string[] ExcludeDirectories { get; private init; } = [];
     public string IndexHome { get; init; } = UserStorage.ConfigHome;
 
     public void CheckDestination(string directory)
@@ -83,6 +84,7 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
     public static IReadOnlyDictionary<string, string> InputFields { get; } = new Dictionary<string, string>
     {
         ["roots"] = "nonempty ordered array of local directories, exclusive with root",
+        ["excludeDirectories"] = "array of literal directory paths relative to each root, e.g. [\"Video/Cache\"]. No empty, dot or parent segments.",
         ["root"] = "string (local directory)",
         ["game"] = "string (exact preset ID)",
         ["texturePlatform"] = "string (exact platform ID, default DesktopMobile)",
@@ -182,10 +184,28 @@ public sealed record LocalProfile(string Root, string Game, VersionContainer Ver
             data.TryGetProperty("keysFile", out _) ? Input("keysFile") : null)
         {
             Roots = roots,
+            ExcludeDirectories = Exclusions(data),
             MappingsEndpoint = endpoint,
             KeysEndpoint = keys,
             KeyCache = keys == null ? null : AuthorizedCache.Location(savedFile, identity, game, keys, endpoint)
         };
+    }
+
+    private static string[] Exclusions(JsonElement data)
+    {
+        const string field = "excludeDirectories";
+        if (!data.TryGetProperty(field, out var paths)) return [];
+        if (paths.ValueKind != JsonValueKind.Array) throw new InvalidSetting(field);
+        var rules = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var item in paths.EnumerateArray())
+        {
+            var path = item.ValueKind == JsonValueKind.String ? item.GetString()?.Replace('\\', '/') : null;
+            if (string.IsNullOrWhiteSpace(path) || path.IndexOfAny([':', '*', '?', '\0']) >= 0 ||
+                path.Split('/').Any(part => string.IsNullOrWhiteSpace(part) || part is "." or ".."))
+                throw new InvalidSetting(field, "Use literal relative directories such as Video/Cache under each root.");
+            rules.Add(path);
+        }
+        return rules.ToArray();
     }
 
     private static Dictionary<string, T>? Overrides<T>(JsonElement settings, string field, Func<JsonElement, T> parse)
