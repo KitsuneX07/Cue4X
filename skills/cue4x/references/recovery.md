@@ -15,7 +15,9 @@ For `daemon_unavailable` inspect `stage` when available:
 
 | Stage | Action |
 | --- | --- |
-| `startup`, `connect`, `handshake` | Check readiness. Retry a confirmed transient connection once. |
+| `startup` | Check daemon status and startup permissions. |
+| `connect`, `handshake` | The CLI already retries transient I/O once before sending. Check daemon readiness before any further attempt. |
+| `request` | Check options and reduce the input size. The request has not been sent. |
 | `version` | Resolve CLI and daemon compatibility first. |
 | `send`, `response`, missing or unknown | Work may have started. Before another write or submission, check `jobs list`, status, receipts and files. Replay a safe read once if needed. |
 
