@@ -129,7 +129,7 @@ public sealed class CliTests(CliHost host) : CliTestBase(host)
             }
             var example = detail.GetProperty("example").GetString()!;
             Assert.Contains(example, help);
-            if (name.StartsWith("jobs ", StringComparison.Ordinal) || name is "snapshot" or "diff" or "info" or "search" or "inspect" or "refs" or "index build" or "preview" or "export" || name.StartsWith("daemon ", StringComparison.Ordinal) || name.StartsWith("profile ", StringComparison.Ordinal))
+            if (name.StartsWith("jobs ", StringComparison.Ordinal) || name is "snapshot" or "diff" or "info" or "search" or "inspect" or "placements" or "refs" or "index build" or "preview" or "export" || name.StartsWith("daemon ", StringComparison.Ordinal) || name.StartsWith("profile ", StringComparison.Ordinal))
                 Assert.StartsWith($"cue4x {name}", example);
             else
                 await Success(example.Split(' ')[1..]);

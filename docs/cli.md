@@ -178,7 +178,7 @@ Read `status` first. Only `sampled` completed the scan. `notLoaded` skips compar
 
 ## Mount lifetime
 
-For `info`, `search`, `inspect`, `index build`, `refs`, `preview` and `export`, select a [saved profile or explicit JSON file](game-profiles.md#reuse-a-profile) with `--profile <name-or-file>` or `CUE4X_PROFILE`. Resolve relative output paths against the caller's working directory. Treat every configured game data directory as read-only, even with `--overwrite`.
+For `info`, `search`, `inspect`, `placements`, `index build`, `refs`, `preview` and `export`, select a [saved profile or explicit JSON file](game-profiles.md#reuse-a-profile) with `--profile <name-or-file>` or `CUE4X_PROFILE`. Resolve relative output paths against the caller's working directory. Treat every configured game data directory as read-only, even with `--overwrite`.
 
 1. Validate arguments before accessing game data. Acquire one exclusive provider lease per invocation, enumerate archives and loose files under the configured root, load local or cached inputs, and mount available archives.
 2. Derive a repeatable version token from the resolved root, parser preset, platform, effective overrides, reader version, mapping identity, sorted source inventory and mount outcomes. Include relative paths, sizes, modification times and precedence of data files including payloads. Ignore the profile name, enumeration order, process IDs and secret values. Treat a detected change as `stale_id` or `stale_cursor` before reading a slot or writing output.
@@ -425,6 +425,14 @@ For a standalone Skeleton and its AnimSequence, select each exact object ID from
 Select an additive PoseAsset object ID from inspect and use `--format uepose`. The file stores named poses, local transforms keyed by bone name and sparse curve weights (absolute values below 0.001 are omitted). The writer uses the stored influence indices directly. Skeleton, reference pose and base pose index are external to the file. Non-additive assets return `unsupported`. Missing pose data or an empty set of bone keys returns `decode_failed`.
 
 Select an AnimMontage or AnimComposite object ID from inspect. PSA and UEANIM write the full source clips in slot order and then segment array order, including repeated references. For two segments the files are NAME.psa and NAME_SEQ1.psa (or .ueanim). For multiple files, join the receipt ID and each artifact's zero-based `index` to that order. The first role is `primary` and subsequent roles are `sequence`. Each entry reports its own path and bytes. USDA writes a single timeline for contiguous full clips starting at zero with equal frame rates, unit playback and one pass. Other timing or overlapping slots return `unsupported` for USDA. Every segment must resolve to an AnimSequence on the same Skeleton. Unresolved sequences return `decode_failed` before publication. Section jumps, blending and notify playback are outside this coverage.
+
+### Actor placements
+
+Use `cue4x placements "$world"` for a World object ID, or `cue4x placements --ids-file worlds.txt --limit 100` for a list of World IDs. Each call examines at most one page of inputs and yields at most one page of actors, in input then level order. Follow `next` even on empty or partial pages. A changed selection invalidates the cursor. Inspect `code` on each row. A failed list input retains its ID and returns partial coverage. A single missing World on a complete mount exits 3.
+
+Each row identifies the requested World (`id`), owning World (`sourceWorld`), actor and unattached root component. Null slots, WorldSettings and LevelScriptActor are skipped. This reads serialized root placement only. It does not traverse attachments, create geometry, load mesh dependencies or simulate construction scripts. A successful placement makes no claim about whether the mesh can be exported.
+
+For one direct instance use `cue4x placements "$world" --streaming-level "$link"` with the same selection rules as USDA below. Preserve the instance ID when joining actors from repeated sublevels. Apply `transform` first, then `levelTransform` (identity for the persistent level). In each step multiply by scale componentwise, rotate by quaternion [x,y,z,w], then add translation. Values use Unreal axes and centimeters. Convert both axes and units for the target format. See `cue4x schema placements` for fields and defaults.
 
 ### Static scenes
 

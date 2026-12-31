@@ -10,6 +10,7 @@ using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.Engine;
 using CUE4Parse.UE4.Objects.UObject;
 using CUE4Parse_Conversion.Writers.USD;
+using static Cue4X.Core.SceneLevel;
 
 namespace Cue4X.Core;
 
@@ -26,27 +27,14 @@ internal static class SceneExport
         // Local fixed-depth edges only. Never chase streaming or attachment graphs.
         if (scene is UWorld world)
         {
-            if (streamingLevel == null) AddLevel(world);
-            else
+            var selected = SceneLevel.Select(world, id, streamingLevel, dependencies);
+            sourceId = selected.WorldId;
+            if (selected.LinkSlot is int slot)
             {
-                var selected = ResourceId.Parse(streamingLevel);
-                var owner = ResourceId.Parse(id);
-                if (selected.Version != owner.Version) throw new SelectionError("stale_id") { MountChange = new(selected.Version, owner.Version) };
-                if (selected.Path != owner.Path || selected.Slot is not int slot)
-                    throw new SelectionError("invalid_argument");
-                var matches = (world.StreamingLevels ?? []).Where(x => x is { IsExport: true } && x.Index - 1 == slot).Take(2).ToArray();
-                if (matches.Length != 1) throw new SelectionError(matches.Length == 0 ? "not_found" : "ambiguous_source");
-                var link = Local<ULevelStreaming>(matches[0]);
-                if (link.ExportType != "LevelStreamingAlwaysLoaded" ||
-                    link.WorldAsset is not { } asset || !string.IsNullOrEmpty(asset.SubPathString))
-                    throw new SelectionError("unsupported");
-                var (childId, child) = dependencies.ResolveWorld(asset.AssetPathName.Text);
-                if (ResourceId.Parse(childId).Path == owner.Path || child.StreamingLevels is { Length: > 0 }) throw new SelectionError("unsupported");
-                sourceId = childId;
                 root = UsdPrim.Def("Xform", $"StreamingLevel_{slot}");
-                root.Add(Attributes(link.LevelTransform ?? FTransform.Identity));
-                AddLevel(child);
+                root.Add(Attributes(selected.TransformToParent));
             }
+            AddLevel(selected.Level);
         }
         else if (scene is UBlueprintGeneratedClass blueprint)
         {
@@ -63,10 +51,9 @@ internal static class SceneExport
         materials.Remember(result.Artifacts ?? []);
         return shared.Count == 0 ? result : result with { Artifacts = [.. result.Artifacts!, .. shared] };
 
-        void AddLevel(UWorld map)
+        void AddLevel(ULevel level)
         {
             var actors = new HashSet<int>();
-            var level = Local<ULevel>(map.PersistentLevel);
             foreach (var pointer in level.Actors)
             {
                 token.ThrowIfCancellationRequested();
@@ -86,14 +73,12 @@ internal static class SceneExport
 
         void AddActor(UObject actor, FPackageIndex pointer)
         {
-            var component = Local<UStaticMeshComponent>(actor.GetOrDefault<FPackageIndex>("RootComponent"));
-            if (component.Outer?.ExportIndex != pointer.Index - 1 ||
-                component.GetOrDefault<FPackageIndex[]>("AttachChildren", []).Length != 0 ||
+            var component = Root(actor, pointer).Component as UStaticMeshComponent ?? throw new SelectionError("unsupported");
+            if (component.GetOrDefault<FPackageIndex[]>("AttachChildren", []).Length != 0 ||
                 actor.GetOrDefault<FPackageIndex[]>("BlueprintCreatedComponents", []).Length != 0 ||
                 actor.GetOrDefault<FPackageIndex[]>("InstanceComponents", []).Length != 0)
                 throw new SelectionError("unsupported");
-            if (component.ExportType is not ("StaticMeshComponent" or "SplineMeshComponent") ||
-                component.GetOrDefault<FPackageIndex>("AttachParent") is { IsNull: false })
+            if (component.ExportType is not ("StaticMeshComponent" or "SplineMeshComponent"))
                 throw new SelectionError("unsupported");
             AddInstance(pointer, component, MeshFile(component));
         }
@@ -152,10 +137,7 @@ internal static class SceneExport
 
         void AddLandscape(ALandscapeProxy terrain, FPackageIndex pointer)
         {
-            var source = terrain.GetOrDefault<FPackageIndex>("RootComponent");
-            var component = Local<USceneComponent>(source);
-            if (component.Outer?.ExportIndex != pointer.Index - 1 || component.AttachParent is { IsNull: false })
-                throw new SelectionError("unsupported");
+            var (source, component) = Root(terrain, pointer);
             var seen = new HashSet<int>();
             foreach (var reference in terrain.LandscapeComponents)
             {
@@ -196,16 +178,6 @@ internal static class SceneExport
             var scope = UsdPrim.Def("Scope", $"Actor_{pointer.Index - 1}");
             scope.Add(Instance("Root", Transform(component), file));
             root.Add(scope);
-        }
-
-        static FTransform Transform(USceneComponent component) =>
-            new(component.RelativeRotation, component.RelativeLocation, component.RelativeScale3D);
-
-        T Local<T>(FPackageIndex? reference) where T : UObject
-        {
-            if (reference is not { IsExport: true, Owner: { } owner } || reference.Index > owner.ExportMapLength)
-                throw new SelectionError("not_found");
-            return Inspection.Decode(owner, reference.Index - 1) as T ?? throw new SelectionError("unsupported");
         }
     }
 
