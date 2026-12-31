@@ -19,12 +19,12 @@ internal static partial class Inspect
         return key;
     }
 
-    internal const string StructValues = "UE property value objects in original axes and units. vector [x,y], [x,y,z] or [x,y,z,w], rotator [pitch,yaw,roll] degrees, quat [x,y,z,w], Transform {translation: xyz, rotation: xyzw, scale3D: xyz}, Box {min: xy or xyz, max: same, isValid: boolean}, guid (32 hex digits). Non-finite components use strings NaN, Infinity or -Infinity. Tagged fallback fields keep child ordinals. Unknown values retain reason=unsupported with structType when available.";
+    internal const string StructValues = "UE units and axes. vector [x,y],[x,y,z],[x,y,z,w], rotator [pitch,yaw,roll] degrees, quat [x,y,z,w], Transform {translation:xyz,rotation:xyzw,scale3D:xyz}, Box {min:xy/xyz,max:same,isValid:bool}, guid (32 hex). Non-finite numbers as strings. Fallback fields use child ordinals. Unknown: reason=unsupported, structType if known.";
 
     public static Command Create()
     {
         var target = new Argument<string>("id") { Arity = ArgumentArity.ZeroOrOne, Description = "Standalone file ID or package ID from search or object ID from a package page." };
-        var manifest = new Option<string>("--ids-file") { Description = "Read 1–10000 UTF-8 IDs in order. Add --find for SQLite. --limit and --cursor page inputs. Mixed failures or incomplete coverage exit 6. For root pages all failed use the first error exit. Read stdout even on failure. Excludes ID, --entry, --at, --fields, --offset and --length." };
+        var manifest = new Option<string>("--ids-file") { Description = "Page 1–10000 ordered UTF-8 IDs with --limit and --cursor. Add --find for SQLite. Mixed failures or incomplete coverage exit 6. Keep stdout on failure. Excludes ID, --entry, --at, --fields, --offset and --length." };
         var profile = new Option<string>("--profile") { Description = "Profile name or JSON file. Defaults to CUE4X_PROFILE." };
         var entry = new Option<int?>("--entry") { Description = "Copy index from a text hit on a table object. StringTable /0 key, /1 value. DataTable returns rowName and accepts row-relative --at." };
         var at = new Option<string>("--at") { Description = "Object or file child ordinals, e.g. /1/0. Copy at from a row." };
@@ -45,7 +45,7 @@ internal static partial class Inspect
             new
             {
                 structValues = StructValues,
-                constraints = new { batch = "For root pages use --ids-file alone or with --cross-bank. Keep stdout and next on item failures. Mixed results or incomplete coverage exit 6 with partial. All failed on a complete mount use the first code. Each items row has id and result (root items and next or selected and nextOffset) or error.code. Continue inner next with the positional ID. Oversized results return result_too_large.", entry = "Optional zero-based object table index. DataTable children include rowName (256 scalar preview) at the response root. Keep --entry for paging and selection.", package = "Excludes --at, --offset and --length", selector = "--at uses 1-256 slash-prefixed zero-based ordinals", projection = "--fields retains id on package rows or at on other rows. Missing name is omitted. Projected type may be null." },
+                constraints = new { batch = "--ids-file roots accept --cross-bank. Keep stdout and next on failure. Mixed or incomplete: partial (6). All failed: first code on complete mount. Each id has result or error.code. Follow result.next with positional ID. Oversized: result_too_large.", entry = "Optional zero-based object table index. DataTable children include rowName (256 scalar preview) at the response root. Keep --entry for paging and selection.", package = "Excludes --at, --offset and --length", selector = "--at uses 1-256 slash-prefixed zero-based ordinals", projection = "--fields retains id on package rows or at on other rows. Missing name is omitted. Projected type may be null." },
                 required = new[] { "partial", "coverage" },
                 modes = new
                 {
@@ -90,7 +90,7 @@ internal static partial class Inspect
                 partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
             })
         {
-            Cost = "Mount and read export metadata. Object IDs decode the selected export. Wwise, CRI AWB/ACB (plain ADX) and FMOD banks read up to 64 MiB. Standalone documents read up to 8 MiB. SQLite 3 mounted files (.db .db3 .sqlite .sqlite3) use a read-only in-memory image up to 64 MiB. List tables by default. Use --table for rows or --find to search text. No user SQL. Text decoding is strict UTF-8 or BOM-marked UTF-16, rejects NUL bytes and never executes code or resolves links. Plain Lua source is inert text; compiled Lua bytecode (standard Lua 5.3 x64) needs a trusted absolute CUE4X_UNLUAC path to unluac.dll on Windows x64 for a read-only pseudocode preview (30 seconds, 8 MiB output). Shader, pipeline-cache, Verse path lookup and Oodle dictionary header readers expose metadata only; they never decode shader code, decompress dictionaries, execute content or load native libraries.",
+            Cost = "Mount for export metadata. Decode selected objects. Wwise, CRI AWB/ACB (plain ADX), FMOD and read-only in-memory SQLite 3 (.db .db3 .sqlite .sqlite3): 64 MiB each. SQLite lists tables by default. Use --table or --find. No user SQL. Documents: 8 MiB, strict UTF-8 or BOM-marked UTF-16, no NUL, execution or link resolution. Compiled Lua 5.3 x64 preview requires trusted absolute CUE4X_UNLUAC pointing to unluac.dll on Windows x64 (30 seconds, 8 MiB output). Shader, pipeline-cache, Verse path and Oodle header readers inspect metadata only, without code execution, native libraries or decompression.",
             Errors = ["invalid_argument", "invalid_field", "invalid_cursor", "stale_cursor", "stale_id", "not_found",
                 "database_too_large", "result_too_large", "ambiguous_source", "profile_required", "mount_failed", "io_error", "decode_failed", "mapping_required", "unsupported", "daemon_unavailable", "partial"],
             Recovery = "Search again after data changes. Check mappings and payloads if decoding fails.",
