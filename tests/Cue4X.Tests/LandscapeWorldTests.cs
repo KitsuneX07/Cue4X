@@ -60,6 +60,21 @@ public sealed class LandscapeWorldTests(CliHost host) : CliTestBase(host)
             var map = (await Check("search", "Landscape.umap")).EnumerateArray().Single();
             var objects = (await Check("inspect", map.GetProperty("id").GetString()!)).EnumerateArray().ToArray();
             string Id(string type) => objects.Single(o => o.GetProperty("type").GetString() == type).GetProperty("id").GetString()!;
+            if (version == "UE5_8")
+            {
+                var landscape = await Check("inspect", Id("Landscape"));
+                var fields = (await Check("inspect", Id("LandscapeComponent"))).EnumerateArray()
+                    .Where(row => row.GetProperty("type").GetString() == "StructProperty")
+                    .ToDictionary(row => row.GetProperty("name").GetString()!, row => row.GetProperty("value"));
+                Assert.Contains(landscape.EnumerateArray(), row => row.GetProperty("name").GetString() == "LandscapeGuid"
+                    && row.GetProperty("value").GetProperty("guid").GetString() == "51000001520000025300000354000004");
+                Assert.Equal("D932DF27470EEBA2A09C6D846F2976DD", fields["MapBuildDataId"].GetProperty("guid").GetString());
+                Assert.Equal("[0.015625,0.015625,0,0]", fields["HeightmapScaleBias"].GetProperty("vector").GetRawText());
+                Assert.Equal("[0.015625,0.015625,0.0078125,0.0078125]", fields["WeightmapScaleBias"].GetProperty("vector").GetRawText());
+                Assert.Equal("[0,0,-124.90625]", fields["CachedLocalBox"].GetProperty("min").GetRawText());
+                Assert.Equal("[63,63,124.953125]", fields["CachedLocalBox"].GetProperty("max").GetRawText());
+                Assert.True(fields["CachedLocalBox"].GetProperty("isValid").GetBoolean());
+            }
             var files = (await Check("export", Id("World"), "--format", "usda", "--output", "scene"))[0].GetProperty("artifacts");
             Assert.Equal(2, files.GetArrayLength());
             var scene = File.ReadAllText(files[0].GetProperty("path").GetString()!);

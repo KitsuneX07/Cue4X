@@ -27,6 +27,8 @@ Check `partial` and scan coverage separately. An incomplete mount cannot establi
 
 For properties supply text or `--under` and a top-level `--property`. In PowerShell 7.3+ Standard mode use `cue4x search Shield --scan properties --property Score --value '"41"'` for a JSON string. Unquoted `41`, `true` and `null` retain their JSON types.
 
+For component positions run `cue4x search Stage --scan properties --property RelativeLocation`. Follow each hit with `cue4x inspect "$id" --at "$at"` and read `selected.value.vector` in UE XYZ order. Use `cue4x export "$id" --format json --output ./out` for all properties. Compare components locally because `--value` accepts scalars. Check `cue4x schema inspect` for the other struct shapes.
+
 ## Text scan
 
 When filenames and property names are unknown, try `cue4x search Farewell --scan text`. The literal searches decoded package and file values by ordinal case-insensitive substring. Narrow with `--under` or `--type`.

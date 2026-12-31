@@ -19,6 +19,8 @@ internal static partial class Inspect
         return key;
     }
 
+    internal const string StructValues = "UE property value objects in original axes and units. vector [x,y], [x,y,z] or [x,y,z,w], rotator [pitch,yaw,roll] degrees, quat [x,y,z,w], Transform {translation: xyz, rotation: xyzw, scale3D: xyz}, Box {min: xy or xyz, max: same, isValid: boolean}, guid (32 hex digits). Non-finite components use strings NaN, Infinity or -Infinity. Tagged fallback fields keep child ordinals. Unknown values retain reason=unsupported with structType when available.";
+
     public static Command Create()
     {
         var target = new Argument<string>("id") { Arity = ArgumentArity.ZeroOrOne, Description = "Standalone file ID or package ID from search or object ID from a package page." };
@@ -38,10 +40,11 @@ internal static partial class Inspect
         var blobStrings = new Option<bool>("--blob-strings") { Arity = ArgumentArity.Zero, Description = "SQLite --table only. Up to 8 heuristic readable UTF-8 runs (4+ bytes, 64 scalars each) with byte offsets in the first 1024 BLOB bytes." };
         var independent = new Option<bool>("--no-daemon") { Arity = ArgumentArity.Zero, Description = "Mount in this process." };
         var (limit, cursor) = Paging.Options();
-        var command = new CliCommand("inspect", "Inspect Wwise v140 and v172 event associations or SoundWave audioFormats. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, plain text such as txt, ini, csv, tsv, yaml, yml, xml, md, log, cfg, json5, verse, usda, uproject, uplugin, py, js, html, css, cs, sql and other pinned FModel text types, lua, luac (optional Lua 5.3 pseudocode via CUE4X_UNLUAC), json, locres, locmeta, AssetRegistry.bin (UE4.27 v6 or UE5.8/UE6.0 cooked v24), BinaryConfig.ini (ten branches), GlobalShaderCache.bin (header only, declared resource count), stinfo, ushaderbytecode, ushadercode, upipelinecache, GameFeatureVersePaths.bin (Verse path lookup), udic (Oodle dictionary header)).",
+        var command = new CliCommand("inspect", "Inspect Wwise v140 and v172 event associations or SoundWave audioFormats. Read common UE structs in original coordinates and units. List package exports or inspect one level of an object or standalone file (bnk, pck, bank, fsb, awb, acb, plain text such as txt, ini, csv, tsv, yaml, yml, xml, md, log, cfg, json5, verse, usda, uproject, uplugin, py, js, html, css, cs, sql and other pinned FModel text types, lua, luac (optional Lua 5.3 pseudocode via CUE4X_UNLUAC), json, locres, locmeta, AssetRegistry.bin (UE4.27 v6 or UE5.8/UE6.0 cooked v24), BinaryConfig.ini (ten branches), GlobalShaderCache.bin (header only, declared resource count), stinfo, ushaderbytecode, ushadercode, upipelinecache, GameFeatureVersePaths.bin (Verse path lookup), udic (Oodle dictionary header)).",
             "cue4x inspect 'obj:<version>:Fixture/Content/Shield.uasset#1' --at /1",
             new
             {
+                structValues = StructValues,
                 constraints = new { batch = "For root pages use --ids-file alone or with --cross-bank. Keep stdout and next on item failures. Mixed results or incomplete coverage exit 6 with partial. All failed on a complete mount use the first code. Each items row has id and result (root items and next or selected and nextOffset) or error.code. Continue inner next with the positional ID. Oversized results return result_too_large.", entry = "Optional zero-based object table index. DataTable children include rowName (256 scalar preview) at the response root. Keep --entry for paging and selection.", package = "Excludes --at, --offset and --length", selector = "--at uses 1-256 slash-prefixed zero-based ordinals", projection = "--fields retains id on package rows or at on other rows. Missing name is omitted. Projected type may be null." },
                 required = new[] { "partial", "coverage" },
                 modes = new
@@ -81,8 +84,8 @@ internal static partial class Inspect
                 },
                 failure = "Exit 6 can have only stderr when a missing target coincides with incomplete coverage.",
                 items = new[] { new { id = "object ID (package rows)", slot = "integer", at = "selector (object or file rows)",
-                    name = "string|null", type = "string|null", count = "integer", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder, Wwise event association or FMOD rate and channels)", truncated = "boolean" } },
-                audioFormats = "exact platform keys on multi-format SoundWave objects", next = "string|null", selected = new { at = "selector", value = "scalar|null|reference|bank row (index,offset,bytes,optional folder, Wwise event association or FMOD rate and channels)", nextOffset = "integer|null (strings)" },
+                    name = "string|null", type = "string|null", count = "integer", value = "scalar|null|reference|struct (see structValues)|bank row (index,offset,bytes,optional folder, Wwise event association or FMOD rate and channels)", truncated = "boolean" } },
+                audioFormats = "exact platform keys on multi-format SoundWave objects", next = "string|null", selected = new { at = "selector", value = "scalar|null|reference|struct (see structValues)|bank row (index,offset,bytes,optional folder, Wwise event association or FMOD rate and channels)", nextOffset = "integer|null (strings)" },
                 association = "Wwise event value: version, bankId, eventId, status, complete, links (status, actionId, soundId, mediaId, targetBankId, actionOffset, soundOffset, scope, index, fileId or conflict path, targetFileId, bankFolder and bankOffset for cross-bank candidates, folder for package media. candidate indicates evidence only, complete=false indicates incomplete coverage)",
                 partial = "boolean", coverage = new { scanned = "integer", skipped = "integer" }
             })

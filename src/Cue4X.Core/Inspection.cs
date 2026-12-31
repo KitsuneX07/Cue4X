@@ -1,4 +1,7 @@
 using System.Text;
+using CUE4Parse.UE4;
+using CUE4Parse.UE4.Objects.Core.Math;
+using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Assets.Exports.Engine;
 using CUE4Parse.UE4.Assets.Exports.Internationalization;
 using CUE4Parse.FileProvider;
@@ -111,11 +114,11 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
         new(at, name, type, null, new ChildrenList(tags.Count, i =>
         {
             var tag = tags[i];
-            return Read($"{at}/{i}", tag.Name.Text, tag.PropertyType.Text, tag.Tag, id);
+            return Read($"{at}/{i}", tag.Name.Text, tag.PropertyType.Text, tag.Tag, id, tag.TagData?.StructType);
         }));
 
     public static Inspection Read(string at, string? name, string type, FPropertyTagType? tag,
-        ResourceId id)
+        ResourceId id, string? structType = null)
     {
         Inspection Element(int i, FPropertyTagType? element, string? label = null) =>
             Read($"{at}/{i}", label, element?.GetType().Name ?? "null", element, id);
@@ -140,6 +143,8 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
                 }));
             case FScriptStruct { StructType: FStructFallback structure }:
                 return Properties(at, name, type, structure.Properties, id);
+            case FScriptStruct { StructType: not null } script:
+                return new(at, name, type, StructValue(script.StructType, structType));
             case FSoftObjectPath soft:
                 var path = soft.AssetPathName.Text;
                 if (!string.IsNullOrEmpty(soft.SubPathString)) path += ":" + soft.SubPathString;
@@ -174,6 +179,48 @@ public sealed record Inspection(string At, string? Name, string? Type, object? V
             default:
                 return new(at, name, type, new UnsupportedValue());
         }
+    }
+
+    private static object StructValue(IUStruct value, string? structType)
+    {
+        static object[] Components(params object[] values)
+        {
+            for (var i = 0; i < values.Length; i++)
+                if (values[i] is float f && !float.IsFinite(f) || values[i] is double d && !double.IsFinite(d))
+                    values[i] = Convert.ToString(values[i], System.Globalization.CultureInfo.InvariantCulture)!;
+            return values;
+        }
+        static object[] Vector(FVector v) => Components(v.X, v.Y, v.Z);
+        static object[] Pair(FVector2D v) => Components(v.X, v.Y);
+        static object[] Quat(FQuat q) => Components(q.X, q.Y, q.Z, q.W);
+
+        return value switch
+        {
+            FVector2D v => new { vector = Pair(v) },
+            FVector2d v => new { vector = Components(v.X, v.Y) },
+            FVector v => new { vector = Vector(v) },
+            FVector4 v => new { vector = Components(v.X, v.Y, v.Z, v.W) },
+            TIntVector2<float> v => new { vector = Components(v.X, v.Y) },
+            TIntVector3<float> v => new { vector = Components(v.X, v.Y, v.Z) },
+            TIntVector3<double> v => new { vector = Components(v.X, v.Y, v.Z) },
+            TIntVector4<float> v => new { vector = Components(v.X, v.Y, v.Z, v.W) },
+            TIntVector4<double> v => new { vector = Components(v.X, v.Y, v.Z, v.W) },
+            FIntVector v => new { vector = new[] { v.X, v.Y, v.Z } },
+            FRotator r => new { rotator = Components(r.Pitch, r.Yaw, r.Roll) },
+            FQuat q => new { quat = Quat(q) },
+            FTransform t => new { translation = Vector(t.Translation), rotation = Quat(t.Rotation), scale3D = Vector(t.Scale3D) },
+            FBox b => new { min = Vector(b.Min), max = Vector(b.Max), isValid = b.IsValid != 0 },
+            FBox2D b => new { min = Pair(b.Min), max = Pair(b.Max), isValid = b.bIsValid != 0 },
+            TBox2<float> b => new { min = Components(b.Min.X, b.Min.Y), max = Components(b.Max.X, b.Max.Y), isValid = b.bIsValid != 0 },
+            TBox3<float> b => new
+            {
+                min = Components(b.Min.X, b.Min.Y, b.Min.Z),
+                max = Components(b.Max.X, b.Max.Y, b.Max.Z),
+                isValid = b.bIsValid != 0
+            },
+            FGuid g => new { guid = g.ToString() },
+            _ => new UnsupportedValue(structType ?? value.GetType().Name)
+        };
     }
 
     public Inspection Select(IEnumerable<int> path)
