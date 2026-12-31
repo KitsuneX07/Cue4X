@@ -47,3 +47,36 @@ response size matters. This fixture is dominated by client startup. Before
 adding a cache, measure a larger decode-heavy synthetic corpus and retained
 memory across concurrent jobs. Any reuse must preserve mount and query
 validation, ordering, coverage and scan limits.
+
+## 10,000 loose packages
+
+Windows x64, .NET 10.0.6, Debug, baseline `26b47bb`. A temporary test mounted
+Tables.pak as above and copied each Records component to
+`Group{i/10:D4}/{i:D5}.{extension}` for i = 0..9999. Keeping the four originals
+gave 10,004 packages. With one warm index per process, time ScanOptions.Run
+after a one-window warm-up for `e`. Use default all scope, limit 100 and
+follow Resume until exhausted. Repeat twice per build. For dense paging
+use offsets 0..90 by tens in the first window. Allocations are process-wide
+GC.GetTotalAllocatedBytes deltas on traversal two.
+
+| Work | Package loads | Before ms (1 / 2) | After ms (1 / 2) | Allocated MiB before / after |
+|---|---:|---:|---:|---:|
+| absent, 101 pages | 10004 | 4195 / 3507 | 3919 / 2658 | 288 / 162 |
+| absent, --type Other | 10004 | 3851 / 3786 | 4191 / 2339 | 238 / 113 |
+| e, ten pages of ten | 1000 | 366 / 241 | 235 / 284 | 26 / 16 |
+
+Both full passes visited 50,135 nodes each. The type filter reduced visits
+to zero while still loading every package. Scans now skip directory synthesis
+and reuse indexed files. Process peak working set including setup was 125.8
+and 125.9 MiB respectively. Canceling in the package 50 progress callback
+over 50 runs took 0.022 / 0.037 ms median and 0.246 / 0.207 ms maximum to
+throw. This measures cooperative cancellation between small packages.
+Mounting, IPC, client startup and interruption inside a large decode are
+outside these timings.
+
+Timing varied, especially for dense hits. Ten small pages decoded the same
+100 packages ten times (6,150 visits versus 615 for one page of 100).
+Use `--limit 100` and drain job result pages for smaller responses.
+Keep the existing budgets and scan counters. Larger windows would also
+increase dense replay work. These measurements cover one sequential search
+on small synthetic tables and leave concurrent cache costs open.

@@ -90,6 +90,67 @@ public sealed class TextScanTests(CliHost host) : CliTestBase(host)
     }
 
     [Fact]
+    public async Task PackageScanResumesAcrossEmptyWindowsAndBindsType()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var profile = Path.Combine(directory.FullName, "profile.json");
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data"}""");
+            var data = directory.CreateSubdirectory("data");
+            var tables = Path.Combine(data.FullName, "Tables.pak");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Tables", "Tables.pak"), tables);
+            using (var mount = GameMount.Open(LocalProfile.Read(profile)))
+            {
+                foreach (var file in mount.Provider.Files.Values.Where(f => f.Name.StartsWith("Labels") || f.Name.StartsWith("Records")))
+                {
+                    var bytes = file.Read();
+                    var labels = file.Name.StartsWith("Labels");
+                    for (var i = labels ? 0 : 200; i < (labels ? 200 : 202); i++)
+                    {
+                        var group = data.CreateSubdirectory($"Group{i / 100}");
+                        File.WriteAllBytes(Path.Combine(group.FullName, $"{i:D3}.{file.Extension}"), bytes);
+                    }
+                }
+            }
+            File.Delete(tables);
+            string[] args = ["search", "Second", "--scan", "text", "--type", "DataTable", "--limit", "1"];
+            string? cursor = null;
+            var paths = new List<string>();
+            for (var i = 0; i < 4; i++)
+            {
+                var result = await Run(cursor == null ? args : [.. args, "--cursor", cursor], profile: profile);
+                var page = JsonLine(result.Stdout);
+                if (i < 2)
+                {
+                    Assert.Equal(6, result.Exit);
+                    Assert.Equal("partial", JsonLine(result.Stderr).GetProperty("code").GetString());
+                    Assert.Empty(page.GetProperty("items").EnumerateArray());
+                    Assert.Equal((i + 1) * 100, page.GetProperty("scan").GetProperty("resume").GetProperty("input").GetInt32());
+                }
+                else
+                {
+                    Assert.Equal(0, result.Exit);
+                    Assert.Empty(result.Stderr);
+                    paths.Add(Assert.Single(page.GetProperty("items").EnumerateArray()).GetProperty("path").GetString()!);
+                }
+                cursor = page.GetProperty("next").GetString();
+                if (i < 3) Assert.NotNull(cursor);
+                if (i == 0)
+                {
+                    var changed = await Run(["search", "Second", "--scan", "text", "--type", "StringTable", "--cursor", cursor!], profile: profile);
+                    Assert.Equal(2, changed.Exit);
+                    Assert.Empty(changed.Stdout);
+                    Assert.Equal("invalid_cursor", JsonLine(changed.Stderr).GetProperty("code").GetString());
+                }
+            }
+            Assert.Null(cursor);
+            Assert.Equal(["200.uasset", "201.uasset"], paths.Select(Path.GetFileName));
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
     public void NestedTextKeepsSelectorsAndHonorsLimits()
     {
         var id = ResourceId.Parse($"obj:{new string('A', 64)}:Demo.uasset#0");

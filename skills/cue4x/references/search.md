@@ -29,7 +29,7 @@ For properties supply text or `--under` and a top-level `--property`. In PowerSh
 
 ## Text scan
 
-When filenames and property names are unknown, try `cue4x search Farewell --scan text`. The literal searches decoded package and file values by ordinal case-insensitive substring. Narrow with `--under` or `--type`.
+When filenames and property names are unknown, try `cue4x search Farewell --scan text`. The literal searches decoded package and file values by ordinal case-insensitive substring. Narrow with `--under` or `--ext` before loading packages. `--type` filters after reading export slots. For dense results use `cue4x search Farewell --scan text --limit 100` to reduce repeated decoding.
 
 - Check `scan.text`, `partial` and stderr even for empty pages (incomplete scans exit 6).
 - Follow `next` with the same query and options even on empty pages. When `scan.resume` is present, a budget stopped the scan. Drain `resultNext` on the job first. Use `scan.hint` to check scope or switch to SQLite inspection.
