@@ -74,21 +74,8 @@ Run `cue4x schema inspect` to distinguish package rows, children and selected le
 
 Use `raw` to preserve mounted bytes unchanged: for formats without a writer or decoder, after `unsupported` or `decode_failed`, and whenever a conversion would lose data the user needs. Write conversions to a separate output directory and keep raw copies alongside them.
 
-Then follow the task reference for the object type. Give export a fresh output directory. Verify each successful ID, written flag, path and byte count against the file. On partial success (6), retain successes and isolate failed IDs by code. For an occupied path, retry only the failed selection in a fresh directory. Require explicit permission to overwrite. Stop if correction needs new inputs. Report what was written and what failed.
+Use fresh output outside game data. Verify each receipt and its files before retrying. Overwriting requires explicit permission. For sizing, manifests and selective retries follow [Batch exports](references/batches.md).
 
 ## Failure recovery
 
-For preview, export and jobs result, check each failed item's `code` and `hint`, including partial pages. Use `stage` and `unavailable` when present.
-
-- `mount_failed`: run info with the same profile and check coverage.
-- `stale_id` or `stale_cursor` with `mountChange`: compare `previousVersion` and `currentVersion` with `info.version`. Drop the cursor, search again and inspect to confirm the target before using a new ID. Never splice versions into IDs.
-- `invalid_cursor`: check the original filters and fields.
-- `unsupported`: compare the inspected type and options with the requested conversion. Only act on decoder-specific missing codes under the approval rules in [Audio](references/audio.md).
-- `not_found`: check the slot and referenced targets.
-- `mapping_required`: investigate mappings before retrying.
-- `output_exists`: retry only the failed selection in a fresh directory.
-- `result_too_large`: retry with the individual ID and `--fields`.
-- `decode_failed`: check the input and decoder diagnostics; preserve bytes with raw.
-- For failed exports record the package inspect row's type, object ID, format and options. Read `code`, `message`, `hint` and any `stage` from stderr or each failed stdout item on partial success. Report unknown causes when several stages share a code.
-
-On any nonzero exit read stderr and keep usable stdout. Report skipped sources, conflicts and partial coverage even for empty pages. Never turn an incomplete mount into a claim of absence.
+Keep usable output on nonzero exits. Report incomplete coverage even on empty pages. Check item codes and hints on partial pages. See [Recovery](references/recovery.md) before retrying, especially after a lost daemon response.

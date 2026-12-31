@@ -1,6 +1,23 @@
-# Recover from missing arguments or job results
+# Choose the next action
 
-Read stderr JSON for `code`, `message`, `field` and `hint`. Use the hint's shortest syntax with a real target from prior output; do not guess IDs or paths.
+Read each diagnostic and failed item's `code`, `message`, `hint`, `field` and available `stage`. Record the inspected type, ID, format and options for conversion failures. Keep unknown causes unresolved when stages share a code.
+
+For a default batch where every item failed, stdout can be empty with one JSON diagnostic per input on stderr. The first error determines the exit. With `--summary` read counts and the manifest even on total failure.
+
+Exit 6 can reflect missed sources, an unfinished scan or mixed item outcomes. Check coverage, `scan.resume` and individual receipts independently. Keep valid rows, report conflicts and skipped sources, and follow [batch reconciliation](batches.md#reconcile-one-chunk) before retrying writes.
+
+- **Continue** with the same filters and `next` even after an empty scan page. For `job_pending` keep the job and cursor. For `queue_full` wait for capacity.
+- **Correct inputs** for `invalid_argument` or `invalid_cursor` using the original fields, filters and live schema. For oversized inspect pages (`result_too_large`) narrow to one ID and project `--fields`. For `mount_failed` check info, archives and profile. Check mappings on `mapping_required`, slots and dependencies on `not_found`, and type, options and decoder evidence on `unsupported` or `decode_failed`. Preserve raw bytes where needed. Follow [Audio](audio.md) for optional decoder approvals.
+- **Rebuild selection** for `stale_id` or `stale_cursor`. Compare `mountChange.previousVersion` and `currentVersion` with `info.version`. For a changed job cursor restart retrieval from its first page. Drop old mount cursors, search again and confirm targets with inspect. Use returned IDs verbatim.
+- **Reconcile first** for `output_exists`, cancellation, lost results or interrupted writes. Inspect the destination and receipts. Use a fresh directory for confirmed failures. Hold ambiguous IDs.
+
+For `daemon_unavailable` inspect `stage` when available:
+
+| Stage | Action |
+| --- | --- |
+| `startup`, `connect`, `handshake` | Check readiness. Retry a confirmed transient connection once. |
+| `version` | Resolve CLI and daemon compatibility first. |
+| `send`, `response`, missing or unknown | Work may have started. Before another write or submission, check `jobs list`, status, receipts and files. Replay a safe read once if needed. |
 
 ## Missing ID or output directory
 
@@ -21,18 +38,6 @@ cue4x jobs result "$job" --wait --timeout 30
 
 A `--wait` timeout leaves the job running and reports `job.id` and `job.state` on stderr. Retry the same command and cursor, or poll `jobs status`. Continue within the job with `resultNext` as `--cursor`.
 
-## Canceled jobs
+## Canceled or missing exports
 
-`job_canceled` (exit 4) can retain partial results. Verify before retrying:
-
-1. Read retained receipts with `cue4x jobs result "$job"` and `--failed`, following `resultNext` with `--cursor`.
-2. Check the `--manifest` JSONL rows and the files and `artifacts` already written.
-3. Retry only failed or unexecuted IDs in a fresh output path. Do not replay the whole batch.
-
-## Expired or lost jobs
-
-Terminal jobs expire after five minutes, eviction beyond 16 retained jobs, or daemon exit/restart. Lookup returns `not_found` (exit 3).
-
-1. Run `cue4x jobs list` and check whether the ID remains.
-2. Reconcile saved receipts, the manifest and written files before resubmitting.
-3. Retry only the failed or unexecuted IDs still needed. If no receipt or file exists, resubmit only the selection required for the current request.
+`job_canceled` (4) may return receipts. Terminal jobs expire after five minutes, eviction beyond 16 retained jobs, or daemon exit/restart. On `not_found` (3) check `cue4x jobs list`. On export failures use the saved ID list, JSONL and files to [reconcile the chunk](batches.md#reconcile-one-chunk). Retain any missing or contradictory evidence for review.

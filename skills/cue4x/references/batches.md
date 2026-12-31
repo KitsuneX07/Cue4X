@@ -8,15 +8,58 @@ For a bounded recursive raw copy, take the version from a current package ID and
 
 ## Batch exports from an ID list
 
-For exact selections put up to 10,000 IDs (4 MiB) in `ids.txt`, one per line. Run `cue4x export --ids-file ids.txt --format json --output ./many --manifest rows.jsonl --async`, poll `cue4x jobs status "$job"`, then read `cue4x jobs result "$job" --limit 20` through `resultNext`. Add `--summary` to compare succeeded and failed counts with the input, and `jobs result "$job" --failed --limit 20` to page failed items as in [Review a large export](export-summary.md). Standalone raw files follow mounted paths directly. Use the ordered JSONL rows to locate files and errors. Reconcile canceled work against member receipts and retry only failed or unattempted IDs.
+Use [the chunk workflow](export-summary.md) for disk estimates, synchronous summaries and asynchronous receipts. Standalone raw files follow mounted paths. Keep each attempt's input and manifest together.
 
-## Partial results and receipts
+## Reconcile one chunk
 
-Read stdout and stderr even on nonzero exit. Exit 6 preserves usable files and original input order, including preview cell numbers. Check each receipt and the unavailable source count on stderr. Missing sources can hide newer versions. Refresh IDs after mount changes.
+Use the same PowerShell session as [the export](export-summary.md). For a restart restore `$attempt.inputFile` and `$attempt.manifest` from that attempt. If the manifest failed, substitute retained stdout items, individual failure receipts from stderr or saved job pages for `$rows`. Check for conflicting evidence first.
 
-## Same-named files in several directories
+```powershell
+$requested = @(Get-Content -LiteralPath $attempt.inputFile -Encoding utf8)
+$rows = @(Get-Content -LiteralPath $attempt.manifest -Encoding utf8 -ErrorAction Stop |
+    ForEach-Object { ConvertFrom-Json -InputObject $_ -ErrorAction Stop })
+if ($rows.Count -gt $requested.Count) { throw 'Extra receipts' }
+$review = for ($i = 0; $i -lt $requested.Count; $i++) {
+    $id = $requested[$i]
+    $row = if ($i -lt $rows.Count) { $rows[$i] }
+    $action = 'verify'
+    if ($row) {
+        if ($row.id -cne $id) { throw "Unexpected ID at $i" }
+        if ($row.written -eq $true -and $row.path -and $null -ne $row.bytes) {
+            $members = if ($row.artifacts) { $row.artifacts } else { $row }
+            $action = 'keep'
+            foreach ($member in $members) {
+                if (!$member.path) { $action = 'verify'; break }
+                $file = Get-Item -LiteralPath $member.path -ErrorAction SilentlyContinue
+                if ($null -eq $member.bytes -or !$file -or $file.PSIsContainer -or $file.Length -ne $member.bytes) {
+                    $action = 'verify'
+                }
+            }
+        } elseif ($row.written -eq $false -and $row.code) { $action = 'failed' }
+    }
+    [pscustomobject]@{ id = $id; action = $action; code = $row.code }
+}
+$review | Group-Object action, code | Select-Object Name, Count
+```
 
-For same-named files in different language directories, put the verified file IDs in `ids.txt` and use `cue4x export --ids-file ids.txt --format raw --output ./out --manifest rows.jsonl`. Match each JSONL row to its input. Read successful files by their returned absolute paths using a long-path-capable reader. If a reader cannot open a file, check that exact path and the reported byte count before treating it as missing. Avoid reconstructing paths or counting files by walking the output tree.
+Use unique IDs and ordered, unfiltered receipts. Align sparse evidence by exact ID first. Check every member including the primary when `artifacts` is present. Compare verified counts and distinct path sizes with the summary. Exit 6 can reflect a partial mount even when every file succeeded. Report unavailable sources that might hide newer versions.
+
+Keep verified successes across attempts. Investigate missing rows, mismatched sizes, published fragments, duplicate IDs and conflicting destinations before requeueing. A canceled job may have a successful prefix, a `canceled` row and an unattempted tail. After confirming the job stopped and checking outputs, select only corrected failures or confirmed unstarted IDs. Hold uncertain writes. For example, after resolving an occupied destination:
+
+```powershell
+$retry = @($review | Where-Object { $_.action -eq 'failed' -and $_.code -eq 'output_exists' } |
+    Select-Object -ExpandProperty id)
+if ($retry.Count) {
+    $attempt = New-Chunk $retry
+    $chunk = $attempt.options
+}
+```
+
+Only if `$retry.Count` is positive, check the selection against prior successes, run `$sync = Invoke-Cue @chunk --summary` and reconcile the new attempt. Keep unresolved IDs and diagnostics with the attempt. See [Recovery](recovery.md) for other errors and expired jobs.
+
+## Path checks
+
+Read successful files by their returned absolute paths using a long-path-capable reader. If a reader cannot open a file, check that exact path and the reported byte count before treating it as missing. Avoid reconstructing paths or counting files by walking the output tree.
 
 ## Strict mode
 
