@@ -60,7 +60,7 @@ Before proposing a CLI improvement or reporting a gap, even when the feedback st
    The daemon can reuse partial mounts and hold submitted keys until eviction or shutdown. If access recovers without file changes, compare with `cue4x info --no-daemon` and use `cue4x daemon restart` to retry. Use `cue4x daemon stop` to release the mount immediately.
    Report profile check mappings as offline parsing and info mappings as mount loading. When asked to verify use, run `cue4x info --probe-mappings` with the same profile. It reuses local inputs and adds up to two isolated mounts. Report `status`, `scanned`, `truncated`, `attempted` and `succeeded`. Cite only `emptyTableMissingType` object IDs and property counts as evidence of use: the empty table failed on that class and the configured table decoded properties. Use inspect on that ID for follow-up. Report `missingType` as a missing class and `unknownPropertyIndex` as a sample conflict. Tagged objects, equal reads, generic errors and empty samples leave use unconfirmed. Keep `buildCompatibility` unknown and explain partial coverage.
 
-Report `coverage.ignored` (confirmed other formats) separately from skipped sources. For unavailable sources run `cue4x info --explain` with the same profile. Match each root number to the ordered directories. Check `reasons` and follow `next` with `--cursor` even on exit 5 or 6. Keep unknown causes unresolved.
+Prefer narrow roots. For mixed directories or skipped sources follow [scope and coverage](references/search.md#scope-coverage-and-empty-results) before interpreting empty results.
 
 Compare configured key counts from `profile check` with source counts from `info --explain`. A match alone does not establish that a source mounted. Never report key values.
 

@@ -31,12 +31,15 @@ A minimal profile needs an explicit directory and a preset. This illustrative `d
 | --- | --- |
 | `root` | Single local game directory. Supply exactly one of `root` and `roots`. |
 | `roots` | Nonempty ordered array of local directories, for example `["base/Game","extras/Game"]`. Resolve each beside the source JSON. Named profiles save absolute paths. |
+| `excludeDirectories` | Optional array of literal relative directories to prune under each root, for example `["ThirdParty/Video","Tools"]`. |
 | `game` | Required preset ID. Reject unknown names and numeric enum values. |
 | `texturePlatform` | Optional texture platform. Default to `DesktopMobile`. |
 | `versioning` | Optional overrides for `customVersions`, `options` and `mapStructTypes`. |
 | `mappings` | Optional path to a local `.usmap` for this game build. |
 | `keysFile` | Optional private local file of authorized keys. Accept a GUID-to-key map or the FModel main key and GUID-indexed dynamic key structure. |
 | `mappingsEndpoint`, `keysEndpoint` | Optional remote sources for a named profile. Each specifies a user-approved HTTPS `url` and an FModel-compatible JSON selection `path`. |
+
+Prefer narrower roots first. Exclusions match whole directory paths from each root before descending into them. A separately configured nested root starts its own scan. Both slash styles work. Windows uses case-insensitive matching and other platforms use ordinal matching. Omit drive names, leading or trailing separators, empty segments, `.`, `..` and wildcards. Rules may name absent directories. Files and paths inside archives are outside this filter.
 
 Run `cue4x schema profile check` for direct JSON and `cue4x schema profile create` for named sources. Read `profileInput.fields` for the accepted names and types. Use unique, case-sensitive names and omit absent optional values. All strings must be nonblank. A direct file accepts local inputs only. For each named source choose at most one of `mappings` and `mappingsEndpoint`, and at most one of `keysFile` and `keysEndpoint`. Both endpoints require string fields `url` and `path`. Creation and replacement with `--from` work offline. Check the saved name offline. Only an explicitly authorized `profile update NAME` without `--from` refreshes configured endpoints.
 

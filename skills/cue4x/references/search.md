@@ -15,6 +15,10 @@ Translate the user's concept into likely path fragments and synonyms yourself. S
 
 ## Scope, coverage and empty results
 
+Prefer narrow `root` or `roots`. For example, add `"excludeDirectories":["ThirdParty/Video"]` to the profile if that subtree is unrelated. This prunes that exact relative directory under each root. Keep possible patches in scope.
+
+Record the mount version and page through `cue4x info --explain` using `--cursor` until `next` is null, including on exit 5 or 6. Check `reasons` and group unresolved `items` by `root`, `path`, `stage` and `reason`. Compare version, skipped counts, conflicts and scan completion on later pages. Recheck changes and restart selection on version changes. Report scope once with `coverage.excludeDirectories`, `excluded` (directories pruned), `ignored` (confirmed foreign archives) and unresolved sources. Limit absence claims to fully checked paths and completed scans. Whole-game coverage stays unknown.
+
 For empty results, `scope` describes the virtual directory before filtering:
 
 - `present` means root or indexed descendants.

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.IO.Enumeration;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CUE4Parse.Encryption.Aes;
@@ -24,6 +25,8 @@ public sealed record SourcePage(bool Usable, Dictionary<string, int> Reasons, So
 public sealed record MountInfo(string Version, int Mounted, int Unavailable, int LooseFiles, bool Mappings)
 {
     public SourcePage? Explanation { get; init; }
+    public string[] ExcludeDirectories { get; init; } = [];
+    public int Excluded { get; init; }
     public int Ignored { get; init; }
     public string[] UnavailableRoots { get; init; } = [];
     public bool GlobalConflict => GlobalSources.Length > 1;
@@ -68,7 +71,7 @@ public sealed class GameMount : IDisposable
     }
 
     internal sealed record Snapshot(LocalProfile Profile, string Scope, byte[]? Mapping, Dictionary<Guid, string>? Keys, IncrementalHash Hash,
-        string[] Missing, List<(FileInfo File, string Extension, bool Archive, DirectoryInfo Root, string Prefix, int Number)> Sources) : IDisposable
+        string[] Missing, int Excluded, List<(FileInfo File, string Extension, bool Archive, DirectoryInfo Root, string Prefix, int Number)> Sources) : IDisposable
     {
         public string Token => Convert.ToHexString(Hash.GetCurrentHash());
         public void Dispose() => Hash.Dispose();
@@ -105,6 +108,7 @@ public sealed class GameMount : IDisposable
             custom = versions.CustomVersions?.Versions.Select(x => new { key = x.Key.ToString(), x.Version })
         });
         if (profile.Roots.Count > 1) Include(profile.Roots);
+        if (profile.ExcludeDirectories.Length > 0) Include(new { profile.ExcludeDirectories });
         var scope = Convert.ToHexString(hash.GetCurrentHash());
         Include(Path.TrimEndingDirectorySeparator(profile.Root));
         if (profile.Game == "GAME_CrystalOfAtlan") Include(profile.IndexHome);
@@ -124,6 +128,8 @@ public sealed class GameMount : IDisposable
         };
         var missing = new List<string>();
         var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var rules = profile.ExcludeDirectories.ToHashSet(seen.Comparer);
+        var excluded = new HashSet<string>(seen.Comparer);
         foreach (var (number, path) in profile.Roots.Index())
         {
             var root = new DirectoryInfo(path);
@@ -131,15 +137,28 @@ public sealed class GameMount : IDisposable
             if (profile.Roots.Count > 1) Include(number);
             try
             {
-                var files = root.EnumerateFiles("*", options).Select(file =>
+                var files = new FileSystemEnumerable<FileInfo>(root.FullName,
+                    (ref FileSystemEntry entry) => (FileInfo)entry.ToFileSystemInfo(), options)
                 {
-                    cancellation.ThrowIfCancellationRequested();
-                    return file;
-                }).OrderBy(f => f.FullName, StringComparer.Ordinal);
+                    ShouldIncludePredicate = (ref FileSystemEntry entry) =>
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        return !entry.IsDirectory;
+                    },
+                    ShouldRecursePredicate = (ref FileSystemEntry entry) =>
+                    {
+                        if (rules.Count == 0) return true;
+                        var directory = entry.ToFullPath();
+                        var relative = Path.GetRelativePath(root.FullName, directory).Replace(Path.DirectorySeparatorChar, '/');
+                        if (!rules.Contains(relative)) return true;
+                        excluded.Add(directory);
+                        return false;
+                    }
+                };
                 var project = root.EnumerateFiles("*.uproject", new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint })
                     .OrderBy(f => f.Name, StringComparer.Ordinal).FirstOrDefault();
                 var prefix = (project == null ? root.Name : Path.GetFileNameWithoutExtension(project.Name)) + "/";
-                var ordered = files.ToArray();
+                var ordered = files.OrderBy(f => f.FullName, StringComparer.Ordinal).ToArray();
                 foreach (var file in ordered)
                 {
                     cancellation.ThrowIfCancellationRequested();
@@ -163,7 +182,8 @@ public sealed class GameMount : IDisposable
                 Include("unavailable");
             }
         }
-        return new Snapshot(profile, scope, mapping, profile.HasKeys ? profile.Keys() : null, hash.Clone(), missing.ToArray(), sources);
+        if (rules.Count > 0) Include(excluded.Count);
+        return new Snapshot(profile, scope, mapping, profile.HasKeys ? profile.Keys() : null, hash.Clone(), missing.ToArray(), excluded.Count, sources);
     }
 
     private MountInfo Initialize(Snapshot snapshot, CancellationToken cancellation)
@@ -302,6 +322,7 @@ public sealed class GameMount : IDisposable
         return new MountInfo(Convert.ToHexString(hash.GetHashAndReset()), mounted.Count, issues.Count,
             loose.Count, Provider.MappingsContainer?.MappingsForGame != null)
         {
+            ExcludeDirectories = profile.ExcludeDirectories, Excluded = snapshot.Excluded,
             Ignored = ignored, UnavailableRoots = snapshot.Missing,
             GlobalSources = globalConflict ? candidates.Select(source => $"root{source.Number + 1}/{source.File.Name}").ToArray() : []
         };
