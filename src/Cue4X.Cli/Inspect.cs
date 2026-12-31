@@ -239,7 +239,7 @@ internal static partial class Inspect
                     Output.Json(new { items = result.Items, next = paging.Next(result.More, position + size), partial = info.Partial, coverage });
                 return info.Partial ? Partial() : 0;
             }
-            catch (Daemon.Unavailable) { return Daemon.Error(); }
+            catch (Daemon.Unavailable unavailable) { return Daemon.Error(unavailable); }
             catch (SelectionError error)
             {
                 return SelectionFailure(error.Code);

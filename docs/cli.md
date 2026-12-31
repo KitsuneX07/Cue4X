@@ -127,6 +127,8 @@ Each Pak page checks the checksum and mount version, including ordered roots and
 
 Run `cue4x daemon status` to see `running`, completed provider opens (`opens`) and validated reuses (`hits`) since startup. Polling leaves the idle deadline intact. Use `cue4x daemon stop` before replacing binaries or archives and `cue4x daemon restart` to start empty. Use `cue4x info --no-daemon --profile ./demo.json` or `cue4x search --no-daemon --profile ./demo.json --limit 1` for an independent comparison. Search evaluates each page against the effective resource index of the validated mount. A new mount discards that index and invalidates cursors when the version changes. A busy or incompatible endpoint can return `daemon_unavailable` (5). Compare elapsed CLI time separately from opens and hits.
 
+For `daemon_unavailable`, read the diagnostic `stage`. Startup, connection, greeting and version checks report `startup`, `connect`, `handshake` and `version`. A transient connection or greeting I/O failure can trigger one fresh connection before sending. A version mismatch requires compatible binaries. Check active jobs before restarting. A `request` failure occurs during request preparation. Once a write begins (`send`) or a reply is expected (`response`), the CLI never resends automatically. Check jobs, manifests, receipts and output files before retrying failed or unattempted work.
+
 ### Check a mount
 
 Run `cue4x info --profile ./demo.json` to open local Pak and IoStore indexes and loose files. For example, the generated Pak pair can produce the following summary (version abbreviated).

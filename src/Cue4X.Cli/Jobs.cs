@@ -128,7 +128,7 @@ internal static class Jobs
     {
         JobQueue.Response response;
         try { response = invoke(); }
-        catch (Daemon.Unavailable) { return Daemon.Error(); }
+        catch (Daemon.Unavailable unavailable) { return Daemon.Error(unavailable); }
         if (response.Error == "invalid_cursor") return Paging.InvalidCursor();
         if (response.Items != null) return Output.Json(new { response.Items });
         if (response.Error == "job_pending" && waiting && response.Job != null)

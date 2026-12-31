@@ -233,9 +233,9 @@ internal static class Search
                 if (token != null && version != info.Version) return Paging.StaleCursor(new(version, info.Version));
                 return Write(info, result!, projection, paging, offset, size);
             }
-            catch (Daemon.Unavailable)
+            catch (Daemon.Unavailable unavailable)
             {
-                return Daemon.Error();
+                return Daemon.Error(unavailable);
             }
             catch (RegexMatchTimeoutException)
             {

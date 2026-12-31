@@ -96,7 +96,7 @@ internal static class Placements
                     p.GetValue(limit), p.GetValue(cursor), p.GetValue(independent), cancellation);
             }
             catch (SelectionError) { return Output.Invalid("Use object IDs from inspect."); }
-            catch (Daemon.Unavailable) { return Daemon.Error(); }
+            catch (Daemon.Unavailable unavailable) { return Daemon.Error(unavailable); }
         })));
         return command;
     }
