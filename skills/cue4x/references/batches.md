@@ -21,3 +21,7 @@ For same-named files in different language directories, put the verified file ID
 ## Strict mode
 
 Use `--strict` to require a complete mount and validate selections before writing. Runtime failures can leave published files. Positional duplicates and conflicting destinations reject the request. In a default ID manifest only the first occurrence attempts publication, even with overwrite. Later duplicates have individual failure receipts. Strict mode rejects duplicate manifests before publication.
+
+## Terrain
+
+For [terrain exports and previews](terrain.md), join each actor receipt to its placements and check adjacent edges.
