@@ -33,6 +33,8 @@ For a bent mesh select the exact SplineMeshComponent ID from inspect and use the
 
 ## Terrain
 
+For several tiles, [join placements and sample heightmaps](terrain.md) before choosing full geometry. Verify each actor's component dimensions and scale. Use `--lod` to select stored levels.
+
 For terrain, inspect the map and select the Landscape proxy or LandscapeComponent object ID. Run `cue4x export "$terrain" --format glb --output ./out` for geometry with component relative location. Use `--format heightmap` for raw 16-bit heights or `--format weightmap` for allocated layers. Match each weight PNG to its artifact `source`. Apply actor placement separately.
 
 ## Groom
