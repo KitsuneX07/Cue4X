@@ -477,7 +477,7 @@ internal static class Export
                 Console.WriteLine(JsonSerializer.Serialize(new { partial = failures.Length > 0 || result.Unavailable != null, result.Unavailable, items = items.Select(item => ConversionError.Receipt(item, target!)) }, options));
                 return failures.Length == 0 && result.Unavailable == null ? 0 : Failure("partial", result.Unavailable);
             }
-            catch (Daemon.Unavailable) { return Daemon.Error(); }
+            catch (Daemon.Unavailable unavailable) { return Daemon.Error(unavailable); }
             catch (Exception) { return Failure("mount_failed"); }
 
             int Failure(string code, int? unavailable = null, MountChange? change = null) =>

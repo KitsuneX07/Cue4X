@@ -83,7 +83,7 @@ internal static class Refs
                 Output.Json(new { scope = result.Scope, source = result.Source, items = result.Items, next = paging.Next(result.More, position + size), partial, coverage });
                 return partial ? Partial() : 0;
             }
-            catch (Daemon.Unavailable) { return Daemon.Error(); }
+            catch (Daemon.Unavailable unavailable) { return Daemon.Error(unavailable); }
             catch (SelectionError error)
             {
                 var exit = error.Code switch

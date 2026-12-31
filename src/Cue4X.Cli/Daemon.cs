@@ -14,12 +14,15 @@ namespace Cue4X.Cli;
 
 internal static class Daemon
 {
-    internal sealed class Unavailable : Exception;
+    internal sealed class Unavailable(string stage = "startup") : Exception
+    {
+        public string Stage => stage;
+    }
     internal static bool Supported => OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
     private static readonly Guid Build = typeof(Daemon).Module.ModuleVersionId;
     private static readonly string AssemblyFile = typeof(Daemon).Assembly.Location;
     private static readonly int Session = Process.GetCurrentProcess().SessionId;
-    private static readonly string Name = !OperatingSystem.IsWindows() ? "" : "Cue4X-" + Convert.ToHexString(SHA256.HashData(
+    internal static readonly string Name = !OperatingSystem.IsWindows() ? "" : "Cue4X-" + Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes($"{WindowsIdentity.GetCurrent().User}|{Session}|{AssemblyFile.ToUpperInvariant()}|{Environment.ProcessPath}")));
 
     private sealed record Request(Guid Build, string Action, string? Profile = null, bool Saved = false,
@@ -50,7 +53,7 @@ internal static class Daemon
             }, $"cue4x daemon {action}", new { running = "boolean", opens = "integer", hits = "integer" })
             {
                 Errors = ["invalid_argument", "daemon_unavailable", "internal"],
-                Recovery = "Run cue4x daemon restart or use info --no-daemon."
+                Recovery = "Check daemon_unavailable stage. Transient pre-send I/O can reconnect once. Check jobs and receipts after send or response failures."
             };
             command.SetAction(_ => Control(action));
             group.Add(command);
@@ -58,24 +61,28 @@ internal static class Daemon
         return group;
     }
 
-    public static int Error() => Output.Error(Exit.Unavailable, "daemon_unavailable",
-        "Local daemon unavailable or incompatible.", "Run cue4x daemon restart or use info --no-daemon.");
+    public static int Error(Unavailable failure) =>
+        new ConversionError("daemon_unavailable", "Local daemon unavailable or incompatible.",
+            failure.Stage switch
+            {
+                "send" or "response" => "The operation may have run. Check jobs list, receipts, manifest and output before retrying.",
+                "version" => "Finish active jobs, then run cue4x daemon restart with the current CLI.",
+                "request" => "Reduce the input size and check the command options.",
+                _ => "Check daemon status. For independent reads use --no-daemon."
+            }, failure.Stage).Write(Exit.Unavailable);
 
     private static int Control(string action)
     {
         try
         {
             if (!Supported)
-                return Error();
+                return Error(new Unavailable());
             var reply = Exchange(new Request(Build, action == "restart" ? "stop" : action), false, default);
             if (action == "restart")
                 reply = Exchange(new Request(Build, "status"), true, default);
             return Output.Json(new { reply.Running, reply.Opens, reply.Hits });
         }
-        catch (Exception)
-        {
-            return Error();
-        }
+        catch (Unavailable failure) { return Error(failure); }
     }
 
     public static JobQueue.Response Jobs(string action, CancellationToken token, string? id = null,
@@ -84,12 +91,10 @@ internal static class Daemon
         if (!Supported) throw new Unavailable();
         var request = new Request(Build, action, selection == null ? null : Profiles.Location(selection),
             selection != null && !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase), filter, Fields: fields, Id: id, Inventory: inventory, Export: export, IndexHome: Profiles.ConfigHome, Start: start, Count: count, FailedOnly: failedOnly);
-        Reply reply;
-        try { reply = Exchange(request, action is "submit" or "inventory", token); }
-        catch (Exception) { throw new Unavailable(); }
+        var reply = Exchange(request, action is "submit" or "inventory", token);
         if (!reply.Running)
             return action == "list" ? new(Items: []) : new(Error: "not_found");
-        return reply.Jobs ?? throw new Unavailable();
+        return reply.Jobs ?? throw new Unavailable("response");
     }
 
     public static (MountInfo Info, Search.Page? Page, Inspect.Page? Inspection, Export.Result? Export, Preview.Result? Preview) Query(string selection, LocalProfile settings,
@@ -113,15 +118,7 @@ internal static class Daemon
 
         var saved = !selection.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
         var request = new Request(Build, preview != null ? "preview" : export != null ? "export" : inspection != null ? "inspect" : filter == null ? "info" : "search", file, saved, filter, inspection, Export: export, Preview: preview, ProbeMappings: probeMappings, IndexHome: indexHome, Start: explainStart, Count: explainCount);
-        Reply reply;
-        try
-        {
-            reply = Exchange(request, true, cancellation);
-        }
-        catch (Exception)
-        {
-            throw new Unavailable();
-        }
+        var reply = Exchange(request, true, cancellation);
         if (reply.TimedOut)
             throw new RegexMatchTimeoutException();
         return (reply.Info ?? throw new InvalidDataException(), reply.Page, reply.Inspection, reply.Export, reply.Preview);
@@ -182,15 +179,36 @@ internal static class Daemon
             ? GetNamedPipeServerProcessId(pipe.SafePipeHandle, out pid)
             : GetNamedPipeClientProcessId(pipe.SafePipeHandle, out pid);
         if (!known)
-            throw new Unavailable();
+            throw new Unavailable("handshake");
         var peer = Process.GetProcessById(pid);
         if (peer.SessionId == Session && string.Equals(peer.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
             return peer;
         peer.Dispose();
-        throw new Unavailable();
+        throw new Unavailable("handshake");
     }
 
     private static Reply Exchange(Request request, bool launch, CancellationToken cancellation)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var stage = "startup";
+            try
+            {
+                cancellation.ThrowIfCancellationRequested();
+                return ExchangeOnce(request, launch, cancellation, ref stage);
+            }
+            catch (Exception error) when (attempt == 0 && !cancellation.IsCancellationRequested &&
+                stage is "connect" or "handshake" && error is IOException or TimeoutException)
+            {
+                // The server may have expired between discovery and its greeting.
+                // Open a fresh pipe once. Never retry after starting the first write.
+            }
+            catch (Unavailable) { throw; }
+            catch (Exception) { throw new Unavailable(stage); }
+        }
+    }
+
+    private static Reply ExchangeOnce(Request request, bool launch, CancellationToken cancellation, ref string stage)
     {
         using var client = new NamedPipeClientStream(".", Name, PipeDirection.InOut,
             PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
@@ -211,7 +229,9 @@ internal static class Daemon
                     return new Reply(false);
                 Start();
             }
+            stage = "connect";
             client.ConnectAsync(30000, cancellation).GetAwaiter().GetResult();
+            stage = "handshake";
             using var peer = Peer(client);
             if (!OperatingSystem.IsWindows())
                 throw new Unavailable();
@@ -220,14 +240,18 @@ internal static class Daemon
             handshake.CancelAfter(TimeSpan.FromSeconds(5));
             var version = Read<Guid>(client, handshake.Token);
             if (version != Build && request.Action != "stop")
-                throw new Unavailable();
+                throw new Unavailable("version");
+            stage = "request";
             var payload = JsonSerializer.SerializeToUtf8Bytes(request);
             if (payload.Length > MaxMessage)
-                throw new Unavailable();
+                throw new Unavailable("request");
+            cancellation.ThrowIfCancellationRequested();
+            stage = "send";
             client.Write(payload);
+            stage = "response";
             var reply = Receive(() => Read<Reply>(client, cancellation));
-            if (reply.Mismatch || (!reply.Running && !peer.WaitForExit(5000)))
-                throw new Unavailable();
+            if (reply.Mismatch) throw new Unavailable("version");
+            if (!reply.Running && !peer.WaitForExit(5000)) throw new Unavailable("response");
             return reply;
         }
         finally
@@ -300,7 +324,7 @@ internal static class Daemon
             }
             var n = pipe.ReadAsync(buffer.AsMemory(count), cancellation).AsTask().GetAwaiter().GetResult();
             if (n == 0)
-                throw new InvalidDataException();
+                throw new EndOfStreamException();
             count += n;
         } while (!pipe.IsMessageComplete);
         return JsonSerializer.Deserialize<T>(buffer.AsSpan(0, count)) ?? throw new InvalidDataException();

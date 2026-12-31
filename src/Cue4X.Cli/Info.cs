@@ -76,9 +76,9 @@ internal static class Info
             result = Daemon.Query(selection, settings, independent, null, cancellation, probeMappings: probe,
                 explainStart: start, explainCount: explain ? limit : 0).Info;
         }
-        catch (Daemon.Unavailable)
+        catch (Daemon.Unavailable unavailable)
         {
-            return Daemon.Error();
+            return Daemon.Error(unavailable);
         }
         catch (Exception)
         {

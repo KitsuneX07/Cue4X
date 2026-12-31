@@ -2,6 +2,10 @@
 
 Read this for slow searches, asynchronous exports, job polling, cancellation or manifest reconciliation.
 
+## Lost connection
+
+For `daemon_unavailable`, check `stage`. A connection can retry once before the first send. For `send` or `response` the daemon may have accepted the work. Check `cue4x jobs list`, saved IDs and files before resubmitting. Restarting discards job history. For a version mismatch, finish or reconcile existing jobs first.
+
 ## Background search
 
 On exit 6 keep usable stdout, read the stderr code and hint, and report incomplete coverage or mixed outcomes.
