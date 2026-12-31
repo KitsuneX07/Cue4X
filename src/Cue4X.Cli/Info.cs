@@ -13,7 +13,7 @@ internal static class Info
             HelpName = "name-or-file",
             Description = "Saved name or local .json file with root or roots. Defaults to CUE4X_PROFILE."
         };
-        var command = new CliCommand("info", "Report sources under all profile directories and mapping availability. Whole-game coverage is unknown.",
+        var command = new CliCommand("info", "Report sources under profile roots after excludeDirectories pruning and mapping availability. Whole-game coverage is unknown.",
             "cue4x info --profile ./demo.json", new
             {
                 version = "string", mounted = "integer", ignored = "integer", unavailable = "integer", looseFiles = "integer",
@@ -27,7 +27,7 @@ internal static class Info
                     scope = "effective-packages", buildCompatibility = "unknown", status = "notLoaded|sampled|sourceChanged|probeFailed",
                     limit = "integer", scanned = "integer", truncated = "boolean", attempted = "integer", succeeded = "integer",
                     samples = new[] { new { id = "string", reason = "string", properties = "integer" } }
-                }, coverage = new { sourceScope = "profile-root", unavailableRoots = "string[]", globalConflict = "boolean", globalSources = "string[]", gameCoverage = "unknown", mounted = "integer", ignored = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer" }
+                }, coverage = new { sourceScope = "profile-root", unavailableRoots = "string[]", globalConflict = "boolean", globalSources = "string[]", gameCoverage = "unknown", excludeDirectories = "string[]", excluded = "integer (directories pruned)", mounted = "integer", ignored = "integer", looseFiles = "integer", scanned = "integer", skipped = "integer" }
             })
         {
             Cost = "Scan local files and mount archive indexes offline. Only --probe-mappings adds mappingProbe and up to two extra mounts.",
@@ -76,9 +76,9 @@ internal static class Info
             result = Daemon.Query(selection, settings, independent, null, cancellation, probeMappings: probe,
                 explainStart: start, explainCount: explain ? limit : 0).Info;
         }
-        catch (Daemon.Unavailable)
+        catch (Daemon.Unavailable unavailable)
         {
-            return Daemon.Error();
+            return Daemon.Error(unavailable);
         }
         catch (Exception)
         {
@@ -89,7 +89,7 @@ internal static class Info
         var summary = new
         {
             result.Version, result.Mounted, result.Ignored, result.Unavailable, result.LooseFiles, result.Mappings, result.Partial,
-            coverage = new { sourceScope = "profile-root", result.UnavailableRoots, result.GlobalConflict, result.GlobalSources, gameCoverage = "unknown", result.Mounted, result.Ignored, result.LooseFiles, scanned = result.Mounted + result.LooseFiles, skipped = result.Unavailable }
+            coverage = new { sourceScope = "profile-root", result.UnavailableRoots, result.GlobalConflict, result.GlobalSources, gameCoverage = "unknown", result.ExcludeDirectories, result.Excluded, result.Mounted, result.Ignored, result.LooseFiles, scanned = result.Mounted + result.LooseFiles, skipped = result.Unavailable }
         };
         if (result.Explanation is { } page)
         {

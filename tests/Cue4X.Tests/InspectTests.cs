@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Cue4X.Core;
+using CUE4Parse.UE4;
+using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Assets.Objects;
 using CUE4Parse.UE4.Assets.Objects.Properties;
 using CUE4Parse.UE4.Objects.UObject;
@@ -10,10 +12,51 @@ namespace Cue4X.Tests;
 public sealed class InspectTests(CliHost host) : CliTestBase(host)
 {
     [Fact]
+    public void NestedStructsKeepSelectorsAndSkipNumericText()
+    {
+        var id = ResourceId.Parse($"obj:{new string('A', 64)}:Demo.uasset#0");
+        static StructProperty Struct(IUStruct value) => new(new FScriptStruct(value));
+        var nested = new FStructFallback([
+            new FPropertyTag("StructProperty", Struct(new FVector2D(float.NaN, float.PositiveInfinity))) { Name = "UV" },
+            new FPropertyTag("StructProperty", Struct(new FRotator(10, 20, 30))) { Name = "Angles" },
+            new FPropertyTag("StructProperty", Struct(new FQuat(1, 2, 3, 4))) { Name = "Rotation" },
+            new FPropertyTag("StructProperty", Struct(new FTransform
+            {
+                Translation = new FVector(1, 2, float.NegativeInfinity),
+                Rotation = FQuat.Identity,
+                Scale3D = new FVector(2, 3, 4)
+            })) { Name = "Local" },
+            new FPropertyTag("StructProperty", Struct(new FColor()), new FPropertyTagData { StructType = "Color" }) { Name = "Tint" }
+        ]);
+        var array = new UScriptArray([Struct(nested)], "StructProperty");
+        var root = Inspection.Read("/1", "Group", "ArrayProperty", new ArrayProperty(array), id);
+        var scan = new TextScan("NaN", default);
+        scan.Visit(root, _ => Assert.Fail("Struct components are not text properties"));
+        Assert.Equal(1, scan.Unsupported);
+        JsonElement Field(int index)
+        {
+            var field = root.Select([0, index]);
+            Assert.Equal($"/1/0/{index}", field.At);
+            return JsonSerializer.SerializeToElement(field.Value);
+        }
+        Assert.Equal("""["NaN","Infinity"]""", Field(0).GetProperty("vector").GetRawText());
+        Assert.Equal("[10,20,30]", Field(1).GetProperty("rotator").GetRawText());
+        Assert.Equal("[1,2,3,4]", Field(2).GetProperty("quat").GetRawText());
+        Assert.Equal("""[1,2,"-Infinity"]""", Field(3).GetProperty("translation").GetRawText());
+        Assert.Equal("[0,0,0,1]", Field(3).GetProperty("rotation").GetRawText());
+        Assert.Equal("[2,3,4]", Field(3).GetProperty("scale3D").GetRawText());
+        Assert.Equal("unsupported", Field(4).GetProperty("reason").GetString());
+        Assert.Equal("Color", Field(4).GetProperty("structType").GetString());
+    }
+
+    [Fact]
     public async Task InspectRetainsSlotsAndPropertyOrdinalsAcrossProcesses()
     {
         await Failure(2, "invalid_argument", "inspect", "pkg:old:Shield");
         var schema = JsonLine(await Success("schema", "inspect")).GetProperty("result");
+        var shapes = schema.GetProperty("structValues").GetString();
+        Assert.Contains("pitch,yaw,roll", shapes);
+        Assert.Equal(shapes, JsonLine(await Success("schema", "export")).GetProperty("result").GetProperty("structValues").GetString());
         Assert.Contains("--entry", await Success("inspect", "--help"));
         Assert.Contains("rowName", schema.GetProperty("constraints").GetProperty("entry").GetString());
         var modes = schema.GetProperty("modes");

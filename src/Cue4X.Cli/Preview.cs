@@ -125,7 +125,7 @@ internal static class Preview
                 Console.WriteLine(JsonSerializer.Serialize(new { partial = page.Partial || result.Unavailable != null, result.Unavailable, items = page.Items.Select(ConversionError.Cell), page.Path, page.Width, page.Height, page.Bytes }, options));
                 return page.Partial || result.Unavailable != null ? Failure("partial", result.Unavailable) : 0;
             }
-            catch (Daemon.Unavailable) { return Daemon.Error(); }
+            catch (Daemon.Unavailable unavailable) { return Daemon.Error(unavailable); }
             catch (Exception) { return Failure("mount_failed"); }
 
             int Failure(string code, int? unavailable = null, MountChange? change = null) =>

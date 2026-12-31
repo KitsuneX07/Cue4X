@@ -108,10 +108,49 @@ public sealed class SceneExportTests(CliHost host) : CliTestBase(host)
             Mount("Scene.pak");
             Mount("Block.pak");
             var missing = await ObjectId("Stage");
+            // The imported mesh is absent. Actor placement must still be readable.
+            var positions = await Check(0, null, "placements", missing);
+            Assert.Equal(2, positions.GetArrayLength());
+            Assert.Equal(missing, positions[0].GetProperty("id").GetString());
+            Assert.EndsWith("#2", positions[0].GetProperty("actor").GetString());
+            Assert.EndsWith("#3", positions[0].GetProperty("root").GetString());
+            Assert.Equal(4, positions[1].GetProperty("actorSlot").GetInt32());
+            Assert.Equal(5, positions[1].GetProperty("rootSlot").GetInt32());
+            Assert.Equal("[30,20,0]", positions[0].GetProperty("transform").GetProperty("translation").GetRawText());
+            Assert.Equal("[50,20,0]", positions[1].GetProperty("transform").GetProperty("translation").GetRawText());
             await Check(3, "not_found", "export", missing, "--format", "usda", "--output", "missing");
             Assert.False(Directory.Exists(Path.Combine(directory.FullName, "missing")));
             Mount("Tile.pak");
-            var world = await ObjectId("Stage");
+            var stageId = (await Check(0, null, "search", "Stage"))[0].GetProperty("id").GetString()!;
+            var slots = await Check(0, null, "inspect", stageId);
+            var world = slots[0].GetProperty("id").GetString()!;
+            var component = slots
+                .EnumerateArray().First(row => row.GetProperty("type").GetString() == "StaticMeshComponent")
+                .GetProperty("id").GetString()!;
+            JsonElement Location(JsonElement rows) =>
+                rows.EnumerateArray().Single(row => row.GetProperty("name").GetString() == "RelativeLocation");
+            var location = Location(await Check(0, null, "inspect", component));
+            var at = location.GetProperty("at").GetString()!;
+            Assert.Equal("StructProperty", location.GetProperty("type").GetString());
+            var value = location.GetProperty("value");
+            Assert.Equal("[30,20,0]", value.GetProperty("vector").GetRawText());
+            var selected = await Run(independent ? ["inspect", component, "--at", at, "--no-daemon"]
+                : ["inspect", component, "--at", at], directory.FullName, config, profile);
+            Assert.Equal(0, selected.Exit);
+            Assert.Empty(selected.Stderr);
+            Assert.True(JsonElement.DeepEquals(value, JsonLine(selected.Stdout).GetProperty("selected").GetProperty("value")));
+            await Check(3, "not_found", "inspect", component, "--at", at + "/0");
+            var ids = Path.Combine(directory.FullName, "ids.txt");
+            File.WriteAllText(ids, component);
+            var batch = (await Check(0, null, "inspect", "--ids-file", ids))[0].GetProperty("result");
+            Assert.True(JsonElement.DeepEquals(value, Location(batch.GetProperty("items")).GetProperty("value")));
+            var json = (await Check(0, null, "export", component, "--format", "json", "--output", "json"))[0];
+            using var document = JsonDocument.Parse(File.ReadAllBytes(json.GetProperty("path").GetString()!));
+            var properties = document.RootElement.GetProperty("objects")[0].GetProperty("properties");
+            Assert.True(JsonElement.DeepEquals(value, Location(properties).GetProperty("value")));
+            Assert.Empty((await Check(6, "partial", "search", "Stage", "--scan", "properties",
+                "--property", "RelativeLocation", "--value", "30")).EnumerateArray());
+            await Check(4, "stale_id", "placements", missing);
             string[] options = ["--format", "usda", "--output", "out"];
             await Check(4, "stale_id", ["export", missing, ..options]);
             await Check(2, "invalid_argument", ["export", world, ..options, "--lod", "all"]);

@@ -15,6 +15,10 @@ Translate the user's concept into likely path fragments and synonyms yourself. S
 
 ## Scope, coverage and empty results
 
+Prefer narrow `root` or `roots`. For example, add `"excludeDirectories":["ThirdParty/Video"]` to the profile if that subtree is unrelated. This prunes that exact relative directory under each root. Keep possible patches in scope.
+
+Record the mount version and page through `cue4x info --explain` using `--cursor` until `next` is null, including on exit 5 or 6. Check `reasons` and group unresolved `items` by `root`, `path`, `stage` and `reason`. Compare version, skipped counts, conflicts and scan completion on later pages. Recheck changes and restart selection on version changes. Report scope once with `coverage.excludeDirectories`, `excluded` (directories pruned), `ignored` (confirmed foreign archives) and unresolved sources. Limit absence claims to fully checked paths and completed scans. Whole-game coverage stays unknown.
+
 For empty results, `scope` describes the virtual directory before filtering:
 
 - `present` means root or indexed descendants.
@@ -27,9 +31,11 @@ Check `partial` and scan coverage separately. An incomplete mount cannot establi
 
 For properties supply text or `--under` and a top-level `--property`. In PowerShell 7.3+ Standard mode use `cue4x search Shield --scan properties --property Score --value '"41"'` for a JSON string. Unquoted `41`, `true` and `null` retain their JSON types.
 
+For component positions run `cue4x search Stage --scan properties --property RelativeLocation`. Follow each hit with `cue4x inspect "$id" --at "$at"` and read `selected.value.vector` in UE XYZ order. Use `cue4x export "$id" --format json --output ./out` for all properties. Compare components locally because `--value` accepts scalars. Check `cue4x schema inspect` for the other struct shapes.
+
 ## Text scan
 
-When filenames and property names are unknown, try `cue4x search Farewell --scan text`. The literal searches decoded package and file values by ordinal case-insensitive substring. Narrow with `--under` or `--type`.
+When filenames and property names are unknown, try `cue4x search Farewell --scan text`. The literal searches decoded package and file values by ordinal case-insensitive substring. Narrow with `--under` or `--ext` before loading packages. `--type` filters after reading export slots. For dense results use `cue4x search Farewell --scan text --limit 100` to reduce repeated decoding.
 
 - Check `scan.text`, `partial` and stderr even for empty pages (incomplete scans exit 6).
 - Follow `next` with the same query and options even on empty pages. When `scan.resume` is present, a budget stopped the scan. Drain `resultNext` on the job first. Use `scan.hint` to check scope or switch to SQLite inspection.
@@ -54,7 +60,7 @@ For incoming dependencies use `refs` on the package ID. Report `scanned` and `sk
 - For repeated Pak queries run `cue4x index build` with the same profile, then repeat refs and verify `source` is `index`.
 - Use the same private writable configuration home (`CUE4X_CONFIG_HOME` or user application data) outside all game roots for both calls. Indexes store plaintext paths under `Cue4X/indexes`.
 - Rebuild after upgrading from adjacent indexes or replacing archives, including changes preserving size and modification time.
-- Report scope, outside-format packages and failed reads. Exit 6 leaves incoming usage uncertain even with an empty page.
+- Follow every `next` with the same query. Check `scope` and `coverage.outside` (other formats), `failed` (unreadable in scope) and `skipped`. Only an exhausted, complete scan with no failed or skipped sources and no hits rules out direct package imports within that scope. Report outside packages separately. Exit 6 leaves usage uncertain.
 - Soft references and property-level usage require separate evidence. An unsupported index leaves incoming usage unknown.
 
 ## Inspect several IDs from a file

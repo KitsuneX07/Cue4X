@@ -1,6 +1,14 @@
 # Worlds, scenes and sublevels
 
-Read this before exporting a World, a BlueprintGeneratedClass scene or a streaming sublevel as USDA.
+Read this to locate actors or export a World, a BlueprintGeneratedClass scene or a streaming sublevel as USDA.
+
+## Actor placement without geometry
+
+For [landscape batches](terrain.md), reuse each actor export across instances. Convert standalone GLB or USDA positions to UE centimeters before applying the actor and level transforms.
+
+Inspect the package for the World object ID. Run `cue4x placements "$world"` or collect World IDs and run `cue4x placements --ids-file worlds.txt --limit 100`. Follow `next` even on empty pages. Check `partial` and each row's `code`. Join `actor` and `root` to inspect results by ID. Duplicate names are common.
+
+For one direct instance run `cue4x placements "$world" --streaming-level "$link"`. Keep `streamingLevel` with `actor` to distinguish repeated instances. Apply the root `transform` then `levelTransform` in Unreal centimeters. Check `cue4x schema placements` for quaternion order and defaults. This reports unattached actor roots only. Mesh availability and child instance transforms require separate checks.
 
 ## World and class scenes
 

@@ -127,6 +127,8 @@ Each Pak page checks the checksum and mount version, including ordered roots and
 
 Run `cue4x daemon status` to see `running`, completed provider opens (`opens`) and validated reuses (`hits`) since startup. Polling leaves the idle deadline intact. Use `cue4x daemon stop` before replacing binaries or archives and `cue4x daemon restart` to start empty. Use `cue4x info --no-daemon --profile ./demo.json` or `cue4x search --no-daemon --profile ./demo.json --limit 1` for an independent comparison. Search evaluates each page against the effective resource index of the validated mount. A new mount discards that index and invalidates cursors when the version changes. A busy or incompatible endpoint can return `daemon_unavailable` (5). Compare elapsed CLI time separately from opens and hits.
 
+For `daemon_unavailable`, read the diagnostic `stage`. Startup, connection, greeting and version checks report `startup`, `connect`, `handshake` and `version`. A transient connection or greeting I/O failure can trigger one fresh connection before sending. A version mismatch requires compatible binaries. Check active jobs before restarting. A `request` failure occurs during request preparation. Once a write begins (`send`) or a reply is expected (`response`), the CLI never resends automatically. Check jobs, manifests, receipts and output files before retrying failed or unattempted work.
+
 ### Check a mount
 
 Run `cue4x info --profile ./demo.json` to open local Pak and IoStore indexes and loose files. For example, the generated Pak pair can produce the following summary (version abbreviated).
@@ -136,6 +138,8 @@ Run `cue4x info --profile ./demo.json` to open local Pak and IoStore indexes and
 ```
 
 For info and search, `coverage.sourceScope` is `profile-root`. Only recognized sources under configured directories count. For multiple directories, the first occurrence of an overlapping file sets its loose mount point. Each directory uses its own project or folder prefix. Changing directory order changes the version. Archive read order decides patch precedence. Ties at the highest order block fallback and dependency lookup. A package uses its own archive’s `.uexp` and `.ubulk` first, then global fallback. Ambiguous fallback payloads block the affected package. Coverage lists inaccessible directories in `unavailableRoots` by one-based position and flags competing global IoStore metadata with `globalConflict`. Use `globalSources` to narrow the profile to one global source. Multiple global candidates disable IoStore registration before metadata loading. Independent Pak and loose sources remain available. Usable partial mounts return 6 and no usable mount returns 5. `coverage.gameCoverage` stays `unknown` even with `partial:false`. Compare `coverage.mounted` and `coverage.looseFiles` across operations. Search reports `coverage.conflicts` across the entire mounted index before filtering, counting paths with equal-priority sources that cannot be resolved. Search lists up to four sources for the first conflict in `coverage.conflictSources`. Info skips this check, so an omitted count is unknown.
+
+Info and search list normalized profile rules in `coverage.excludeDirectories`. `coverage.excluded` counts distinct directories pruned across roots, including each matched subtree once without reading its contents. Absent rules match zero directories. Excluded directories contribute to none of `ignored`, `skipped` or `scanned`. Changing the rule set changes the mount version, invalidates IDs and cursors and requires rebuilding the Pak reference index, even when the same files mount.
 
 Coverage counts sources. Each mounted archive and each indexed loose file contributes one to `scanned`. Each unavailable archive contributes one to `skipped`. A companion .ucas file belongs to its .utoc source. A loaded mapping sets `mappings` to true. Check individual properties separately. If no archive mounts and no loose package is available, expect `mount_failed`. Use `profile check` to diagnose missing local inputs.
 
@@ -178,7 +182,7 @@ Read `status` first. Only `sampled` completed the scan. `notLoaded` skips compar
 
 ## Mount lifetime
 
-For `info`, `search`, `inspect`, `index build`, `refs`, `preview` and `export`, select a [saved profile or explicit JSON file](game-profiles.md#reuse-a-profile) with `--profile <name-or-file>` or `CUE4X_PROFILE`. Resolve relative output paths against the caller's working directory. Treat every configured game data directory as read-only, even with `--overwrite`.
+For `info`, `search`, `inspect`, `placements`, `index build`, `refs`, `preview` and `export`, select a [saved profile or explicit JSON file](game-profiles.md#reuse-a-profile) with `--profile <name-or-file>` or `CUE4X_PROFILE`. Resolve relative output paths against the caller's working directory. Treat every configured game data directory as read-only, even with `--overwrite`.
 
 1. Validate arguments before accessing game data. Acquire one exclusive provider lease per invocation, enumerate archives and loose files under the configured root, load local or cached inputs, and mount available archives.
 2. Derive a repeatable version token from the resolved root, parser preset, platform, effective overrides, reader version, mapping identity, sorted source inventory and mount outcomes. Include relative paths, sizes, modification times and precedence of data files including payloads. Ignore the profile name, enumeration order, process IDs and secret values. Treat a detected change as `stale_id` or `stale_cursor` before reading a slot or writing output.
@@ -355,6 +359,20 @@ For one confirmed BNK/PCK row, run `cue4x export "$bank" --format media --media-
 
 On event rows read `value.association` even though the legacy type ends in `unresolvedEvent`. Versions 140 and 172 follow direct non-bus Play actions to codec Sound source headers in the same bank. Each link preserves actionId, soundId, mediaId and available record offsets. Match an embedded or prefetch index to the same listing. Streaming candidates use PCK stream indices or visible decimal-ID WEM fileIds in this mount. Conflicting paths have no selectable fileId. No other bank is opened. A prefetch row contains only the beginning of a stream.
 
+### Unreal struct properties
+
+Object inspection, batch inspection and JSON export use the same property `value`. Read the whole value at the property's `at`. For example, Stage's first static mesh component reports `RelativeLocation` as `{"vector":[30,20,0]}` in UE coordinates. USDA converts that translation to `(30,-20,0)`.
+
+| UE value | JSON members |
+| --- | --- |
+| Vector | `vector` in XY, XYZ or XYZW order |
+| Rotator, Quat | `rotator` in pitch, yaw, roll order (degrees) or `quat` in XYZW order |
+| Transform | `translation` XYZ, `rotation` quaternion XYZW, `scale3D` XYZ |
+| Box | `min` and `max` in XY or XYZ order, boolean `isValid` |
+| Guid | `guid` with 32 uppercase hexadecimal digits |
+
+Numeric components retain the parser's units and precision. Non-finite components use `"NaN"`, `"Infinity"` or `"-Infinity"`. These objects are leaves. Property scans with `--value` require scalars and count object comparisons as failures. Text scans skip supported structs. Tagged fallback structs expose their parsed fields as ordinal children. Other unknown structs count as unsupported and report `reason=unsupported` with the tagged `structType` or parser type when available.
+
 ### Inspect several roots
 
 Run `cue4x inspect --ids-file ids.txt --limit 10` with 1–10000 exact IDs, one per line in UTF-8 (4 MiB maximum). Select either a positional ID or the file. Use single-ID inspect for SQLite options, --entry, --at, --fields, --offset and --length. Keep the same list and --cross-bank setting when passing the outer next token to --cursor. Changes to the mount invalidate that cursor.
@@ -425,6 +443,14 @@ For a standalone Skeleton and its AnimSequence, select each exact object ID from
 Select an additive PoseAsset object ID from inspect and use `--format uepose`. The file stores named poses, local transforms keyed by bone name and sparse curve weights (absolute values below 0.001 are omitted). The writer uses the stored influence indices directly. Skeleton, reference pose and base pose index are external to the file. Non-additive assets return `unsupported`. Missing pose data or an empty set of bone keys returns `decode_failed`.
 
 Select an AnimMontage or AnimComposite object ID from inspect. PSA and UEANIM write the full source clips in slot order and then segment array order, including repeated references. For two segments the files are NAME.psa and NAME_SEQ1.psa (or .ueanim). For multiple files, join the receipt ID and each artifact's zero-based `index` to that order. The first role is `primary` and subsequent roles are `sequence`. Each entry reports its own path and bytes. USDA writes a single timeline for contiguous full clips starting at zero with equal frame rates, unit playback and one pass. Other timing or overlapping slots return `unsupported` for USDA. Every segment must resolve to an AnimSequence on the same Skeleton. Unresolved sequences return `decode_failed` before publication. Section jumps, blending and notify playback are outside this coverage.
+
+### Actor placements
+
+Use `cue4x placements "$world"` for a World object ID, or `cue4x placements --ids-file worlds.txt --limit 100` for a list of World IDs. Each call examines at most one page of inputs and yields at most one page of actors, in input then level order. Follow `next` even on empty or partial pages. A changed selection invalidates the cursor. Inspect `code` on each row. A failed list input retains its ID and returns partial coverage. A single missing World on a complete mount exits 3.
+
+Each row identifies the requested World (`id`), owning World (`sourceWorld`), actor and unattached root component. Null slots, WorldSettings and LevelScriptActor are skipped. This reads serialized root placement only. It does not traverse attachments, create geometry, load mesh dependencies or simulate construction scripts. A successful placement makes no claim about whether the mesh can be exported.
+
+For one direct instance use `cue4x placements "$world" --streaming-level "$link"` with the same selection rules as USDA below. Preserve the instance ID when joining actors from repeated sublevels. Apply `transform` first, then `levelTransform` (identity for the persistent level). In each step multiply by scale componentwise, rotate by quaternion [x,y,z,w], then add translation. Values use Unreal axes and centimeters. Convert both axes and units for the target format. See `cue4x schema placements` for fields and defaults.
 
 ### Static scenes
 
@@ -535,7 +561,7 @@ Use `cue4x schema search` for per-mode fields and inspect selectors. Synchronous
 
 Scan at most 100 candidate files up to 8 MiB each and 32 MiB combined. files counts attempts and fileBytes counts admitted sizes. Oversized files, unreadable text and compiled Lua count as failures. Unrelated binary formats are skipped. The files and fileBytes limits stop the combined traversal. Async packagesRead includes file attempts.
 
-Result pages recompute `scan.text` over the current bounded window. visited counts document and property nodes and table entries or rows, matches counts matching values before paging, unsupported counts unsupported values or tables and mappingRequired counts missing-mapping failures included in failed. limit identifies the first excluded work (packages, exports, 100000 nodes or depth 32). Incomplete coverage yields partial (6) with usable items even on an empty page. At a budget stop, `scan.resume` identifies the zero-based input and export slot and the number of nodes already visited there. Drain result pages first. Follow `next` with the original search and `--cursor` even on an empty page. Continuation skips completed inputs and walks the current tree prefix without emitting it again. A depth limit requires narrower inspection. Check `scan.hint` for excluded SQLite files or an empty scope. Tagged tables can work without external mappings. Unversioned fields require their mappings.
+Result pages recompute `scan.text` over the current bounded window. Use `--limit 100` for dense matches to reduce replays. Changing filters such as `--ext` or `--type` requires a fresh search. See [scan measurements](scan-cost.md). visited counts document and property nodes and table entries or rows, matches counts matching values before paging, unsupported counts unsupported values or tables and mappingRequired counts missing-mapping failures included in failed. limit identifies the first excluded work (packages, exports, 100000 nodes or depth 32). Incomplete coverage yields partial (6) with usable items even on an empty page. At a budget stop, `scan.resume` identifies the zero-based input and export slot and the number of nodes already visited there. Drain result pages first. Follow `next` with the original search and `--cursor` even on an empty page. Continuation skips completed inputs and walks the current tree prefix without emitting it again. A depth limit requires narrower inspection. Check `scan.hint` for excluded SQLite files or an empty scope. Tagged tables can work without external mappings. Unversioned fields require their mappings.
 
 Object scans require a path expression or --under and package kind. Narrow first. Every page reopens at most the first 100 matching packages in ordinal path order and reads up to 10,000 export slots in slot order. Use `--scan exports` for metadata, optionally with `--group type` to count export slots per class (group,count). Use `--scan properties --property Score` to decode direct tags on each candidate object, up to 4096 tags per object. Neither traverses nested properties or follows references. Both accept --type for exact class equality. Class and tag names are case sensitive. --value accepts one JSON scalar compared to the inspect value, including explicit null. Omit it for presence. Missing tags never match. Unsupported comparisons and decode failures count as incomplete. Repeated names retain separate ordinal selectors. Pass id and optional at to inspect. Object rows retain id,type and applicable at alongside projected path and kind.
 

@@ -69,12 +69,27 @@ public sealed class ResourceSearch
                     yield return new(folders.Current, "directory", null);
                 more = folders.MoveNext();
             }
-            var type = id.IsPackage ? "package" : "file";
-            if ((kind == type || kind == "all") && id.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                && (!children || id.Path.IndexOf('/', prefix.Length) < 0)
-                && (extension == null || id.Path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
-                && matches(id.Path))
-                yield return new(id.Path, type, id);
+            if (MatchesEntry(id))
+                yield return new(id.Path, id.IsPackage ? "package" : "file", id);
         }
+    }
+
+    // Scans consume indexed resources only, even when the requested kind is all.
+    public IEnumerable<ResourceEntry> FindEntries(ResourceIndex index, CancellationToken cancellation)
+    {
+        foreach (var entry in index.Entries)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (MatchesEntry(entry.Id)) yield return entry;
+        }
+    }
+
+    private bool MatchesEntry(ResourceId id)
+    {
+        var type = id.IsPackage ? "package" : "file";
+        return (kind == type || kind == "all") && id.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && (!children || id.Path.IndexOf('/', prefix.Length) < 0)
+            && (extension == null || id.Path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            && matches(id.Path);
     }
 }

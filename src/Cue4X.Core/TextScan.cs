@@ -133,4 +133,7 @@ public sealed class TextScan(string query, CancellationToken token, int skipNode
     }
 }
 
-internal sealed record UnsupportedValue(string reason = "unsupported");
+internal sealed record UnsupportedValue(string? structType = null)
+{
+    public string reason => "unsupported";
+}
