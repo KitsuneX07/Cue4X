@@ -357,6 +357,20 @@ For one confirmed BNK/PCK row, run `cue4x export "$bank" --format media --media-
 
 On event rows read `value.association` even though the legacy type ends in `unresolvedEvent`. Versions 140 and 172 follow direct non-bus Play actions to codec Sound source headers in the same bank. Each link preserves actionId, soundId, mediaId and available record offsets. Match an embedded or prefetch index to the same listing. Streaming candidates use PCK stream indices or visible decimal-ID WEM fileIds in this mount. Conflicting paths have no selectable fileId. No other bank is opened. A prefetch row contains only the beginning of a stream.
 
+### Unreal struct properties
+
+Object inspection, batch inspection and JSON export use the same property `value`. Read the whole value at the property's `at`. For example, Stage's first static mesh component reports `RelativeLocation` as `{"vector":[30,20,0]}` in UE coordinates. USDA converts that translation to `(30,-20,0)`.
+
+| UE value | JSON members |
+| --- | --- |
+| Vector | `vector` in XY, XYZ or XYZW order |
+| Rotator, Quat | `rotator` in pitch, yaw, roll order (degrees) or `quat` in XYZW order |
+| Transform | `translation` XYZ, `rotation` quaternion XYZW, `scale3D` XYZ |
+| Box | `min` and `max` in XY or XYZ order, boolean `isValid` |
+| Guid | `guid` with 32 uppercase hexadecimal digits |
+
+Numeric components retain the parser's units and precision. Non-finite components use `"NaN"`, `"Infinity"` or `"-Infinity"`. These objects are leaves. Property scans with `--value` require scalars and count object comparisons as failures. Text scans skip supported structs. Tagged fallback structs expose their parsed fields as ordinal children. Other unknown structs count as unsupported and report `reason=unsupported` with the tagged `structType` or parser type when available.
+
 ### Inspect several roots
 
 Run `cue4x inspect --ids-file ids.txt --limit 10` with 1–10000 exact IDs, one per line in UTF-8 (4 MiB maximum). Select either a positional ID or the file. Use single-ID inspect for SQLite options, --entry, --at, --fields, --offset and --length. Keep the same list and --cross-bank setting when passing the outer next token to --cursor. Changes to the mount invalidate that cursor.
