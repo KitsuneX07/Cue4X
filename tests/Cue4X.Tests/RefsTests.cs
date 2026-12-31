@@ -185,6 +185,10 @@ public sealed class RefsTests(CliHost host, Xunit.Abstractions.ITestOutputHelper
             var last = await Query("B.uasset", 0, "--cursor", first.GetProperty("next").GetString()!);
             Assert.EndsWith("/C.uasset", Assert.Single(last.GetProperty("items").EnumerateArray()).GetProperty("id").GetString());
             Assert.Empty((await Query("Other/B.uasset", 0)).GetProperty("items").EnumerateArray());
+            var settings = File.ReadAllText(profile);
+            File.WriteAllText(profile, """{"game":"GAME_UE4_27","root":"data","excludeDirectories":["Absent"]}""");
+            Assert.Equal("live", (await Query("B.uasset", 0)).GetProperty("source").GetString());
+            File.WriteAllText(profile, settings);
             File.Copy(cache, legacy, true);
             File.Delete(cache);
             Assert.Equal("live", (await Query("B.uasset", 0)).GetProperty("source").GetString());
