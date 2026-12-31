@@ -18,4 +18,4 @@ Use `next` on a new search with the original filters to advance through the moun
 
 ## Async batch exports
 
-For large `export --ids-file` requests add `--async`, keep the returned job ID, poll `cue4x jobs status "$job"`, then read `cue4x jobs result "$job" --limit 20` through `resultNext`. Inspect every jobs result page, including pages with only successes. See [Batch exports](batches.md) for the export side.
+Follow [the measured chunk example](export-summary.md) to save the submission ID and page all receipts. [Reconcile](batches.md#reconcile-one-chunk) against the input and published files before resubmitting any IDs.

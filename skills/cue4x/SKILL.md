@@ -39,14 +39,7 @@ Start with the user's authorized data directory, build information, target and a
 
 Use the executable the user specified. When working from a trusted unpacked release, resolve `.\bin\cue4x.exe` relative to that release. For a standard installation, check `$env:LOCALAPPDATA\Cue4X\bin\cue4x.exe`. The installer leaves PATH unchanged. A failed PATH lookup alone does not establish that the CLI is missing. Ask before installing it.
 
-Keep the resolved absolute path in `$exe` across directory changes. In the examples, replace `cue4x` with `& $exe` in PowerShell. Check `cue4x --help` and the live contract (for example, `cue4x schema search`) before choosing arguments, projections or conversions. Capture the exit code immediately. Parse JSON stdout even on failure and read stderr separately. Use `cue4x schema inspect` to distinguish package rows, children and selected leaves.
-
-Save the exit code before parsing anything, and keep stdout and stderr in separate files:
-
-```powershell
-& $exe search Shield > stdout.json 2> stderr.json
-$code = $LASTEXITCODE
-```
+Keep the resolved absolute path in `$exe` across directory changes. In the examples, replace `cue4x` with `& $exe` in PowerShell. Check `cue4x --help` and the live contract (for example, `cue4x schema search`) before choosing arguments, projections or conversions. Keep stdout and stderr separate. Save the exit code first, then parse nonempty JSON stdout even on failure and check every stderr diagnostic. Use [job-local capture](references/capture.md) for the PowerShell examples below.
 
 Before proposing a CLI improvement or reporting a gap, even when the feedback stays in this session, verify the actual CLI version (`cue4x --version`), the matching `--help` and the relevant `cue4x schema` output. State the supported usage and the exact limitation, and mark anything you could not check as unverified. Keep the original error diagnostics.
 
@@ -73,35 +66,7 @@ Compare configured key counts from `profile check` with source counts from `info
 
 Start narrow. Follow `next` with the same options and cursor until enough evidence is available. Pass each returned ID unchanged as one quoted argument. An empty result is evidence only when scope and scan coverage are complete.
 
-Two calls locate and confirm `Score = 51` in the synthetic Shield example.
-
-```powershell
-$hit = & $exe search Shield --scan properties --property Score --value 51 | ConvertFrom-Json
-& $exe inspect $hit.items[0].id --at $hit.items[0].at
-```
-
-The second call reads `selected.value` at the returned selector. Do not guess the selector or reuse one from another mount.
-
-For bulk discovery request only IDs. Plain search supports `--fields id`; each resource item then contains only its `id`, while `next`, `partial` and `coverage` stay available. Check the allowed `--fields` values in `cue4x schema search`. `--group` (directory or size from the index, or type with `--scan exports`) excludes `--fields`; pick counts or projections, never both in one query.
-
-```powershell
-$ids = [System.Collections.Generic.List[string]]::new()
-$cursor = $null
-do {
-    $pageArgs = @('search', '--kind', 'file', '--ext', 'db', '--fields', 'id', '--limit', '100')
-    if ($cursor) { $pageArgs += @('--cursor', $cursor) }
-    & $exe @pageArgs > stdout.json 2> stderr.json
-    $code = $LASTEXITCODE
-    if ($code -notin 0, 6) { throw (Get-Content stderr.json -Raw) }
-    $page = Get-Content stdout.json -Raw | ConvertFrom-Json
-    if ($page.items) { $ids.AddRange([string[]]$page.items.id) }
-    if ($code -ne 0) { Get-Content stderr.json -Raw }
-    $cursor = $page.next
-} while ($cursor)
-if ($ids.Count) { Set-Content ids.txt -Value $ids.ToArray() -Encoding utf8 }
-```
-
-Follow `next` even on an empty page. Preserve usable rows on exit 6 and report incomplete coverage. If IDs were found, run `cue4x inspect --ids-file ids.txt --find "target text"`. Check each status and follow up with `--table` and `--find` on a matching ID. See [SQLite searches](references/sqlite.md).
+For property confirmation and bulk discovery see [capture and page selection](references/capture.md). For database matches see [SQLite searches](references/sqlite.md).
 
 ## Choose the export
 
@@ -109,21 +74,8 @@ Run `cue4x schema inspect` to distinguish package rows, children and selected le
 
 Use `raw` to preserve mounted bytes unchanged: for formats without a writer or decoder, after `unsupported` or `decode_failed`, and whenever a conversion would lose data the user needs. Write conversions to a separate output directory and keep raw copies alongside them.
 
-Then follow the task reference for the object type. Give export a fresh output directory. Verify each successful ID, written flag, path and byte count against the file. On partial success (6), retain successes and isolate failed IDs by code. For an occupied path, retry only the failed selection in a fresh directory. Require explicit permission to overwrite. Stop if correction needs new inputs. Report what was written and what failed.
+Use fresh output outside game data. Verify each receipt and its files before retrying. Overwriting requires explicit permission. For sizing, manifests and selective retries follow [Batch exports](references/batches.md).
 
 ## Failure recovery
 
-For preview, export and jobs result, check each failed item's `code` and `hint`, including partial pages. Use `stage` and `unavailable` when present.
-
-- `mount_failed`: run info with the same profile and check coverage.
-- `stale_id` or `stale_cursor` with `mountChange`: compare `previousVersion` and `currentVersion` with `info.version`. Drop the cursor, search again and inspect to confirm the target before using a new ID. Never splice versions into IDs.
-- `invalid_cursor`: check the original filters and fields.
-- `unsupported`: compare the inspected type and options with the requested conversion. Only act on decoder-specific missing codes under the approval rules in [Audio](references/audio.md).
-- `not_found`: check the slot and referenced targets.
-- `mapping_required`: investigate mappings before retrying.
-- `output_exists`: retry only the failed selection in a fresh directory.
-- `result_too_large`: retry with the individual ID and `--fields`.
-- `decode_failed`: check the input and decoder diagnostics; preserve bytes with raw.
-- For failed exports record the package inspect row's type, object ID, format and options. Read `code`, `message`, `hint` and any `stage` from stderr or each failed stdout item on partial success. Report unknown causes when several stages share a code.
-
-On any nonzero exit read stderr and keep usable stdout. Report skipped sources, conflicts and partial coverage even for empty pages. Never turn an incomplete mount into a claim of absence.
+Keep usable output on nonzero exits. Report incomplete coverage even on empty pages. Check item codes and hints on partial pages. See [Recovery](references/recovery.md) before retrying, especially after a lost daemon response.

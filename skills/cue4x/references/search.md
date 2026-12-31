@@ -60,7 +60,7 @@ For incoming dependencies use `refs` on the package ID. Report `scanned` and `sk
 - For repeated Pak queries run `cue4x index build` with the same profile, then repeat refs and verify `source` is `index`.
 - Use the same private writable configuration home (`CUE4X_CONFIG_HOME` or user application data) outside all game roots for both calls. Indexes store plaintext paths under `Cue4X/indexes`.
 - Rebuild after upgrading from adjacent indexes or replacing archives, including changes preserving size and modification time.
-- Report scope, outside-format packages and failed reads. Exit 6 leaves incoming usage uncertain even with an empty page.
+- Follow every `next` with the same query. Check `scope` and `coverage.outside` (other formats), `failed` (unreadable in scope) and `skipped`. Only an exhausted, complete scan with no failed or skipped sources and no hits rules out direct package imports within that scope. Report outside packages separately. Exit 6 leaves usage uncertain.
 - Soft references and property-level usage require separate evidence. An unsupported index leaves incoming usage unknown.
 
 ## Inspect several IDs from a file
