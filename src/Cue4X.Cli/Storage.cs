@@ -82,24 +82,25 @@ internal static class Storage
     {
         var command = new CliCommand("paths", "Show active Cue4X locations without creating them.", "cue4x paths",
             new { bin = "string", profiles = "string", cache = "string", secrets = "string", tools = "string",
-                temp = "string", installTemp = "string", backups = "string" })
+                temp = "string", installTemp = "string", backups = "string", installationRecord = "string" })
         {
             Errors = ["invalid_field", "io_error"]
         };
         command.SetAction(_ => Profiles.Execute(() =>
         {
             var data = UserStorage.Data(UserStorage.ConfigHome);
-            var install = UserStorage.Install;
+            var local = UserStorage.LocalRoot;
             return Output.Json(new
             {
                 bin = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),
                 profiles = Path.Combine(data, "profiles"),
                 cache = Path.Combine(data, "cache"),
                 secrets = Path.Combine(data, "secrets"),
-                tools = Path.Combine(install, "tools"),
+                tools = Path.Combine(local, "tools"),
                 temp = UserStorage.Temp,
-                installTemp = Path.Combine(install, "temp", "install"),
-                backups = Path.Combine(install, "backups")
+                installTemp = Path.Combine(local, "temp", "install"),
+                backups = Path.Combine(local, "backups"),
+                installationRecord = Path.Combine(local, "installation.json")
             });
         }));
         return command;

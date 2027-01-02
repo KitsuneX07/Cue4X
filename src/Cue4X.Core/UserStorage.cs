@@ -2,11 +2,12 @@ namespace Cue4X.Core;
 
 public static class UserStorage
 {
-    public static string Install => Path.GetFullPath("Cue4X", Environment.GetEnvironmentVariable("LOCALAPPDATA") ??
+    public static string LocalRoot => Path.GetFullPath("Cue4X", Environment.GetEnvironmentVariable("LOCALAPPDATA") ??
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+    public static string Install => LocalRoot; // Compatibility with existing callers. This is independent of the executable location.
     public static string ConfigHome => Environment.GetEnvironmentVariable("CUE4X_CONFIG_HOME") ??
-        Path.GetDirectoryName(Install)!;
-    public static string Temp => Path.Combine(Install, "temp");
+        Path.GetDirectoryName(LocalRoot)!;
+    public static string Temp => Path.Combine(LocalRoot, "temp");
 
     public static void CleanExpiredWork()
     {

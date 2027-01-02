@@ -1,62 +1,59 @@
 # Install Cue4X and its agent skill
 
-Use this guide for an installation request on Windows x64. Run PowerShell as the current user. There is no need for a game directory, profile, or keys. See [files and privacy](skills/cue4x/references/filesystem.md) for the complete layout and [maintenance](skills/cue4x/references/maintenance.md) for updates and offline removal.
+Act on an installation or upgrade request as the current Windows x64 user. Use PowerShell and file operations directly. You need no game directory, keys, SDK or source checkout. Keep PATH unchanged. For offline removal use [maintenance](skills/cue4x/references/maintenance.md).
 
 ## Choose the location
 
-- The installer puts the CLI in `%LOCALAPPDATA%\Cue4X\bin` and leaves PATH unchanged.
-- The default skill is `%USERPROFILE%\.agents\skills\cue4x`. Reuse this single copy across compatible agents. If the host cannot discover it, ask the user for a different skills directory. Pass its absolute path as `-SkillsDirectory` to the installer. The script adds the `cue4x` subdirectory.
-- Check for an existing installation before copying anything. Keep all installation and build directories outside game directories. Preserve local changes to an existing skill.
+1. Inspect `%LOCALAPPDATA%\Cue4X\installation.json`, the active skill, host skills directories, user-specified locations, defaults and `Get-Command cue4x -All` results. Treat paths as hints. Confirm actual files, versions and ownership before executing or moving anything. Prefer explicit user choices, then the verified active installation, then host conventions and finally the defaults. Reuse paths across upgrades. Ask only about unresolved conflicts.
+2. Default to `%LOCALAPPDATA%\Cue4X\bin\cue4x.exe` and `%USERPROFILE%\.agents\skills\cue4x`. Accept independent destinations for a dedicated CLI directory and a discoverable skill. Append `cue4x` only to a skills **parent**. Both `~/My Skills/` and `~/My Skills/cue4x/` select the same final folder. Use literal paths throughout, including spaces, Unicode and brackets. Reuse one skill across compatible hosts. Honor component-only requests and preserve other entries. On upgrade keep the installed selection unless asked to add a component.
+3. Expand a leading `~` against the user home, resolve relative paths against the original working directory and normalize trailing separators before comparing full paths case-insensitively. Require dedicated, disjoint targets outside drive roots, game and private data. Inspect ancestors and hidden contents. Resolve authorized links to their actual source, detect cycles and deduplicate aliases. For a Git-managed or centrally shared skill follow the owning repository's rules, protect dirty work and update the source once, preserving links. Keep release markers out of unrelated source trees. Never rename a repository root or follow a link during recursive operations. Stop on unexpected reparse points or ambiguous ownership.
+4. To relocate across volumes, stage a verified copy on the destination volume. Keep the original until the new location and record pass verification. Switch host discovery so only one skill is active. On failure restore discovery and the old paths. Retire only verified old files after success.
 
 ## Install from a GitHub Release
 
-Use only the [published release assets](https://github.com/KitsuneX07/Cue4X/releases) for Cue4X and its skill. No Git checkout, .NET SDK or separate skill download is needed. If the release or an asset is unavailable, report the failure and stop. Never fall back to source files or a branch snapshot.
-
-Resolve the latest stable tag once. For a requested version or an update with a selected tag, reuse that `$tag` instead of querying the latest release. Keep the leading `v`.
-
-```powershell
-$tag = (Invoke-RestMethod 'https://api.github.com/repos/KitsuneX07/Cue4X/releases/latest' -ErrorAction Stop).tag_name
-```
-
-Download the installer and its SHA-256 file for that tag to a fresh temporary directory. Check the download before extracting it.
+Resolve one [stable release](https://github.com/KitsuneX07/Cue4X/releases) (v0.6.0 or later). Reuse a selected tag for updates. Never downgrade or substitute a branch, source build or older package layout. On download or verification failure stop before switching.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a stable release tag' }
-$url = "https://github.com/KitsuneX07/Cue4X/releases/download/$tag/cue4x-installer.zip"
+# Omit this assignment when a tag was already selected.
+$tag = (Invoke-RestMethod 'https://api.github.com/repos/KitsuneX07/Cue4X/releases/latest').tag_name
+if ($tag -cnotmatch '^v\d+\.\d+\.\d+$' -or [version]$tag.Substring(1) -lt [version]'0.6.0') { throw 'Unsupported tag' }
+$version = $tag.Substring(1)
 $work = Join-Path $env:TEMP "cue4x-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $work | Out-Null
-$zip = Join-Path $work 'cue4x-installer.zip'
-Invoke-WebRequest "$url.sha256" -UseBasicParsing -OutFile "$zip.sha256"
-Invoke-WebRequest $url -UseBasicParsing -OutFile $zip
-if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne (Get-Content -LiteralPath "$zip.sha256" -Raw).Trim()) {
-    throw 'Installer checksum mismatch'
+# Select only the requested components.
+foreach ($name in 'cue4x-win-x64.zip','cue4x-skill.zip') {
+    $url = "https://github.com/KitsuneX07/Cue4X/releases/download/$tag/$name"
+    $zip = Join-Path $work $name
+    Invoke-WebRequest "$url.sha256" -UseBasicParsing -OutFile "$zip.sha256"
+    Invoke-WebRequest $url -UseBasicParsing -OutFile $zip
+    $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Trim()
+    if ($expected -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+        throw "Checksum mismatch: $name"
+    }
 }
-$bundle = Join-Path $work 'installer'
-Expand-Archive -LiteralPath $zip -DestinationPath $bundle
-if ((Get-Content -LiteralPath "$bundle\version.txt" -Raw).Trim() -cne $tag.Substring(1)) { throw 'Unexpected installer version' }
 ```
 
-Review `install.ps1` and `uninstall.ps1` inside `$bundle`. Pause other clients and wait for active jobs to finish. Run the verified installer with the same tag.
+Extract each verified ZIP to a fresh private staging directory on the **destination volume**, outside skill discovery. Reject absolute, escaping, duplicate, case-colliding or linked entries before extraction. The CLI ZIP contains `cue4x.exe` at its root. Use the skill ZIP's inner `cue4x\` directory containing `SKILL.md` as the final folder.
 
-```powershell
-& "$bundle\install.ps1" -Version $tag.Substring(1) -WithSkill
-$exe = "$env:LOCALAPPDATA\Cue4X\bin\cue4x.exe"
-$skill = "$env:USERPROFILE\.agents\skills\cue4x"
-```
+For each payload check `.cue4x-version` against `$version` and read `.cue4x-hashes` as UTF-8. Each line holds 64 uppercase SHA-256 hex digits, one space and a relative Windows path. Split once. Validate containment and uniqueness, then compare every file and digest including the version marker, excluding only the hash list itself. Test the staged CLI with `--version`, `--help` and `schema search`. Require exit zero, the expected version and valid schema JSON.
 
-For a custom location add `-SkillsDirectory` and use the skill path printed by the installer. For an explicitly requested CLI-only install, omit both skill options and skip the skill checks below.
+## Switch or migrate
 
-The installer downloads `cue4x-win-x64.zip` and checks its SHA-256 file from the same release. It tests the executable before switching versions and rejects downgrades. Upgrades stop the current session's idle daemon and retain one prior binary version under `backups`. A failed switch restores the previous installation. After an interruption inspect the backup before retrying.
+- Create the validated per-user root `%LOCALAPPDATA%\Cue4X` if needed. Hold an exclusive `[IO.File]::Open("$root\install.lock", 'OpenOrCreate', 'ReadWrite', 'None')` stream through reinspection, switch, verification and rollback. Dispose in `finally`. On contention stop. Never break a lock. Recheck the record and targets under the lock. For interrupted work locate old and staged copies and reconcile them first.
+- Compare existing payloads with their inventories as above. Preserve edits, unexpected files and missing-file discrepancies. Stop on conflicts and report paths. Keep runtime-generated DLLs in the backup if absent from the release inventory. Leave a verified same-version copy in place.
+- For v0.2.6 through v0.5.0, match `bin\.cue4x-install` (version and ZIP SHA-256) and `bin\.cue4x-files` (relative names) against the old CLI ZIP verified by its matching release checksum. The legacy file list includes the marker itself, which is absent from the ZIP. Compare the remaining names and bytes with the archive before replacement. Check the old skill's `.cue4x-version` and `.cue4x-hashes` separately. Retire the root `uninstall.ps1` only after verifying it against the matching SHA-256 verified legacy `cue4x-installer.zip`. Never run it. Preserve unverifiable files and report them. Keep older backups and user data.
+- Before replacing or moving a CLI, pause clients across sessions. On the trusted old CLI check `daemon status` and, when running, `jobs list`. Wait for queued/running jobs and collect needed results before `daemon stop`. Verify shutdown. Stop the switch on busy, inaccessible or uncertain state.
+- Record each move. For repository-managed skills apply verified changes through the owning workflow and retain a reversible diff. For dedicated standalone payloads rename old directories to unique same-volume backups outside discovery, then rename staged directories into place. Keep the previous record and backups until verification succeeds. Retain the last working version for recovery and report its path. Retire only older verified, unmodified backups. On failure reverse moves in reverse order, restore the record and verify the old state. Preserve recovery paths if restoration fails.
 
 ## Verify the installation
 
-```powershell
-& $exe --version
-& $exe schema search
-& $exe paths
-Get-Item -LiteralPath "$skill\SKILL.md"
-Get-Content -LiteralPath "$skill\.cue4x-version"
+Use absolute final paths for the components in scope. Skip absent components. Run `& $exe --version`, `& $exe schema search` and `& $exe paths`. For skill-only changes skip CLI checks. Check every exit code, `cue4x <version>` output, JSON from `schema search` and `paths`, and `paths.installationRecord` against the expected location. Recheck installed inventories, skill marker, `SKILL.md` and `references\maintenance.md`.
+
+The CLI only reports the record location. The agent owns the record. Write `%LOCALAPPDATA%\Cue4X\installation.json` as UTF-8 JSON using a unique adjacent temporary file and atomic replacement (rename for first creation). Use actual absolute paths and plain versions. Use `null` for an absent CLI and `[]` for no skills. Preserve other validated entries. Example:
+
+```json
+{"schemaVersion":1,"cli":{"path":"C:\\Tools\\Cue4X\\bin\\cue4x.exe","version":"0.6.0"},"skills":[{"path":"D:\\Agent\\skills\\cue4x","version":"0.6.0"}]}
 ```
 
-Check each exit code and the JSON responses. Compare both versions against the selected tag. Once verified, clean up only the temporary download directory created above. Report the executable and skill paths, and verify the agent lists `cue4x`. If discovery requires a new session, report that check as pending. For command-line use in this shell only, run `$env:Path = "$(Split-Path -Parent $exe);$env:Path"`.
+Read back the record and verify each changed entry. Clean up only this operation's temporary files. Report versions, paths, backups, retained files and whether the host lists the skill. If discovery requires a new session, report that check as pending.

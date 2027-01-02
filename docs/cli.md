@@ -76,7 +76,7 @@ Use verbs for asset operations. Keep resource types in results and format choice
 
 | Call | Work and result |
 | --- | --- |
-| `paths` | Report the actual CLI directory and managed paths without requiring a profile. |
+| `paths` | 返回实际程序目录 `bin`、运行数据目录和安装记录位置 `installationRecord`。无需配置文件，不读取或创建安装记录。 |
 | `cache info` | Report files and bytes for generated previews, mappings and indexes, with absolute paths for each category. |
 | `cache clean [--type previews\|mappings\|indexes]` | Remove managed files in the selected category or all three by default. Return counts and bytes removed. Profiles, keys, tools and exports remain. |
 | `games search [text]` | List available engine and game-specific parser presets from the installed reader. |

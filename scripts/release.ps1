@@ -26,7 +26,7 @@ function Get-VerifiedDigest([string]$Path, [string]$Expected) {
 
 function Get-ReleaseDigests([string]$Directory) {
     $digests = @{}
-    foreach ($name in 'cue4x-installer.zip','cue4x-win-x64.zip') {
+    foreach ($name in 'cue4x-skill.zip','cue4x-win-x64.zip') {
         $file = Join-Path $Directory $name
         $digests[$name] = Get-VerifiedDigest $file (Get-Content -LiteralPath "$file.sha256" -Raw).Trim()
         $digests["$name.sha256"] = 'sha256:' + (Get-FileHash -LiteralPath "$file.sha256").Hash.ToLowerInvariant()

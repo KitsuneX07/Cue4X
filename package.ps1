@@ -2,8 +2,8 @@ param([Parameter(Mandatory)][version]$Version)
 $ErrorActionPreference = 'Stop'
 if ($Version.ToString() -notmatch '^\d+\.\d+\.\d+$') { throw 'Use major.minor.patch' }
 
-git -C $PSScriptRoot diff --quiet HEAD -- install.ps1 uninstall.ps1 skills/cue4x
-if ($LASTEXITCODE) { throw 'Commit the installer and skill before packaging' }
+git -C $PSScriptRoot diff --quiet HEAD -- skills/cue4x
+if ($LASTEXITCODE) { throw 'Commit the skill before packaging' }
 $work = Join-Path $PSScriptRoot "artifacts\$Version"
 New-Item -ItemType Directory -Path $work | Out-Null
 $publish = Join-Path $work 'publish'
@@ -43,12 +43,28 @@ foreach ($library in $deps.libraries.PSObject.Properties) {
     }
 }
 
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Write-PayloadInventory([string]$Root) {
+    [IO.File]::WriteAllText((Join-Path $Root '.cue4x-version'), $Version.ToString())
+    $lines = foreach ($file in Get-ChildItem -LiteralPath $Root -Recurse -File -Force | Sort-Object FullName) {
+        $relative = [IO.Path]::GetRelativePath($Root, $file.FullName)
+        "$((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) $relative"
+    }
+    [IO.File]::WriteAllLines((Join-Path $Root '.cue4x-hashes'), [string[]]$lines)
+}
+
+# Only committed skill files belong in the release. Hash their actual archived bytes.
+$source = "$work\source.zip"
+git -C $PSScriptRoot archive --format=zip "--output=$source" HEAD:skills cue4x
+if ($LASTEXITCODE) { throw 'Could not archive the release skill' }
+$skills = "$work\skills"
+[IO.Compression.ZipFile]::ExtractToDirectory($source, $skills)
+Remove-Item -LiteralPath $source
+Write-PayloadInventory "$skills\cue4x"
+Write-PayloadInventory $publish
 $zip = "$work\cue4x-win-x64.zip"
 [IO.Compression.ZipFile]::CreateFromDirectory($publish, $zip)
-$installer = "$work\cue4x-installer.zip"
-git -C $PSScriptRoot archive --format=zip "--output=$installer" "--add-virtual-file=version.txt:$Version" HEAD install.ps1 uninstall.ps1 skills/cue4x
-if ($LASTEXITCODE) { throw 'Could not package the release installer' }
-foreach ($asset in $zip,$installer) {
+$skill = "$work\cue4x-skill.zip"
+[IO.Compression.ZipFile]::CreateFromDirectory($skills, $skill)
+foreach ($asset in $zip,$skill) {
     (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash | Set-Content -LiteralPath "$asset.sha256" -Encoding ascii
 }

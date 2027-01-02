@@ -83,7 +83,7 @@ Write-Host 'PASS interrupted upload, verified resume and immutable releases'
     try {
         $env:GITHUB_REF = 'refs/heads/main'
         $env:GITHUB_SHA = 'main-sha'
-        foreach ($name in 'cue4x-installer.zip','cue4x-win-x64.zip') {
+        foreach ($name in 'cue4x-skill.zip','cue4x-win-x64.zip') {
             $file = Join-Path $dir.FullName $name
             $name | Set-Content -LiteralPath $file
             (Get-FileHash $file).Hash | Set-Content -LiteralPath "$file.sha256"

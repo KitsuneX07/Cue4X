@@ -12,20 +12,18 @@ Use the user's actual executable if it differs. Report the returned paths privat
 
 ## Installation
 
-The per-user installation root is `%LOCALAPPDATA%\Cue4X`. The installer leaves the system and user PATH unchanged.
+The per-user root is `%LOCALAPPDATA%\Cue4X`, independent of `CUE4X_CONFIG_HOME`. Use `paths.installationRecord` to locate the record. PATH stays unchanged.
 
-| Location | What writes it and what remains |
+| Location | Contents |
 | --- | --- |
-| `bin\` | CLI, .NET runtime, libraries, version/checksum marker `.cue4x-install` and file inventory `.cue4x-files`. Certain texture decoders can unpack `crunch.dll` or `tegra_swizzle_x64.dll` here. The `licenses` subdirectory contains bundled third-party notices. |
-| `uninstall.ps1` | Offline removal script from the matching release bundle. |
-| `tools\vgmstream\<version>\` | Optional decoder executable, libraries and inventory. Installed only after explicit approval. User-provided decoders and Lua libraries stay where the user put them. |
-| `backups\backup-<version>-<id>\` | After an upgrade the previous binary installation remains available. Older managed payloads are pruned after success. Unrecognized files are retained. |
-| `install.lock`, `temp\install\<id>\` | Exclusive installer lock, downloaded ZIP, checksum and staging files. Normal completion releases the lock and removes staging. |
-| `temp\decode\<id>\` | External audio decoding may write `track.<codec>` and `track.wav`, removed on completion. |
+| `installation.json` | Local agent record with `schemaVersion: 1`, `cli` (executable path and version or null) and `skills` (final directories and versions). Validate against disk before use. |
+| `install.lock` | Exclusive file handle during changes. An idle lock file can remain. |
+| `bin\` | Default CLI, runtime, libraries and licenses. Texture decoders may add `crunch.dll` or `tegra_swizzle_x64.dll`. |
+| `tools\vgmstream\<version>\` | Optional decoder, libraries and inventory installed with explicit consent. |
+| `backups\`, `temp\install\` | Older installations can leave backups and staging files here. Check for recovery needs before cleanup. |
+| `temp\decode\<id>\` | Temporary audio input and WAV output, normally removed after decoding. User-supplied decoders and Lua libraries stay at their original paths. |
 
-The CLI checks for abandoned installation and decoding directories on startup. Only marked, inactive directories older than 24 hours qualify. Locked or inaccessible files can remain. Atomic writes can briefly place a temporary file next to its destination.
-
-The default skill lives at `%USERPROFILE%\.agents\skills\cue4x`. An explicitly selected skills directory takes precedence. The installed folder contains `SKILL.md`, `references\`, and for a managed release, `.cue4x-version` and `.cue4x-hashes`. During a switch the installer stages a sibling directory in the same skills directory. The [installation guide](https://github.com/KitsuneX07/Cue4X/blob/main/INSTALL.md) stages the release installer ZIP, checksum and extracted scripts and skill in `%TEMP%\cue4x-<guid>` until verification completes.
+The default skill is `%USERPROFILE%\.agents\skills\cue4x`. Both CLI and skill roots can be customized independently. Each release payload carries `.cue4x-version` and `.cue4x-hashes`. Check [maintenance](maintenance.md) for legacy markers, same-volume backups and removal. Report any agent-created staging or backup paths privately.
 
 ## Configuration and cache
 
