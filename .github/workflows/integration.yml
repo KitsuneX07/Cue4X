@@ -78,7 +78,7 @@ jobs:
         if: steps.scope.outputs.package == 'true' && (steps.scope.outputs.regression != 'true' || steps.prior.outputs.reuse == 'true')
         run: dotnet test tests/Cue4X.Tests -c Release --no-restore --filter FullyQualifiedName~AgentBudgetTests
 
-      - name: Test both installer bundles in a disposable profile
+      - name: Verify CLI and skill lifecycle in a disposable profile
         if: steps.scope.outputs.package == 'true'
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -88,7 +88,7 @@ jobs:
           pwsh -NoProfile -File package.ps1 0.1.0
           $env:CUE4PARSE_SKIP_NATIVE = 'true'
           pwsh -NoProfile -File package.ps1 0.2.0
-          powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tests/install.ps1
+          pwsh -NoProfile -File tests/install.ps1
 
       - name: Record regression result for this source tree
         if: always() && steps.scope.outputs.regression == 'true'

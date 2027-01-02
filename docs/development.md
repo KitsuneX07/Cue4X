@@ -4,7 +4,7 @@
 
 Branch from the latest `origin/develop` and target `develop` explicitly. Enable the [fast local checks](checks.md) once per clone. Run tests for the changed behavior while developing. A pull request into `develop` does not start GitHub Actions.
 
-At a milestone, open a PR from `develop` to `main`. The Windows job checks the proposed merge against the base commit. Documentation changes use the file checks. Product code triggers one Release regression for the batch. Skill and installer changes exercise both Windows bundles in a disposable profile. Dependency, workflow and unclassified changes run both. Each new push cancels the previous run for that PR.
+At a milestone, open a PR from `develop` to `main`. The Windows job checks the proposed merge against the base commit. Documentation changes use the file checks. Product code triggers one Release regression for the batch. Skill and installation guide changes exercise both Windows bundles in a disposable profile. Dependency, workflow and unclassified changes run both. Each new push cancels the previous run for that PR.
 
 When only delivery files change, a run can reuse a successful regression step from the same PR or a prior `develop` commit already merged into `main`. The run summary links to the earlier evidence. No executable is taken from a PR report.
 
@@ -54,17 +54,15 @@ Use `dotnet test tests/Cue4X.Tests -c Release` for a full release check.
 
 ## Local packaging check
 
-Use a fresh checkout with recursive submodules initialized. Each package needs a fresh version directory under `artifacts`. Commit the scripts and skill first. The packager archives them from `HEAD` into `cue4x-installer.zip` with a `version.txt` marker. Publish that file, `cue4x-win-x64.zip` and their two `.sha256` files together on the matching `v<version>` release. The installer test substitutes local files for GitHub downloads and uses a disposable profile and PATH in a child process.
+在已初始化递归子模块的干净工作区中使用 PowerShell 7。先提交 Skill 变更，确保每个版本在 `artifacts` 下的输出目录尚不存在。打包工具从 `HEAD` 提取 Skill，将版本和逐文件 SHA-256 清单分别写入 CLI 根目录及 Skill 的 `cue4x` 目录。发布时上传 `cue4x-win-x64.zip`、`cue4x-skill.zip` 和各自的 `.sha256` 文件。
 
 ```powershell
-.\package.ps1 0.1.0
-.\package.ps1 0.2.0
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\install.ps1
+pwsh -NoProfile -File package.ps1 0.1.0
+pwsh -NoProfile -File package.ps1 0.2.0
+pwsh -NoProfile -File tests/install.ps1
 ```
 
-For clean-machine acceptance, copy the four assets for each test version, `tests\install.ps1`, and `tests\Cue4X.Tests\Fixtures\raw` to a fresh Windows x64 VM without .NET or build tools. Preserve the directory structure. Run the last command as a standard user and check all PASS lines.
-
-The test exercises installation, upgrade, rollback, skill protection, and both uninstall modes in the sandbox. It leaves the independent skill and sample inputs there for inspection.
+这里用两个合成版本模拟升级。验收测试仅在临时用户目录演练 Agent 的文件操作，覆盖旧版迁移、路径处理、更新回滚和卸载。它不随发行包提供。若要验证独立运行，可将两个版本的四项产物、`tests/install.ps1` 和 `tests/Cue4X.Tests/Fixtures/raw` 按相同目录结构复制到仅有 PowerShell 7、无 .NET SDK 的 Windows x64 环境，使用普通用户运行最后一条命令。
 
 ## Rehearse and publish a stable version
 

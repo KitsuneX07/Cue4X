@@ -106,6 +106,8 @@ public sealed class StorageTests(CliHost host) : CliTestBase(host)
             Assert.Equal(Path.Combine(config, "Cue4X", name), paths.GetProperty(name).GetString());
         foreach (var name in new[] { "bin", "tools", "temp", "backups" })
             Assert.True(Path.IsPathFullyQualified(paths.GetProperty(name).GetString()!));
+        Assert.Equal(Path.Combine(Path.GetDirectoryName(paths.GetProperty("tools").GetString()!)!, "installation.json"),
+            paths.GetProperty("installationRecord").GetString());
         Assert.False(Directory.Exists(config));
         await Failure(2, "invalid_argument", "paths", "unknown");
     }

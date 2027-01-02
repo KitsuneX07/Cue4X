@@ -6,17 +6,16 @@ Find, inspect, and export Unreal Engine assets with your AI agent on **Windows x
 
 Your agent turns a request like this into searches and decides which results to inspect. Cue4X reads the game files locally and gives the agent paths, object IDs, previews, and export results. You can also use the command-line tool directly.
 
-## Windows x64 installation
+<a id="windows-x64-installation"></a>
+## 在 Windows x64 上安装
 
-Copy this request into your agent's chat.
+把这句话发给你的 AI 助手。
 
-```text
-Install Cue4X and its skill from the latest stable release of https://github.com/KitsuneX07/Cue4X
-```
+> 请按 https://github.com/KitsuneX07/Cue4X/blob/main/INSTALL.md 安装最新稳定版 Cue4X 和技能。
 
-[Installation instructions for AI agents](INSTALL.md) use the [latest GitHub Release](https://github.com/KitsuneX07/Cue4X/releases/latest). The installer includes the skill and downloads the matching CLI with its .NET runtime. You only need PowerShell.
+助手会从[同一稳定版](https://github.com/KitsuneX07/Cue4X/releases/latest)下载 CLI（含 .NET 运行时）和技能，分别校验后安装。默认位置是 `%LOCALAPPDATA%\Cue4X\bin` 和 `%USERPROFILE%\.agents\skills\cue4x`。可以分别指定两个目录，也可以只安装 CLI。[安装指南](INSTALL.md)
 
-The default install uses `%LOCALAPPDATA%\Cue4X\bin` for the CLI and `%USERPROFILE%\.agents\skills\cue4x` for the skill. You can ask your agent to show [where files are stored](skills/cue4x/references/filesystem.md), check for updates, clear previews, or [uninstall Cue4X](skills/cue4x/references/maintenance.md). Update checks run only on request.
+你可以让助手[查看文件位置](skills/cue4x/references/filesystem.md)、检查更新、升级旧版或[离线卸载](skills/cue4x/references/maintenance.md)。只有在你要求时才检查更新。默认卸载会保留配置、凭据和导出文件。
 
 ## What you can ask
 

@@ -5,7 +5,7 @@ namespace Cue4X.Core;
 public static class AudioTools
 {
     public const string Version = "r2168";
-    public static string DirectoryPath => Path.Combine(UserStorage.Install, "tools", "vgmstream", Version);
+    public static string DirectoryPath => Path.Combine(UserStorage.LocalRoot, "tools", "vgmstream", Version);
 
     internal static byte[] Decode(byte[] data, string codec)
     {
