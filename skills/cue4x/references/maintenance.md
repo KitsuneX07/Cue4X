@@ -1,16 +1,24 @@
 # Maintain Cue4X on Windows x64
 
-Maintenance needs no game data. Use [the file guide](filesystem.md) for locations, privacy, or retention. Check the executable path and the active skill folder before changing either. Use the actual installed paths if the user chose different ones.
+Use the [file guide](filesystem.md) for privacy and retention. Work as the current user outside installation directories. No game data is needed. Read these instructions into context before moving the active skill.
+
+## Locate components
+
+Read `%LOCALAPPDATA%\Cue4X\installation.json` (`schemaVersion` 1) if present. Cross-check `cli.path` (absolute executable) and `skills[].path` (final skill folders) against user choices, the host's active skill, PATH and defaults below. Use the actual trusted paths in place of these defaults. Never append another `cue4x` to a final skill folder.
+
+```powershell
+$root = "$env:LOCALAPPDATA\Cue4X"
+$exe = "$root\bin\cue4x.exe"
+$skill = "$env:USERPROFILE\.agents\skills\cue4x"
+```
+
+Check installed components independently. Read the CLI's `--version` and the skill's `.cue4x-version`. A missing record can indicate a legacy installation. Resolve ambiguous copies, stale records or version conflicts before changes. Protect source trees, unmanaged folders and linked skills. Resolve known aliases for identification only. Maintain linked sources under their repository rules. Never recursively traverse junctions or reparse points, including ancestors. Treat local records as hints, never as deletion authority.
 
 ## Check for updates or review release notes
 
 Only contact GitHub when the user asks for installation, a release check, release notes, or an update. Never poll on skill load or during an asset task.
 
 ```powershell
-$exe = "$env:LOCALAPPDATA\Cue4X\bin\cue4x.exe"
-$skill = "$env:USERPROFILE\.agents\skills\cue4x"
-& $exe --version
-Get-Content -LiteralPath "$skill\.cue4x-version"
 $release = Invoke-RestMethod 'https://api.github.com/repos/KitsuneX07/Cue4X/releases/latest'
 $tag = $release.tag_name
 if ($tag -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Unexpected release tag' }
@@ -20,9 +28,7 @@ Compare numeric versions with PowerShell `[version]`. For a check, report the CL
 
 ## Update on request
 
-1. Use the tag selected above or an explicitly requested stable tag. Never downgrade. Let active jobs finish, pause clients across sessions, and check the user's skill for local edits. Preserve those changes before replacing a modified copy.
-2. Follow the [installation guide](https://github.com/KitsuneX07/Cue4X/blob/main/INSTALL.md#install-from-a-github-release) with the selected `$tag`. Download and verify `cue4x-installer.zip` from that release, then run the bundled installer with `-WithSkill` and the selected version. Never copy from a source checkout. For a user-selected skill location, pass `-SkillsDirectory` with the **parent** of the installed `cue4x` folder. Do not install a second copy.
-3. Verify the CLI version, `schema search` and the installed skill marker against the selected tag. Report the actual paths and backup. If a new agent session is needed to discover changes, say so. On failure check the installed versions and retained backup before retrying. Never delete the backup to force an update.
+Follow the complete [installation guide](https://github.com/KitsuneX07/Cue4X/blob/main/INSTALL.md) with the selected tag for installation, upgrade or migration. Use matching `cue4x-win-x64.zip` and `cue4x-skill.zip` and their SHA-256 sidecars for the requested components. Reuse custom destinations. Preserve edits and reject downgrades. Verify all components before committing the record. If the guide is unavailable, stop before changing files.
 
 ## Inspect or clear caches
 
@@ -30,6 +36,10 @@ Run `& $exe paths` and `& $exe cache info`. Report file counts, bytes and paths 
 
 ## Uninstall offline
 
-1. Check `& $exe paths` and identify any active configuration override. Show what will be removed. Default removal preserves saved profiles and protected data. For a full purge, state the specific data paths and loss of saved configuration and credentials, then obtain explicit confirmation.
-2. Wait for jobs to finish and close other clients. Run `& "$env:LOCALAPPDATA\Cue4X\uninstall.ps1"` as the current user outside the installation tree. Add `-Purge` only for the confirmed full removal. The script handles the managed CLI, backups, decoder, temporary files and caches. It leaves external inputs, user exports, other configuration roots, source checkouts and the skill alone.
-3. Verify the executable is gone and report retained files. For removal of Cue4X and its skill, remove the skill **last**. The default data retention policy still applies unless the user confirmed a purge. Verify the exact installed `cue4x` directory and compare its files with `.cue4x-hashes` or the verified installer bundle for that version before removal. Never delete its parent, follow a link or silently discard user edits. For CLI-only removal keep the skill.
+1. Resolve scope before moving files. For CLI-only removal retain every skill. For skill-only removal keep the CLI. For both, remove the skill last. Report the planned paths. Default to keeping profiles and secrets. For CLI removal, first inspect `& $exe paths` and validate the active data root, including any `CUE4X_CONFIG_HOME` override. Preserve exports, inputs, game data and other configuration roots. For a purge list precise losses. Obtain explicit confirmation before deleting saved profiles or credentials. If ownership or the data root is unclear retain the data.
+2. Acquire `[IO.File]::Open("$root\install.lock", 'OpenOrCreate', 'ReadWrite', 'None')` exclusively and hold the stream until done. Stop on contention. Recheck paths and state under lock. For CLI removal pause clients, check `daemon status` and `jobs list` on a running daemon. Wait for active jobs, save required results, then stop the idle daemon with `daemon stop` and verify shutdown before CLI removal. Abort on uncertainty.
+3. For v0.6.0 and later compare each dedicated target against `.cue4x-hashes` including hidden files and `.cue4x-version`. Parse UTF-8 lines as SHA-256 hex, one space and a relative path. Reject traversal, duplicates, links and paths outside the root. Preserve edits and unknown files. On mismatch retain the affected component and report the conflict.
+4. For v0.2.6–v0.5.0 the CLI has `.cue4x-install` (version and archive digest) and `.cue4x-files` (names only). Verify against a locally available matching ZIP with a trusted SHA-256 before deleting bytes. Without proof, retain the old payload as a recoverable backup outside the live path and report it. Preserve unverified legacy `uninstall.ps1` as data. Never execute it.
+5. Before moving a verified CLI run `& $exe cache clean` and check the exit code and JSON totals. Remove only verified managed backups, inventoried decoder files under `tools\vgmstream\r<digits>` with `.cue4x-files` and abandoned `temp\install` or `temp\decode` GUID folders with an exclusively accessible `.cue4x-temp` lease. Check ownership, containment, edits and links for each. Keep user tools, active work and unknown files.
+6. For linked or repository-managed skills remove only the requested host registration using the owning workflow, preserving shared sources. Rename verified standalone targets to unique same-volume recovery locations outside host discovery. Check that the selected executable or skill is gone. Atomically replace the record via a sibling temporary file, setting the removed CLI to null and dropping only removed skill entries. Remove the record only when both components are absent. Preserve unrelated entries. On failure undo the moves and restore the previous record. Verify the result before deleting verified recovery copies. Retain and report anything locked or uncertain.
+7. For a confirmed purge remove only approved direct `profiles\*.json` with a game and root or roots and `secrets\<64 hex digits>.dpapi` files, then empty directories. Never recursively delete a parent. Release the lock in `finally`. Report removed and retained paths and any pending host reload. Keep the process offline throughout.

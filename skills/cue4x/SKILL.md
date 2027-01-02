@@ -29,7 +29,7 @@ Cue4X reads authorized Unreal Engine data through an offline C# CLI. This file c
 | Folder exports, ID-list exports, manifests or strict mode | [Batch exports](references/batches.md) |
 | Installation snapshots and diffs | [Compare installations](references/snapshots.md) |
 
-For a new installation, follow [INSTALL.md](https://github.com/KitsuneX07/Cue4X/blob/main/INSTALL.md). Use the verified installer and matching CLI from one stable GitHub Release. Never install from a checkout or build from source. No game profile is needed for installation or maintenance.
+For new installations and upgrades follow [INSTALL.md](https://github.com/KitsuneX07/Cue4X/blob/main/INSTALL.md). For migration or removal read [Maintenance](references/maintenance.md). No game profile is needed.
 
 ## Authorization boundaries
 
@@ -37,7 +37,7 @@ Start with the user's authorized data directory, build information, target and a
 
 ## Run the CLI
 
-Use the executable the user specified. When working from a trusted unpacked release, resolve `.\bin\cue4x.exe` relative to that release. For a standard installation, check `$env:LOCALAPPDATA\Cue4X\bin\cue4x.exe`. The installer leaves PATH unchanged. A failed PATH lookup alone does not establish that the CLI is missing. Ask before installing it.
+Use the trusted executable the user specified, then check `cli.path` in `%LOCALAPPDATA%\Cue4X\installation.json`, the default `$env:LOCALAPPDATA\Cue4X\bin\cue4x.exe` and PATH. A verified CLI ZIP extracts flat as `.\cue4x.exe`. Resolve conflicting paths before use. Ask before installing.
 
 Keep the resolved absolute path in `$exe` across directory changes. In the examples, replace `cue4x` with `& $exe` in PowerShell. Check `cue4x --help` and the live contract (for example, `cue4x schema search`) before choosing arguments, projections or conversions. Keep stdout and stderr separate. Save the exit code first, then parse nonempty JSON stdout even on failure and check every stderr diagnostic. Use [job-local capture](references/capture.md) for the PowerShell examples below.
 
