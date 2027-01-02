@@ -62,8 +62,8 @@ jobs:
           $audit = dotnet package list --project src/Cue4X.Cli/Cue4X.Cli.csproj --vulnerable --include-transitive --no-restore --format json --output-version 1 | ConvertFrom-Json
           $warnings = Get-DependencyWarnings $audit
           $notes = @(
-              "Install the matching CLI and skill using the [Windows guide](https://github.com/$env:GITHUB_REPOSITORY/blob/$env:TAG/INSTALL.md)."
-              'Start with cue4x-installer.zip and its SHA-256 file. Use only trusted inputs.'
+              "请让 Agent 按照 [Windows 安装指南](https://github.com/$env:GITHUB_REPOSITORY/blob/$env:TAG/INSTALL.md) 安装或升级 Cue4X。"
+              '从 v0.6.0 起，CLI 和 Skill 分别使用 cue4x-win-x64.zip 和 cue4x-skill.zip。各自校验 SHA-256 后部署，无需运行安装脚本。旧版用户可原地升级，请保留自定义路径和本地修改。'
               ''
               $warnings
           )
@@ -88,7 +88,7 @@ jobs:
           pwsh -NoProfile -File package.ps1 $env:VERSION
           $dir = "artifacts/$env:VERSION"
           Get-ReleaseDigests $dir
-          powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File tests/install.ps1 -Candidate $env:VERSION
+          pwsh -NoProfile -File tests/install.ps1 -Candidate $env:VERSION
           Copy-Item "$env:RUNNER_TEMP/notes.md" $dir
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
